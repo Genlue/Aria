@@ -32,8 +32,9 @@ impl AudioProxy {
             .port();
 
         let client = reqwest::Client::builder()
+            .no_proxy()
             .redirect(reqwest::redirect::Policy::limited(10))
-            .connect_timeout(Duration::from_secs(10))
+            .connect_timeout(Duration::from_secs(8))
             .build()
             .map_err(|e| format!("Failed to create proxy HTTP client: {e}"))?;
 

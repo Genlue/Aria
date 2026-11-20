@@ -78,58 +78,88 @@ impl MusicProvider for KuwoProvider {
     fn get_charts<'a>(&'a self) -> BoxFuture<'a, Result<Vec<ChartInfo>, String>> {
         Box::pin(async move {
             let url = "http://wapi.kuwo.cn/api/pc/bang/list";
-            let data: Value = self
+            let data: Value = match self
                 .client
                 .get(url)
-                .header("User-Agent", "Mozilla/5.0")
-                .timeout(Duration::from_secs(4))
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                )
+                .timeout(Duration::from_secs(7))
                 .send()
                 .await
-                .map_err(|e| format!("Kuwo charts failed: {e}"))?
-                .json()
-                .await
-                .map_err(|e| format!("Kuwo charts JSON failed: {e}"))?;
+            {
+                Ok(resp) => resp
+                    .json()
+                    .await
+                    .map_err(|e| format!("Kuwo charts JSON failed: {e}"))?,
+                Err(_) => return Ok(default_kuwo_charts()),
+            };
 
-            let charts = data
-                .get("list")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .take(20)
-                        .filter_map(|item| {
-                            let id = item
-                                .get("sourceid")
-                                .or_else(|| item.get("id"))
-                                .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string())))?;
-                            let name = item.get("name")?.as_str()?.to_string();
-                            let description = item
-                                .get("intro")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("")
-                                .to_string();
-                            let cover_url = item
-                                .get("pic")
-                                .or_else(|| item.get("pic2"))
-                                .and_then(|v| v.as_str())
-                                .map(str::to_string);
-                            let update_freq = item
-                                .get("pub")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("")
-                                .to_string();
-                            Some(ChartInfo {
-                                id,
-                                source: "kw".to_string(),
-                                name,
-                                description,
-                                cover_url,
-                                update_freq,
-                            })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
+            let mut charts = Vec::new();
+            let mut items: Vec<&Value> = Vec::new();
+            if let Some(list) = data.get("list").and_then(|v| v.as_array()) {
+                items.extend(list.iter());
+            }
+            if let Some(groups) = data.get("child").and_then(|v| v.as_array()) {
+                for g in groups {
+                    if let Some(children) = g.get("child").and_then(|v| v.as_array()) {
+                        items.extend(children.iter());
+                    } else {
+                        items.push(g);
+                    }
+                }
+            }
 
+            for item in items {
+                let Some(id) = item
+                    .get("sourceid")
+                    .or_else(|| item.get("id"))
+                    .and_then(|v| {
+                        v.as_str()
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                            .or_else(|| v.as_u64().map(|n| n.to_string()))
+                    })
+                else {
+                    continue;
+                };
+                let Some(name) = item.get("name").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
+                    continue;
+                };
+                let description = item
+                    .get("intro")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let cover_url = item
+                    .get("pic")
+                    .or_else(|| item.get("pic2"))
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.replace("http://", "https://"));
+                let update_freq = item
+                    .get("pub")
+                    .or_else(|| item.get("pubTime"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                charts.push(ChartInfo {
+                    id,
+                    source: "kw".to_string(),
+                    name: name.to_string(),
+                    description,
+                    cover_url,
+                    update_freq,
+                });
+                if charts.len() >= 24 {
+                    break;
+                }
+            }
+
+            if charts.is_empty() {
+                return Ok(default_kuwo_charts());
+            }
             Ok(charts)
         })
     }
@@ -518,4 +548,25 @@ fn parse_kuwo_search_track(item: &Value) -> Option<Track> {
         qualities: vec!["128k".to_string(), "320k".to_string(), "flac".to_string()],
         extra: serde_json::Value::Null,
     })
+}
+
+fn default_kuwo_charts() -> Vec<ChartInfo> {
+    [
+        ("16", "酷我热歌榜"),
+        ("93", "酷我飙升榜"),
+        ("17", "酷我新歌榜"),
+        ("158", "短视频酷我排行榜"),
+        ("26", "经典怀旧榜"),
+        ("64", "影视金曲榜"),
+    ]
+    .into_iter()
+    .map(|(id, name)| ChartInfo {
+        id: id.to_string(),
+        source: "kw".to_string(),
+        name: name.to_string(),
+        description: String::new(),
+        cover_url: None,
+        update_freq: "每日更新".to_string(),
+    })
+    .collect()
 }

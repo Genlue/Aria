@@ -204,11 +204,20 @@ pub fn DiscoverPage() -> impl IntoView {
                                             let pid = pl.id.clone();
                                             let src2 = pl.source.clone();
                                             let pid2 = pl.id.clone();
+                                            let src3 = pl.source.clone();
+                                            let pid3 = pl.id.clone();
                                             view! {
-                                                <button
-                                                    type="button"
+                                                <div
+                                                    role="button"
+                                                    tabindex="0"
                                                     class="aira-playlist-card"
                                                     on:click=move |_| open_playlist(src.clone(), pid.clone())
+                                                    on:keydown=move |ev: web_sys::KeyboardEvent| {
+                                                        if ev.key() == "Enter" || ev.key() == " " {
+                                                            ev.prevent_default();
+                                                            open_playlist(src3.clone(), pid3.clone());
+                                                        }
+                                                    }
                                                 >
                                                     <CoverArt
                                                         src=pl.cover_url.clone().unwrap_or_default()
@@ -220,7 +229,7 @@ pub fn DiscoverPage() -> impl IntoView {
                                                     <div class="aira-playlist-card__meta">
                                                         {format!("{} · {} 首", if pl.creator.is_empty() { "精选" } else { &pl.creator }, pl.track_count)}
                                                     </div>
-                                                </button>
+                                                </div>
                                             }
                                         }).collect_view()}
                                     </div>

@@ -322,7 +322,7 @@ impl MusicProvider for NeteaseProvider {
                 .and_then(|v| v.as_array())
                 .map(|arr| {
                     arr.iter()
-                        .take(100)
+                        .take(50)
                         .filter_map(|item| item.get("id").and_then(|v| v.as_u64()))
                         .collect()
                 })

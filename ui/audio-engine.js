@@ -31,6 +31,14 @@
 
   audio.volume = currentVolume;
 
+  function unlockAudioContext() {
+    if (ctx && ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+  }
+  document.addEventListener('pointerdown', unlockAudioContext, { capture: true, passive: true });
+  document.addEventListener('keydown', unlockAudioContext, { capture: true, passive: true });
+
   function ensureAudioGraph() {
     if (graphInitialized) {
       if (ctx && ctx.state === 'suspended') {
@@ -187,6 +195,14 @@
       updateMediaSessionMetadata(metadata);
       audio.src = url;
       audio.volume = currentVolume;
+
+  function unlockAudioContext() {
+    if (ctx && ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+  }
+  document.addEventListener('pointerdown', unlockAudioContext, { capture: true, passive: true });
+  document.addEventListener('keydown', unlockAudioContext, { capture: true, passive: true });
       audio.muted = currentMuted;
       audio.load();
       await audio.play();
@@ -273,6 +289,19 @@
 
     subscribe(callbacks) {
       listeners = callbacks || {};
+    },
+
+    getDebugState() {
+      return {
+        src: audio.src || '',
+        readyState: audio.readyState,
+        networkState: audio.networkState,
+        paused: audio.paused,
+        currentTime: audio.currentTime || 0,
+        duration: Number.isFinite(audio.duration) ? audio.duration : 0,
+        error: audio.error ? (audio.error.message || `MediaError(${audio.error.code})`) : null,
+        audioCtxState: ctx ? ctx.state : null,
+      };
     },
   };
 })();

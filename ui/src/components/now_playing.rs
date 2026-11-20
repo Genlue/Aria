@@ -27,23 +27,33 @@ pub fn NowPlayingView() -> impl IntoView {
                             <span class="aira-muted">"沉浸播放视图"</span>
                         </Cluster>
                         <Cluster>
-                            <Button
-                                label=if spinning.get() { "唱片模式" } else { "封面模式" }
-                                icon=media_icons::DISC
-                                variant=ButtonVariant::Plain
-                                size=Size::Sm
-                                on_click=Callback::new(move |_| spinning.update(|v| *v = !*v))
-                            />
-                            <Button
-                                label="翻译"
-                                variant=ButtonVariant::Tonal
-                                size=Size::Sm
-                                on_click=Callback::new(move |_| {
-                                    let mut next = state.settings.get_untracked();
-                                    next.show_translation = !next.show_translation;
-                                    state.apply_settings(next);
-                                })
-                            />
+                            {move || {
+                                let is_spin = spinning.get();
+                                view! {
+                                    <Button
+                                        label=if is_spin { "唱片模式" } else { "封面模式" }
+                                        icon=media_icons::DISC
+                                        variant=if is_spin { ButtonVariant::Tonal } else { ButtonVariant::Plain }
+                                        size=Size::Sm
+                                        on_click=Callback::new(move |_| spinning.update(|v| *v = !*v))
+                                    />
+                                }
+                            }}
+                            {move || {
+                                let show_tr = state.settings.get().show_translation;
+                                view! {
+                                    <Button
+                                        label="翻译"
+                                        variant=if show_tr { ButtonVariant::Tonal } else { ButtonVariant::Plain }
+                                        size=Size::Sm
+                                        on_click=Callback::new(move |_| {
+                                            let mut next = state.settings.get_untracked();
+                                            next.show_translation = !next.show_translation;
+                                            state.apply_settings(next);
+                                        })
+                                    />
+                                }
+                            }}
                             <Button
                                 label="均衡器"
                                 icon=IconName::SLIDERS

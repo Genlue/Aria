@@ -19,7 +19,8 @@
         "center": true,
         "visible": true,
         "label": "main",
-        "backgroundColor": "#101014"
+        "backgroundColor": "#101014",
+        "additionalBrowserArgs": "--autoplay-policy=no-user-gesture-required"
       }
     ],
     "security": {
@@ -30,8 +31,6 @@
   "bundle": {
     "active": false,
     "targets": "all",
-    "icon": [
-      "icons/icon.ico"
-    ]
+    "icon": []
   }
 }

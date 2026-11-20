@@ -77,12 +77,14 @@ pub fn QueueDrawer() -> impl IntoView {
                                                         {format!("{} · {} · {}", t.artist, src, dur)}
                                                     </div>
                                                 </div>
-                                                <IconButton
-                                                    icon=IconName::X
-                                                    label="移出队列"
-                                                    size=Size::Sm
-                                                    on_click=Callback::new(move |_| state.remove_from_queue(i))
-                                                />
+                                                <div on:click=move |ev| ev.stop_propagation()>
+                                                    <IconButton
+                                                        icon=IconName::X
+                                                        label="移出队列"
+                                                        size=Size::Sm
+                                                        on_click=Callback::new(move |_| state.remove_from_queue(i))
+                                                    />
+                                                </div>
                                             </div>
                                         }
                                     }).collect_view()}

@@ -74,9 +74,10 @@ pub struct MusicEngine {
 impl MusicEngine {
     pub fn new() -> Result<Self, String> {
         let client = reqwest::Client::builder()
+            .no_proxy()
             .redirect(reqwest::redirect::Policy::limited(10))
-            .connect_timeout(Duration::from_secs(8))
-            .timeout(Duration::from_secs(15))
+            .connect_timeout(Duration::from_secs(6))
+            .timeout(Duration::from_secs(12))
             .build()
             .map_err(|e| format!("Failed to build music HTTP client: {e}"))?;
 

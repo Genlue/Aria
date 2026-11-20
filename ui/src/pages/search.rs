@@ -12,7 +12,11 @@ const PAGE_LIMIT: u32 = 30;
 #[component]
 pub fn SearchPage() -> impl IntoView {
     let state = PlayerState::use_state();
-    let source = RwSignal::new("all".to_string());
+    let initial_source = {
+        let s = state.settings.get_untracked().default_source;
+        if s.is_empty() { "all".to_string() } else { s }
+    };
+    let source = RwSignal::new(initial_source);
     let results = RwSignal::new(Vec::<Track>::new());
     let total = RwSignal::new(0u32);
     let page = RwSignal::new(1u32);
