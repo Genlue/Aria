@@ -1,0 +1,177 @@
+use glass_design::prelude::*;
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+
+use crate::state::PlayerState;
+use crate::tauri_bridge;
+use crate::types::{DownloadRecord, Track};
+
+#[component]
+pub fn LocalPage() -> impl IntoView {
+    let state = PlayerState::use_state();
+    let tab = RwSignal::new("local".to_string());
+    let folder_input = RwSignal::new(String::new());
+    let local_tracks = RwSignal::new(Vec::<Track>::new());
+    let downloads = RwSignal::new(Vec::<DownloadRecord>::new());
+    let scanning = RwSignal::new(false);
+
+    Effect::new(move |_| {
+        spawn_local(async move {
+            if let Ok(list) = tauri_bridge::local_list_tracks().await {
+                local_tracks.set(list);
+            }
+            if let Ok(dls) = tauri_bridge::downloads_list().await {
+                downloads.set(dls);
+            }
+        });
+    });
+
+    let scan_now = move || {
+        let dir = folder_input.get_untracked().trim().to_string();
+        if dir.is_empty() {
+            toast_with("请输入本地音乐目录路径", Tone::Warning, None);
+            return;
+        }
+        scanning.set(true);
+        spawn_local(async move {
+            match tauri_bridge::local_scan_folder(&dir).await {
+                Ok(found) => {
+                    toast_with(format!("扫描完成，共 {} 首曲目", found.len()), Tone::Success, None);
+                    if let Ok(all) = tauri_bridge::local_list_tracks().await {
+                        local_tracks.set(all);
+                    } else {
+                        local_tracks.set(found);
+                    }
+                    folder_input.set(String::new());
+                }
+                Err(e) => { toast_with(format!("扫描失败：{e}"), Tone::Danger, None); }
+            }
+            scanning.set(false);
+        });
+    };
+
+    let dl_tracks = Signal::derive(move || {
+        downloads
+            .get()
+            .into_iter()
+            .map(|d| d.track)
+            .collect::<Vec<_>>()
+    });
+
+    let displayed = Signal::derive(move || {
+        if tab.get() == "downloads" {
+            dl_tracks.get()
+        } else {
+            local_tracks.get()
+        }
+    });
+
+    let items = Signal::derive(move || {
+        let list = displayed.get();
+        state.to_track_items(&list)
+    });
+
+    let find_track = move |key: &str| -> Option<Track> {
+        displayed.with_untracked(|list| list.iter().find(|t| t.key() == key).cloned())
+    };
+
+    view! {
+        <Pad>
+            <Stack>
+                <Cluster between=true>
+                    <Tabs
+                        tabs=vec![
+                            TabItem::new("local", "本地音乐"),
+                            TabItem::new("downloads", "已下载歌曲"),
+                        ]
+                        value=Signal::derive(move || tab.get())
+                        label="本地与下载"
+                        on_change=Callback::new(move |t| tab.set(t))
+                    />
+                    <Button
+                        label="播放全部"
+                        icon=IconName::PLAY
+                        variant=ButtonVariant::Primary
+                        disabled=Signal::derive(move || displayed.with(|l| l.is_empty()))
+                        on_click=Callback::new(move |_| {
+                            let list = displayed.get_untracked();
+                            state.play_tracks(list, 0);
+                        })
+                    />
+                </Cluster>
+
+                <Show when=move || tab.get() == "local">
+                    <Card>
+                        <Pad>
+                            <Stack>
+                                <Cluster>
+                                    <Fill>
+                                        <Field
+                                            value=folder_input
+                                            placeholder="输入本地文件夹路径，例如 C:\\Music"
+                                            icon=IconName::FOLDER_SEARCH
+                                            label="本地音乐文件夹"
+                                            on_input=Callback::new(move |v| folder_input.set(v))
+                                            on_enter=Callback::new(move |_| scan_now())
+                                        />
+                                    </Fill>
+                                    <Button
+                                        label=if scanning.get() { "扫描中..." } else { "扫描文件夹" }
+                                        icon=IconName::FOLDER_OPEN
+                                        variant=ButtonVariant::Primary
+                                        disabled=Signal::derive(move || scanning.get())
+                                        on_click=Callback::new(move |_| scan_now())
+                                    />
+                                </Cluster>
+
+                                {move || {
+                                    let folders = state.settings.get().local_folders;
+                                    (!folders.is_empty()).then(|| view! {
+                                        <div class="aira-chips">
+                                            <span class="aira-muted">"已添加目录："</span>
+                                            {folders.into_iter().map(|f| view! {
+                                                <Chip label=f size=Size::Sm icon=IconName::FOLDER />
+                                            }).collect_view()}
+                                        </div>
+                                    })
+                                }}
+                            </Stack>
+                        </Pad>
+                    </Card>
+                </Show>
+
+                <Card>
+                    <Pad>
+                        <TrackList
+                            items=items
+                            active_id=MaybeProp::derive(move || state.current_track.get().map(|t| t.key()))
+                            is_playing=Signal::derive(move || state.playing.get())
+                            on_play=Callback::new(move |key: String| {
+                                let list = displayed.get_untracked();
+                                if let Some(idx) = list.iter().position(|t| t.key() == key) {
+                                    state.play_tracks(list, idx);
+                                }
+                            })
+                            on_like=Callback::new(move |key: String| {
+                                if let Some(t) = find_track(&key) {
+                                    state.toggle_favorite(t);
+                                }
+                            })
+                            on_add_queue=Callback::new(move |key: String| {
+                                if let Some(t) = find_track(&key) {
+                                    state.add_to_queue(t);
+                                }
+                            })
+                            on_more=Callback::new(move |key: String| {
+                                if let Some(t) = find_track(&key) {
+                                    state.playlist_picker_track.set(Some(t));
+                                }
+                            })
+                            empty_text="暂无本地或已下载曲目"
+                        />
+                    </Pad>
+                </Card>
+            </Stack>
+        </Pad>
+    }
+}

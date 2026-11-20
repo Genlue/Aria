@@ -1,0 +1,279 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use lofty::file::{AudioFile, TaggedFileExt};
+use lofty::tag::Accessor;
+use tokio::io::AsyncWriteExt;
+
+use crate::models::{DownloadRecord, Track};
+use crate::storage::{now_epoch_secs, Storage};
+
+const AUDIO_EXTENSIONS: &[&str] = &["mp3", "flac", "wav", "m4a", "ogg", "opus"];
+
+pub fn is_supported_audio_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|ext| {
+            let lower = ext.to_ascii_lowercase();
+            AUDIO_EXTENSIONS.contains(&lower.as_str())
+        })
+        .unwrap_or(false)
+}
+
+pub fn scan_folder(folder: &Path) -> Result<Vec<Track>, String> {
+    if !folder.exists() {
+        return Err(format!("Folder does not exist: {}", folder.display()));
+    }
+    if !folder.is_dir() {
+        return Err(format!("Path is not a directory: {}", folder.display()));
+    }
+
+    let mut files = Vec::new();
+    collect_audio_files(folder, &mut files, 0);
+    files.sort();
+
+    let tracks = files.into_iter().map(|p| track_from_file(&p)).collect();
+    Ok(tracks)
+}
+
+pub fn list_all_local_tracks(folders: &[String]) -> Vec<Track> {
+    let mut tracks = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for folder in folders {
+        if let Ok(found) = scan_folder(Path::new(folder)) {
+            for t in found {
+                if seen.insert(t.id.clone()) {
+                    tracks.push(t);
+                }
+            }
+        }
+    }
+    tracks
+}
+
+fn collect_audio_files(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
+    if depth > 8 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_audio_files(&path, out, depth + 1);
+        } else if path.is_file() && is_supported_audio_file(&path) {
+            out.push(path);
+        }
+    }
+}
+
+pub fn track_from_file(path: &Path) -> Track {
+    let full_path = path
+        .canonicalize()
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .to_string();
+
+    let (fallback_artist, fallback_title) = parse_filename_artist_title(path);
+    let mut title = fallback_title;
+    let mut artist = fallback_artist;
+    let mut album = String::from("Local Music");
+    let mut duration_ms = 0u64;
+
+    if let Ok(tagged) = lofty::read_from_path(path) {
+        duration_ms = tagged.properties().duration().as_millis() as u64;
+        if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
+            if let Some(t) = tag.title().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+                title = t;
+            }
+            if let Some(a) = tag.artist().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+                artist = a;
+            }
+            if let Some(al) = tag.album().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+                album = al;
+            }
+        }
+    }
+
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("mp3")
+        .to_ascii_lowercase();
+
+    let quality = if ext == "flac" || ext == "wav" {
+        "flac".to_string()
+    } else {
+        "320k".to_string()
+    };
+
+    Track {
+        id: full_path.clone(),
+        source: "local".to_string(),
+        name: title,
+        artist,
+        album,
+        duration_ms,
+        cover_url: None,
+        qualities: vec![quality],
+        extra: serde_json::json!({
+            "filePath": full_path,
+            "ext": ext,
+        }),
+    }
+}
+
+pub fn parse_filename_artist_title(path: &Path) -> (String, String) {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Unknown Track")
+        .trim();
+
+    if let Some((left, right)) = stem.split_once(" - ") {
+        let artist = left.trim();
+        let title = right.trim();
+        if !artist.is_empty() && !title.is_empty() {
+            return (artist.to_string(), title.to_string());
+        }
+    }
+
+    ("Unknown Artist".to_string(), stem.to_string())
+}
+
+pub async fn download_track_to_disk(
+    storage: &Storage,
+    track: &Track,
+    stream_url: &str,
+    headers: &HashMap<String, String>,
+    quality: &str,
+) -> Result<DownloadRecord, String> {
+    if stream_url.trim().is_empty() {
+        return Err("No playable stream URL available for download".to_string());
+    }
+
+    let settings = storage.get_settings();
+    let dl_dir = if settings.download_dir.trim().is_empty() {
+        storage.base_dir().join("downloads")
+    } else {
+        PathBuf::from(&settings.download_dir)
+    };
+    tokio::fs::create_dir_all(&dl_dir)
+        .await
+        .map_err(|e| format!("Failed to create download dir {}: {e}", dl_dir.display()))?;
+
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::limited(10))
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let mut req = client.get(stream_url);
+    let mut has_ua = false;
+    for (k, v) in headers {
+        if k.eq_ignore_ascii_case("user-agent") {
+            has_ua = true;
+        }
+        req = req.header(k.as_str(), v.as_str());
+    }
+    if !has_ua {
+        req = req.header(
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36",
+        );
+    }
+
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("Download request failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Download failed with HTTP {}", resp.status()));
+    }
+
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+
+    let ext = infer_download_ext(stream_url, &content_type, quality);
+    let base_name = sanitize_filename(&format!("{} - {}", track.artist, track.name));
+    let mut target_path = dl_dir.join(format!("{base_name}.{ext}"));
+    if target_path.exists() {
+        target_path = dl_dir.join(format!("{base_name}_{}.{}", track.id, ext));
+    }
+
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed reading download stream: {e}"))?;
+    if bytes.is_empty() {
+        return Err("Downloaded file was empty".to_string());
+    }
+
+    let mut file = tokio::fs::File::create(&target_path)
+        .await
+        .map_err(|e| format!("Failed to create {}: {e}", target_path.display()))?;
+    file.write_all(&bytes)
+        .await
+        .map_err(|e| format!("Failed to write {}: {e}", target_path.display()))?;
+    file.flush().await.map_err(|e| e.to_string())?;
+
+    let record = DownloadRecord {
+        id: uuid::Uuid::new_v4().to_string(),
+        track: track.clone(),
+        file_path: target_path.to_string_lossy().to_string(),
+        size_bytes: bytes.len() as u64,
+        quality: quality.to_string(),
+        downloaded_at: now_epoch_secs(),
+    };
+    storage.record_download(record)
+}
+
+fn infer_download_ext(url: &str, content_type: &str, quality: &str) -> &'static str {
+    let ct = content_type.to_ascii_lowercase();
+    if ct.contains("flac") {
+        return "flac";
+    }
+    if ct.contains("mp4") || ct.contains("aac") {
+        return "m4a";
+    }
+    if ct.contains("ogg") {
+        return "ogg";
+    }
+    if ct.contains("wav") {
+        return "wav";
+    }
+    let clean = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
+    for ext in ["flac", "m4a", "aac", "ogg", "opus", "wav", "mp3"] {
+        if clean.ends_with(&format!(".{ext}")) {
+            return ext;
+        }
+    }
+    if quality.eq_ignore_ascii_case("flac") || quality.eq_ignore_ascii_case("flac24bit") {
+        "flac"
+    } else {
+        "mp3"
+    }
+}
+
+fn sanitize_filename(name: &str) -> String {
+    let sanitized: String = name
+        .chars()
+        .map(|c| match c {
+            '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
+            _ => c,
+        })
+        .collect();
+    let trimmed = sanitized.trim();
+    if trimmed.is_empty() {
+        "Aira_Track".to_string()
+    } else {
+        trimmed.chars().take(120).collect()
+    }
+}

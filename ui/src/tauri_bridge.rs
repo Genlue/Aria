@@ -1,0 +1,849 @@
+use js_sys::{Array, Function, Object, Promise, Reflect};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use std::collections::HashMap;
+use wasm_bindgen::prelude::*;
+use wasm_bindgen::JsCast;
+use wasm_bindgen_futures::JsFuture;
+
+use crate::types::{
+    AppSettings, ChartInfo, DownloadRecord, LibraryState, LxInitResult, LxSourceMeta, LyricData,
+    PlaylistDetail, PlaylistSummary, SearchResult, StreamInfo, Track, UserPlaylist,
+};
+
+fn global_window() -> Option<web_sys::Window> {
+    web_sys::window()
+}
+
+pub fn has_tauri() -> bool {
+    let Some(win) = global_window() else {
+        return false;
+    };
+    let Ok(tauri) = Reflect::get(&win, &JsValue::from_str("__TAURI__")) else {
+        return false;
+    };
+    if tauri.is_undefined() || tauri.is_null() {
+        return false;
+    }
+    let Ok(core) = Reflect::get(&tauri, &JsValue::from_str("core")) else {
+        return false;
+    };
+    if core.is_undefined() || core.is_null() {
+        return false;
+    }
+    Reflect::get(&core, &JsValue::from_str("invoke"))
+        .map(|f| f.is_function())
+        .unwrap_or(false)
+}
+
+async fn tauri_invoke_raw(cmd: &str, args: JsValue) -> Result<JsValue, String> {
+    let win = global_window().ok_or_else(|| "No browser window".to_string())?;
+    let tauri = Reflect::get(&win, &JsValue::from_str("__TAURI__"))
+        .map_err(|_| "Tauri runtime unavailable".to_string())?;
+    if tauri.is_undefined() || tauri.is_null() {
+        return Err("Tauri runtime unavailable (browser preview mode)".to_string());
+    }
+    let core = Reflect::get(&tauri, &JsValue::from_str("core"))
+        .map_err(|_| "Tauri core unavailable".to_string())?;
+    let invoke_val = Reflect::get(&core, &JsValue::from_str("invoke"))
+        .map_err(|_| "Tauri invoke unavailable".to_string())?;
+    let invoke_fn: Function = invoke_val
+        .dyn_into()
+        .map_err(|_| "Tauri invoke is not a function".to_string())?;
+
+    let promise_val = invoke_fn
+        .call2(&core, &JsValue::from_str(cmd), &args)
+        .map_err(js_err_to_string)?;
+    let promise: Promise = promise_val.dyn_into().map_err(js_err_to_string)?;
+    JsFuture::from(promise).await.map_err(js_err_to_string)
+}
+
+pub async fn invoke<A: Serialize, R: DeserializeOwned>(cmd: &str, args: &A) -> Result<R, String> {
+    let js_args = serde_wasm_bindgen::to_value(args).map_err(|e| e.to_string())?;
+    let res = tauri_invoke_raw(cmd, js_args).await?;
+    serde_wasm_bindgen::from_value(res).map_err(|e| format!("Decode '{cmd}' failed: {e}"))
+}
+
+pub async fn invoke_empty<R: DeserializeOwned>(cmd: &str) -> Result<R, String> {
+    let obj = Object::new();
+    let res = tauri_invoke_raw(cmd, obj.into()).await?;
+    serde_wasm_bindgen::from_value(res).map_err(|e| format!("Decode '{cmd}' failed: {e}"))
+}
+
+fn js_err_to_string(err: JsValue) -> String {
+    if let Some(s) = err.as_string() {
+        return s;
+    }
+    if let Ok(msg) = Reflect::get(&err, &JsValue::from_str("message")) {
+        if let Some(s) = msg.as_string() {
+            return s;
+        }
+    }
+    format!("{err:?}")
+}
+
+/* ---- Window Controls ---- */
+
+pub async fn window_minimize() {
+    let _: Result<serde_json::Value, _> = invoke_empty("window_minimize").await;
+}
+
+pub async fn window_toggle_maximize() -> Option<bool> {
+    invoke_empty::<bool>("window_toggle_maximize").await.ok()
+}
+
+pub async fn window_close() {
+    let _: Result<serde_json::Value, _> = invoke_empty("window_close").await;
+}
+
+/* ---- Music API Commands ---- */
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchArgs<'a> {
+    source: &'a str,
+    keyword: &'a str,
+    page: Option<u32>,
+    limit: Option<u32>,
+}
+
+pub async fn music_search(
+    source: &str,
+    keyword: &str,
+    page: u32,
+    limit: u32,
+) -> Result<SearchResult, String> {
+    if !has_tauri() {
+        return Ok(SearchResult {
+            tracks: demo_tracks(),
+            total: 4,
+            page,
+            limit,
+            source: source.to_string(),
+        });
+    }
+    invoke(
+        "music_search",
+        &SearchArgs {
+            source,
+            keyword,
+            page: Some(page),
+            limit: Some(limit),
+        },
+    )
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SourceArgs<'a> {
+    source: &'a str,
+}
+
+pub async fn music_get_charts(source: &str) -> Result<Vec<ChartInfo>, String> {
+    if !has_tauri() {
+        return Ok(demo_charts(source));
+    }
+    invoke("music_get_charts", &SourceArgs { source }).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ChartTracksArgs<'a> {
+    source: &'a str,
+    chart_id: &'a str,
+    page: Option<u32>,
+    limit: Option<u32>,
+}
+
+pub async fn music_get_chart_tracks(
+    source: &str,
+    chart_id: &str,
+    page: u32,
+    limit: u32,
+) -> Result<SearchResult, String> {
+    if !has_tauri() {
+        return Ok(SearchResult {
+            tracks: demo_tracks(),
+            total: 4,
+            page,
+            limit,
+            source: source.to_string(),
+        });
+    }
+    invoke(
+        "music_get_chart_tracks",
+        &ChartTracksArgs {
+            source,
+            chart_id,
+            page: Some(page),
+            limit: Some(limit),
+        },
+    )
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HotPlaylistsArgs<'a> {
+    source: &'a str,
+    page: Option<u32>,
+    limit: Option<u32>,
+}
+
+pub async fn music_get_hot_playlists(
+    source: &str,
+    page: u32,
+    limit: u32,
+) -> Result<Vec<PlaylistSummary>, String> {
+    if !has_tauri() {
+        return Ok(demo_playlists(source));
+    }
+    invoke(
+        "music_get_hot_playlists",
+        &HotPlaylistsArgs {
+            source,
+            page: Some(page),
+            limit: Some(limit),
+        },
+    )
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PlaylistTracksArgs<'a> {
+    source: &'a str,
+    playlist_id: &'a str,
+}
+
+pub async fn music_get_playlist_tracks(
+    source: &str,
+    playlist_id: &str,
+) -> Result<PlaylistDetail, String> {
+    if !has_tauri() {
+        return Ok(PlaylistDetail {
+            summary: PlaylistSummary {
+                id: playlist_id.to_string(),
+                source: source.to_string(),
+                name: "精选示例歌单".to_string(),
+                creator: "Aira".to_string(),
+                cover_url: None,
+                play_count: 128_000,
+                track_count: 4,
+            },
+            tracks: demo_tracks(),
+        });
+    }
+    invoke(
+        "music_get_playlist_tracks",
+        &PlaylistTracksArgs {
+            source,
+            playlist_id,
+        },
+    )
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GetUrlArgs<'a> {
+    track: &'a Track,
+    quality: Option<&'a str>,
+}
+
+pub async fn music_get_url(track: &Track, quality: Option<&str>) -> Result<StreamInfo, String> {
+    invoke("music_get_url", &GetUrlArgs { track, quality }).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TrackOnlyArgs<'a> {
+    track: &'a Track,
+}
+
+pub async fn music_get_lyric(track: &Track) -> Result<LyricData, String> {
+    if !has_tauri() {
+        return Ok(LyricData {
+            lyric: "[00:00.00]Aira Liquid Glass Player\n[00:04.00]浏览器预览模式示例歌词\n[00:08.50]请在桌面端运行获取完整音源".to_string(),
+            tlyric: None,
+            rlyric: None,
+        });
+    }
+    invoke("music_get_lyric", &TrackOnlyArgs { track }).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RegisterProxyArgs<'a> {
+    url: &'a str,
+    headers: Option<&'a HashMap<String, String>>,
+}
+
+pub async fn audio_proxy_register(
+    url: &str,
+    headers: Option<&HashMap<String, String>>,
+) -> Result<String, String> {
+    if !has_tauri() {
+        return Ok(url.to_string());
+    }
+    invoke("audio_proxy_register", &RegisterProxyArgs { url, headers }).await
+}
+
+/* ---- Library & Settings Commands ---- */
+
+pub async fn library_load() -> Result<LibraryState, String> {
+    if !has_tauri() {
+        return Ok(LibraryState::default());
+    }
+    invoke_empty("library_load").await
+}
+
+pub async fn library_toggle_favorite(track: &Track) -> Result<bool, String> {
+    if !has_tauri() {
+        return Ok(true);
+    }
+    invoke("library_toggle_favorite", &TrackOnlyArgs { track }).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CreatePlaylistArgs<'a> {
+    name: &'a str,
+}
+
+pub async fn library_create_playlist(name: &str) -> Result<UserPlaylist, String> {
+    invoke("library_create_playlist", &CreatePlaylistArgs { name }).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PlaylistIdArgs<'a> {
+    playlist_id: &'a str,
+}
+
+pub async fn library_delete_playlist(playlist_id: &str) -> Result<bool, String> {
+    invoke("library_delete_playlist", &PlaylistIdArgs { playlist_id }).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AddToPlaylistArgs<'a> {
+    playlist_id: &'a str,
+    track: &'a Track,
+}
+
+pub async fn library_add_to_playlist(
+    playlist_id: &str,
+    track: &Track,
+) -> Result<UserPlaylist, String> {
+    invoke(
+        "library_add_to_playlist",
+        &AddToPlaylistArgs { playlist_id, track },
+    )
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoveFromPlaylistArgs<'a> {
+    playlist_id: &'a str,
+    track_id: &'a str,
+    source: Option<&'a str>,
+}
+
+pub async fn library_remove_from_playlist(
+    playlist_id: &str,
+    track_id: &str,
+    source: &str,
+) -> Result<UserPlaylist, String> {
+    invoke(
+        "library_remove_from_playlist",
+        &RemoveFromPlaylistArgs {
+            playlist_id,
+            track_id,
+            source: Some(source),
+        },
+    )
+    .await
+}
+
+pub async fn library_record_history(track: &Track) -> Result<(), String> {
+    if !has_tauri() {
+        return Ok(());
+    }
+    invoke("library_record_history", &TrackOnlyArgs { track }).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SettingsArgs<'a> {
+    settings: &'a AppSettings,
+}
+
+pub async fn settings_save(settings: &AppSettings) -> Result<AppSettings, String> {
+    if !has_tauri() {
+        return Ok(settings.clone());
+    }
+    invoke("settings_save", &SettingsArgs { settings }).await
+}
+
+/* ---- Local Music & Downloads ---- */
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FolderArgs<'a> {
+    folder: &'a str,
+}
+
+pub async fn local_scan_folder(folder: &str) -> Result<Vec<Track>, String> {
+    invoke("local_scan_folder", &FolderArgs { folder }).await
+}
+
+pub async fn local_list_tracks() -> Result<Vec<Track>, String> {
+    if !has_tauri() {
+        return Ok(Vec::new());
+    }
+    invoke_empty("local_list_tracks").await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadArgs<'a> {
+    track: &'a Track,
+    quality: Option<&'a str>,
+    stream_url: Option<&'a str>,
+    headers: Option<&'a HashMap<String, String>>,
+}
+
+pub async fn track_download(
+    track: &Track,
+    quality: Option<&str>,
+    stream_url: Option<&str>,
+) -> Result<DownloadRecord, String> {
+    invoke(
+        "track_download",
+        &DownloadArgs {
+            track,
+            quality,
+            stream_url,
+            headers: None,
+        },
+    )
+    .await
+}
+
+pub async fn downloads_list() -> Result<Vec<DownloadRecord>, String> {
+    if !has_tauri() {
+        return Ok(Vec::new());
+    }
+    invoke_empty("downloads_list").await
+}
+
+/* ---- LX Custom Sources ---- */
+
+pub async fn lx_sources_list() -> Result<Vec<LxSourceMeta>, String> {
+    if !has_tauri() {
+        return Ok(Vec::new());
+    }
+    invoke_empty("lx_sources_list").await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LxImportTextArgs<'a> {
+    script_text: &'a str,
+    origin_url: Option<&'a str>,
+}
+
+pub async fn lx_source_import_text(
+    script_text: &str,
+    origin_url: Option<&str>,
+) -> Result<LxSourceMeta, String> {
+    invoke(
+        "lx_source_import_text",
+        &LxImportTextArgs {
+            script_text,
+            origin_url,
+        },
+    )
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UrlArgs<'a> {
+    url: &'a str,
+}
+
+pub async fn lx_source_import_url(url: &str) -> Result<LxSourceMeta, String> {
+    invoke("lx_source_import_url", &UrlArgs { url }).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct IdArgs<'a> {
+    id: &'a str,
+}
+
+pub async fn lx_source_remove(id: &str) -> Result<bool, String> {
+    invoke("lx_source_remove", &IdArgs { id }).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OptIdArgs<'a> {
+    id: Option<&'a str>,
+}
+
+pub async fn lx_source_set_active(id: Option<&str>) -> Result<Option<String>, String> {
+    if !has_tauri() {
+        return Ok(id.map(|s| s.to_string()));
+    }
+    invoke("lx_source_set_active", &OptIdArgs { id }).await
+}
+
+pub async fn lx_source_get_script(id: &str) -> Result<String, String> {
+    invoke("lx_source_get_script", &IdArgs { id }).await
+}
+
+/* ---- window.AiraAudio Bridge ---- */
+
+fn audio_obj() -> Option<JsValue> {
+    let win = global_window()?;
+    let val = Reflect::get(&win, &JsValue::from_str("AiraAudio")).ok()?;
+    if val.is_undefined() || val.is_null() {
+        None
+    } else {
+        Some(val)
+    }
+}
+
+fn call_audio_method(method: &str, args: &[JsValue]) -> Result<JsValue, String> {
+    let obj = audio_obj().ok_or_else(|| "AiraAudio unavailable".to_string())?;
+    let func_val = Reflect::get(&obj, &JsValue::from_str(method)).map_err(js_err_to_string)?;
+    let func: Function = func_val.dyn_into().map_err(js_err_to_string)?;
+    let arr = Array::new();
+    for a in args {
+        arr.push(a);
+    }
+    func.apply(&obj, &arr).map_err(js_err_to_string)
+}
+
+#[derive(Serialize)]
+struct AudioMetadata<'a> {
+    title: &'a str,
+    artist: &'a str,
+    album: &'a str,
+    cover: &'a str,
+}
+
+pub async fn audio_load_and_play(url: &str, track: &Track) -> Result<(), String> {
+    let meta = AudioMetadata {
+        title: &track.name,
+        artist: &track.artist,
+        album: &track.album,
+        cover: track.cover_url.as_deref().unwrap_or(""),
+    };
+    let meta_js = serde_wasm_bindgen::to_value(&meta).map_err(|e| e.to_string())?;
+    let res = call_audio_method("loadAndPlay", &[JsValue::from_str(url), meta_js])?;
+    if let Ok(p) = res.dyn_into::<Promise>() {
+        JsFuture::from(p).await.map_err(js_err_to_string)?;
+    }
+    Ok(())
+}
+
+pub async fn audio_play() -> Result<(), String> {
+    let res = call_audio_method("play", &[])?;
+    if let Ok(p) = res.dyn_into::<Promise>() {
+        JsFuture::from(p).await.map_err(js_err_to_string)?;
+    }
+    Ok(())
+}
+
+pub fn audio_pause() {
+    let _ = call_audio_method("pause", &[]);
+}
+
+pub fn audio_seek(ms: u64) {
+    let _ = call_audio_method("seek", &[JsValue::from_f64(ms as f64)]);
+}
+
+pub fn audio_set_volume(vol: f64) {
+    let _ = call_audio_method("setVolume", &[JsValue::from_f64(vol)]);
+}
+
+pub fn audio_set_muted(muted: bool) {
+    let _ = call_audio_method("setMuted", &[JsValue::from_bool(muted)]);
+}
+
+pub fn audio_set_eq_bands(bands: &[f64; 10]) {
+    let arr = Array::new();
+    for &b in bands {
+        arr.push(&JsValue::from_f64(b));
+    }
+    let _ = call_audio_method("setEqBands", &[arr.into()]);
+}
+
+pub fn audio_set_eq_preset(name: &str) -> [f64; 10] {
+    let mut out = [0.0; 10];
+    if let Ok(val) = call_audio_method("setEqPreset", &[JsValue::from_str(name)]) {
+        if let Some(arr) = val.dyn_ref::<Array>() {
+            for (i, slot) in out.iter_mut().enumerate() {
+                if let Some(v) = arr.get(i as u32).as_f64() {
+                    *slot = v;
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn audio_get_spectrum(bar_count: usize) -> Vec<f32> {
+    let mut out = vec![0.0f32; bar_count];
+    if let Ok(val) = call_audio_method("getSpectrum", &[JsValue::from_f64(bar_count as f64)]) {
+        if let Some(arr) = val.dyn_ref::<Array>() {
+            let len = (arr.length() as usize).min(bar_count);
+            for (i, slot) in out.iter_mut().take(len).enumerate() {
+                *slot = arr.get(i as u32).as_f64().unwrap_or(0.0) as f32;
+            }
+        }
+    }
+    out
+}
+
+pub struct AudioCallbacks {
+    pub on_time_update: Box<dyn FnMut(u64, u64)>,
+    pub on_ended: Box<dyn FnMut()>,
+    pub on_playing: Box<dyn FnMut()>,
+    pub on_pause: Box<dyn FnMut()>,
+    pub on_loading: Box<dyn FnMut()>,
+    pub on_error: Box<dyn FnMut(String)>,
+    pub on_media_action: Box<dyn FnMut(String, u64)>,
+}
+
+pub fn audio_subscribe(mut cbs: AudioCallbacks) {
+    let Some(obj) = audio_obj() else { return };
+    let Ok(sub_val) = Reflect::get(&obj, &JsValue::from_str("subscribe")) else {
+        return;
+    };
+    let Ok(sub_fn) = sub_val.dyn_into::<Function>() else {
+        return;
+    };
+
+    let map = Object::new();
+
+    let cb_time = Closure::<dyn FnMut(f64, f64)>::new(move |cur: f64, dur: f64| {
+        (cbs.on_time_update)(cur.max(0.0) as u64, dur.max(0.0) as u64);
+    });
+    let cb_ended = Closure::<dyn FnMut()>::new(move || (cbs.on_ended)());
+    let cb_playing = Closure::<dyn FnMut()>::new(move || (cbs.on_playing)());
+    let cb_pause = Closure::<dyn FnMut()>::new(move || (cbs.on_pause)());
+    let cb_loading = Closure::<dyn FnMut()>::new(move || (cbs.on_loading)());
+    let cb_error = Closure::<dyn FnMut(String)>::new(move |msg: String| (cbs.on_error)(msg));
+    let cb_media = Closure::<dyn FnMut(String, f64)>::new(move |act: String, ms: f64| {
+        (cbs.on_media_action)(act, ms.max(0.0) as u64);
+    });
+
+    let _ = Reflect::set(&map, &JsValue::from_str("onTimeUpdate"), cb_time.as_ref());
+    let _ = Reflect::set(&map, &JsValue::from_str("onEnded"), cb_ended.as_ref());
+    let _ = Reflect::set(&map, &JsValue::from_str("onPlaying"), cb_playing.as_ref());
+    let _ = Reflect::set(&map, &JsValue::from_str("onPause"), cb_pause.as_ref());
+    let _ = Reflect::set(&map, &JsValue::from_str("onLoading"), cb_loading.as_ref());
+    let _ = Reflect::set(&map, &JsValue::from_str("onError"), cb_error.as_ref());
+    let _ = Reflect::set(&map, &JsValue::from_str("onMediaAction"), cb_media.as_ref());
+
+    let _ = sub_fn.call1(&obj, &map);
+
+    cb_time.forget();
+    cb_ended.forget();
+    cb_playing.forget();
+    cb_pause.forget();
+    cb_loading.forget();
+    cb_error.forget();
+    cb_media.forget();
+}
+
+/* ---- window.AiraLxRuntime Bridge ---- */
+
+fn lx_obj() -> Option<JsValue> {
+    let win = global_window()?;
+    let val = Reflect::get(&win, &JsValue::from_str("AiraLxRuntime")).ok()?;
+    if val.is_undefined() || val.is_null() {
+        None
+    } else {
+        Some(val)
+    }
+}
+
+pub async fn lx_runtime_load_script(id: &str, script_text: &str) -> Result<LxInitResult, String> {
+    let obj = lx_obj().ok_or_else(|| "AiraLxRuntime unavailable".to_string())?;
+    let fn_val = Reflect::get(&obj, &JsValue::from_str("loadScript")).map_err(js_err_to_string)?;
+    let func: Function = fn_val.dyn_into().map_err(js_err_to_string)?;
+    let res = func
+        .call2(&obj, &JsValue::from_str(id), &JsValue::from_str(script_text))
+        .map_err(js_err_to_string)?;
+    let promise: Promise = res.dyn_into().map_err(js_err_to_string)?;
+    let out = JsFuture::from(promise).await.map_err(js_err_to_string)?;
+    serde_wasm_bindgen::from_value(out).map_err(|e| e.to_string())
+}
+
+pub fn lx_runtime_unload() {
+    if let Some(obj) = lx_obj() {
+        if let Ok(fn_val) = Reflect::get(&obj, &JsValue::from_str("unload")) {
+            if let Ok(func) = fn_val.dyn_into::<Function>() {
+                let _ = func.call0(&obj);
+            }
+        }
+    }
+}
+
+pub async fn lx_runtime_request_music_url(
+    source: &str,
+    track: &Track,
+    quality: &str,
+) -> Result<String, String> {
+    let obj = lx_obj().ok_or_else(|| "AiraLxRuntime unavailable".to_string())?;
+    let fn_val =
+        Reflect::get(&obj, &JsValue::from_str("requestMusicUrl")).map_err(js_err_to_string)?;
+    let func: Function = fn_val.dyn_into().map_err(js_err_to_string)?;
+    let track_js = serde_wasm_bindgen::to_value(track).map_err(|e| e.to_string())?;
+    let res = func
+        .call3(
+            &obj,
+            &JsValue::from_str(source),
+            &track_js,
+            &JsValue::from_str(quality),
+        )
+        .map_err(js_err_to_string)?;
+    let promise: Promise = res.dyn_into().map_err(js_err_to_string)?;
+    let out = JsFuture::from(promise).await.map_err(js_err_to_string)?;
+    out.as_string()
+        .ok_or_else(|| "LX runtime returned non-string URL".to_string())
+}
+
+pub async fn lx_runtime_request_lyric(source: &str, track: &Track) -> Result<LyricData, String> {
+    let obj = lx_obj().ok_or_else(|| "AiraLxRuntime unavailable".to_string())?;
+    let fn_val =
+        Reflect::get(&obj, &JsValue::from_str("requestLyric")).map_err(js_err_to_string)?;
+    let func: Function = fn_val.dyn_into().map_err(js_err_to_string)?;
+    let track_js = serde_wasm_bindgen::to_value(track).map_err(|e| e.to_string())?;
+    let res = func
+        .call2(&obj, &JsValue::from_str(source), &track_js)
+        .map_err(js_err_to_string)?;
+    let promise: Promise = res.dyn_into().map_err(js_err_to_string)?;
+    let out = JsFuture::from(promise).await.map_err(js_err_to_string)?;
+    serde_wasm_bindgen::from_value(out).map_err(|e| e.to_string())
+}
+
+/* ---- Browser Preview Demo Data (when window.__TAURI__ is absent) ---- */
+
+fn demo_tracks() -> Vec<Track> {
+    vec![
+        Track {
+            id: "demo-1".to_string(),
+            source: "wy".to_string(),
+            name: "Liquid Glass Overture".to_string(),
+            artist: "Aira Ensemble".to_string(),
+            album: "Golden Gate Sessions".to_string(),
+            duration_ms: 214_000,
+            cover_url: None,
+            qualities: vec!["128k".into(), "320k".into(), "flac".into()],
+            extra: serde_json::Value::Null,
+        },
+        Track {
+            id: "demo-2".to_string(),
+            source: "kw".to_string(),
+            name: "夜曲 Nocturne".to_string(),
+            artist: "林间风".to_string(),
+            album: "Midnight Resonance".to_string(),
+            duration_ms: 238_000,
+            cover_url: None,
+            qualities: vec!["128k".into(), "320k".into()],
+            extra: serde_json::Value::Null,
+        },
+        Track {
+            id: "demo-3".to_string(),
+            source: "kg".to_string(),
+            name: "晴天之夏".to_string(),
+            artist: "Echo Horizon".to_string(),
+            album: "Coastal Breeze".to_string(),
+            duration_ms: 196_000,
+            cover_url: None,
+            qualities: vec!["128k".into(), "320k".into(), "flac".into()],
+            extra: serde_json::Value::Null,
+        },
+        Track {
+            id: "demo-4".to_string(),
+            source: "tx".to_string(),
+            name: "Starlight Refraction".to_string(),
+            artist: "Lumina Studio".to_string(),
+            album: "Prism".to_string(),
+            duration_ms: 261_000,
+            cover_url: None,
+            qualities: vec!["128k".into(), "320k".into()],
+            extra: serde_json::Value::Null,
+        },
+    ]
+}
+
+fn demo_charts(source: &str) -> Vec<ChartInfo> {
+    vec![
+        ChartInfo {
+            id: "hot".into(),
+            source: source.into(),
+            name: "热歌榜".into(),
+            description: "当前热度最高单曲".into(),
+            cover_url: None,
+            update_freq: "每日更新".into(),
+        },
+        ChartInfo {
+            id: "new".into(),
+            source: source.into(),
+            name: "新歌榜".into(),
+            description: "最新发行精选".into(),
+            cover_url: None,
+            update_freq: "每日更新".into(),
+        },
+        ChartInfo {
+            id: "soar".into(),
+            source: source.into(),
+            name: "飙升榜".into(),
+            description: "播放量飙升曲目".into(),
+            cover_url: None,
+            update_freq: "每日更新".into(),
+        },
+    ]
+}
+
+fn demo_playlists(source: &str) -> Vec<PlaylistSummary> {
+    vec![
+        PlaylistSummary {
+            id: "pl-1".into(),
+            source: source.into(),
+            name: "深夜编码 · Lo-Fi & Synthwave".into(),
+            creator: "Aira Picks".into(),
+            cover_url: None,
+            play_count: 540_000,
+            track_count: 32,
+        },
+        PlaylistSummary {
+            id: "pl-2".into(),
+            source: source.into(),
+            name: "华语流行精选集".into(),
+            creator: "Aira Picks".into(),
+            cover_url: None,
+            play_count: 920_000,
+            track_count: 45,
+        },
+        PlaylistSummary {
+            id: "pl-3".into(),
+            source: source.into(),
+            name: "无损 Hi-Fi 试听室".into(),
+            creator: "Audiophile".into(),
+            cover_url: None,
+            play_count: 310_000,
+            track_count: 24,
+        },
+    ]
+}

@@ -1,0 +1,7 @@
+/target/
+ui/pkg/
+/dist/
+*.exe
+*.pdb
+.DS_Store
+Thumbs.db

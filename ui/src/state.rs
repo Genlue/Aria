@@ -1,0 +1,745 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use glass_design::prelude::*;
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::JsCast;
+
+use crate::tauri_bridge::{self, AudioCallbacks};
+use crate::types::{
+    active_lyric_index, format_duration, parse_lrc, source_label, AppPage, AppSettings,
+    LxInitResult, LxSourceMeta, Track, UserPlaylist,
+};
+
+pub const ACCENT_PRESETS: &[(&str, &str)] = &[
+    ("海蓝", "#0a84ff"),
+    ("靛紫", "#5e5ce6"),
+    ("品红", "#ff2d55"),
+    ("琥珀", "#ff9f0a"),
+    ("翠绿", "#30d158"),
+    ("青碧", "#32ade6"),
+    ("紫罗兰", "#af52de"),
+];
+
+pub fn normalize_accent_static(raw: &str) -> &'static str {
+    for &(_, hex) in ACCENT_PRESETS {
+        if raw.eq_ignore_ascii_case(hex) {
+            return hex;
+        }
+    }
+    match raw.to_ascii_lowercase().as_str() {
+        "indigo" => "#5e5ce6",
+        "blue" => "#0a84ff",
+        "pink" | "rose" => "#ff2d55",
+        "orange" | "amber" => "#ff9f0a",
+        "green" => "#30d158",
+        "teal" | "cyan" => "#32ade6",
+        "purple" => "#af52de",
+        _ => "#0a84ff",
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct PlayerState {
+    pub active_page: RwSignal<AppPage>,
+    pub nav_hidden: RwSignal<bool>,
+    pub maximized: RwSignal<bool>,
+
+    pub current_track: RwSignal<Option<Track>>,
+    pub queue: RwSignal<Vec<Track>>,
+    pub queue_index: RwSignal<Option<usize>>,
+    pub play_mode: RwSignal<PlayMode>,
+    pub playing: RwSignal<bool>,
+    pub loading: RwSignal<bool>,
+    pub current_ms: RwSignal<u64>,
+    pub duration_ms: RwSignal<u64>,
+    pub volume: RwSignal<f64>,
+    pub muted: RwSignal<bool>,
+    pub spectrum: RwSignal<Vec<f32>>,
+
+    pub lyrics: RwSignal<Vec<LyricLine>>,
+    pub active_lyric_idx: RwSignal<Option<usize>>,
+
+    pub favorites: RwSignal<Vec<Track>>,
+    pub playlists: RwSignal<Vec<UserPlaylist>>,
+    pub history: RwSignal<Vec<Track>>,
+    pub settings: RwSignal<AppSettings>,
+
+    pub lx_sources: RwSignal<Vec<LxSourceMeta>>,
+    pub lx_supported_sources: RwSignal<Vec<String>>,
+    pub lx_active_info: RwSignal<Option<LxInitResult>>,
+
+    pub eq_bands: RwSignal<[f64; 10]>,
+    pub eq_preset: RwSignal<String>,
+
+    pub queue_open: RwSignal<bool>,
+    pub now_playing_open: RwSignal<bool>,
+    pub eq_open: RwSignal<bool>,
+    pub playlist_picker_track: RwSignal<Option<Track>>,
+
+    pub search_query: RwSignal<String>,
+    pub search_trigger: RwSignal<u64>,
+    pub active_quality_label: RwSignal<Option<String>>,
+
+    play_generation: RwSignal<u64>,
+}
+
+impl PlayerState {
+    pub fn provide() -> Self {
+        let state = Self {
+            active_page: RwSignal::new(AppPage::Discover),
+            nav_hidden: RwSignal::new(false),
+            maximized: RwSignal::new(false),
+
+            current_track: RwSignal::new(None),
+            queue: RwSignal::new(Vec::new()),
+            queue_index: RwSignal::new(None),
+            play_mode: RwSignal::new(PlayMode::LoopList),
+            playing: RwSignal::new(false),
+            loading: RwSignal::new(false),
+            current_ms: RwSignal::new(0),
+            duration_ms: RwSignal::new(0),
+            volume: RwSignal::new(0.8),
+            muted: RwSignal::new(false),
+            spectrum: RwSignal::new(vec![0.06; 24]),
+
+            lyrics: RwSignal::new(Vec::new()),
+            active_lyric_idx: RwSignal::new(None),
+
+            favorites: RwSignal::new(Vec::new()),
+            playlists: RwSignal::new(Vec::new()),
+            history: RwSignal::new(Vec::new()),
+            settings: RwSignal::new(AppSettings::default()),
+
+            lx_sources: RwSignal::new(Vec::new()),
+            lx_supported_sources: RwSignal::new(Vec::new()),
+            lx_active_info: RwSignal::new(None),
+
+            eq_bands: RwSignal::new([0.0; 10]),
+            eq_preset: RwSignal::new("flat".to_string()),
+
+            queue_open: RwSignal::new(false),
+            now_playing_open: RwSignal::new(false),
+            eq_open: RwSignal::new(false),
+            playlist_picker_track: RwSignal::new(None),
+
+            search_query: RwSignal::new(String::new()),
+            search_trigger: RwSignal::new(0),
+            active_quality_label: RwSignal::new(None),
+
+            play_generation: RwSignal::new(0),
+        };
+        provide_context(state);
+        state.init_audio_listeners();
+        state.init_spectrum_loop();
+        state.load_initial_data();
+        state
+    }
+
+    pub fn use_state() -> Self {
+        expect_context::<Self>()
+    }
+
+    fn init_audio_listeners(self) {
+        tauri_bridge::audio_subscribe(AudioCallbacks {
+            on_time_update: Box::new(move |cur, dur| {
+                self.current_ms.set(cur);
+                if dur > 0 {
+                    self.duration_ms.set(dur);
+                }
+                let next_idx = self.lyrics.with_untracked(|lines| {
+                    let converted: Vec<crate::types::ParsedLyricLine> = lines
+                        .iter()
+                        .map(|l| crate::types::ParsedLyricLine {
+                            time_ms: l.time_ms,
+                            text: l.text.clone(),
+                            translation: l.translation.clone(),
+                        })
+                        .collect();
+                    active_lyric_index(&converted, cur)
+                });
+                if self.active_lyric_idx.get_untracked() != next_idx {
+                    self.active_lyric_idx.set(next_idx);
+                }
+            }),
+            on_ended: Box::new(move || {
+                self.playing.set(false);
+                self.handle_track_ended();
+            }),
+            on_playing: Box::new(move || {
+                self.loading.set(false);
+                self.playing.set(true);
+            }),
+            on_pause: Box::new(move || {
+                self.playing.set(false);
+            }),
+            on_loading: Box::new(move || {
+                self.loading.set(true);
+            }),
+            on_error: Box::new(move |msg| {
+                self.loading.set(false);
+                self.playing.set(false);
+                toast_with(format!("音频播放失败：{msg}"), Tone::Danger, None);
+            }),
+            on_media_action: Box::new(move |action, ms| match action.as_str() {
+                "play" | "pause" => self.toggle_play(),
+                "prev" => self.play_prev(),
+                "next" => self.play_next(),
+                "seek" => self.seek_ms(ms),
+                _ => {}
+            }),
+        });
+    }
+
+    fn init_spectrum_loop(self) {
+        let raf_cb: Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>> = Rc::new(RefCell::new(None));
+        let raf_cb_clone = raf_cb.clone();
+        let last_tick = Rc::new(RefCell::new(0.0f64));
+
+        *raf_cb.borrow_mut() = Some(Closure::new(move |ts: f64| {
+            let should_sample = {
+                let mut prev = last_tick.borrow_mut();
+                if ts - *prev >= 33.0 {
+                    *prev = ts;
+                    true
+                } else {
+                    false
+                }
+            };
+            if should_sample && self.playing.get_untracked() {
+                let bars = tauri_bridge::audio_get_spectrum(24);
+                self.spectrum.set(bars);
+            }
+            if let Some(win) = web_sys::window() {
+                if let Some(cb) = raf_cb_clone.borrow().as_ref() {
+                    let _ = win.request_animation_frame(cb.as_ref().unchecked_ref());
+                }
+            }
+        }));
+
+        if let Some(win) = web_sys::window() {
+            if let Some(cb) = raf_cb.borrow().as_ref() {
+                let _ = win.request_animation_frame(cb.as_ref().unchecked_ref());
+            }
+        }
+    }
+
+    fn load_initial_data(self) {
+        let theme = use_context::<Theme>();
+        spawn_local(async move {
+            if let Ok(lib) = tauri_bridge::library_load().await {
+                self.favorites.set(lib.favorites);
+                self.playlists.set(lib.playlists);
+                self.history.set(lib.history);
+                if let Some(th) = theme {
+                    apply_theme_settings(th, &lib.settings);
+                }
+                let active_lx = lib.settings.active_lx_source_id.clone();
+                self.settings.set(lib.settings);
+                if let Some(lx_id) = active_lx {
+                    self.activate_lx_source_silent(Some(lx_id)).await;
+                }
+            }
+            if let Ok(sources) = tauri_bridge::lx_sources_list().await {
+                self.lx_sources.set(sources);
+            }
+        });
+    }
+
+    pub fn apply_settings(self, next: AppSettings) {
+        if let Some(th) = use_context::<Theme>() {
+            apply_theme_settings(th, &next);
+        }
+        self.settings.set(next.clone());
+        spawn_local(async move {
+            if let Err(e) = tauri_bridge::settings_save(&next).await {
+                toast_with(format!("保存设置失败：{e}"), Tone::Danger, None);
+            }
+        });
+    }
+
+    pub fn is_favorite(self, track_key: &str) -> bool {
+        self.favorites
+            .with(|favs| favs.iter().any(|t| t.key() == track_key))
+    }
+
+    pub fn to_track_items(self, tracks: &[Track]) -> Vec<TrackItem> {
+        let favs = self.favorites.get();
+        tracks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let key = t.key();
+                let liked = favs.iter().any(|f| f.key() == key);
+                let quality_label = t.qualities.last().cloned();
+                TrackItem {
+                    id: key,
+                    index: i + 1,
+                    title: t.name.clone(),
+                    artist: t.artist.clone(),
+                    album: t.album.clone(),
+                    duration: format_duration(t.duration_ms),
+                    cover_url: t.cover_url.clone(),
+                    source_label: Some(source_label(&t.source).to_string()),
+                    quality_label,
+                    liked,
+                }
+            })
+            .collect()
+    }
+
+    pub fn player_track_info(self) -> Option<PlayerTrackInfo> {
+        let track = self.current_track.get()?;
+        let liked = self.is_favorite(&track.key());
+        let quality = self
+            .active_quality_label
+            .get()
+            .or_else(|| Some(self.settings.get().quality));
+        Some(PlayerTrackInfo {
+            id: track.key(),
+            title: track.name.clone(),
+            artist: track.artist.clone(),
+            cover_url: track.cover_url.clone(),
+            quality_label: quality,
+            source_label: Some(source_label(&track.source).to_string()),
+            liked,
+        })
+    }
+
+    pub fn play_tracks(self, tracks: Vec<Track>, start_idx: usize) {
+        if tracks.is_empty() {
+            return;
+        }
+        let idx = start_idx.min(tracks.len() - 1);
+        self.queue.set(tracks);
+        self.play_at_index(idx);
+    }
+
+    #[allow(dead_code)]
+    pub fn play_single_track(self, track: Track) {
+        let key = track.key();
+        let existing = self
+            .queue
+            .with_untracked(|q| q.iter().position(|t| t.key() == key));
+        if let Some(idx) = existing {
+            self.play_at_index(idx);
+        } else {
+            let mut q = self.queue.get_untracked();
+            let insert_at = self
+                .queue_index
+                .get_untracked()
+                .map(|i| (i + 1).min(q.len()))
+                .unwrap_or(q.len());
+            q.insert(insert_at, track);
+            self.queue.set(q);
+            self.play_at_index(insert_at);
+        }
+    }
+
+    pub fn play_at_index(self, idx: usize) {
+        let track = self.queue.with_untracked(|q| q.get(idx).cloned());
+        let Some(track) = track else { return };
+
+        if self.current_track.get_untracked().as_ref().map(|t| t.key()) == Some(track.key())
+            && self.queue_index.get_untracked() == Some(idx)
+            && self.current_ms.get_untracked() > 0
+        {
+            self.toggle_play();
+            return;
+        }
+
+        let gen = self.play_generation.get_untracked() + 1;
+        self.play_generation.set(gen);
+
+        self.queue_index.set(Some(idx));
+        self.current_track.set(Some(track.clone()));
+        self.current_ms.set(0);
+        self.duration_ms.set(track.duration_ms);
+        self.loading.set(true);
+        self.playing.set(false);
+        self.lyrics.set(Vec::new());
+        self.active_lyric_idx.set(None);
+
+        let quality = self.settings.get_untracked().quality;
+        let lx_supports = self
+            .lx_supported_sources
+            .with_untracked(|s| s.iter().any(|src| src == &track.source));
+        let has_lx = self
+            .lx_active_info
+            .with_untracked(|info| info.as_ref().is_some_and(|i| i.ok));
+
+        let history_track = track.clone();
+        spawn_local(async move {
+            let _ = tauri_bridge::library_record_history(&history_track).await;
+            if let Ok(lib) = tauri_bridge::library_load().await {
+                self.history.set(lib.history);
+            }
+        });
+
+        // Fetch lyrics in parallel
+        let lyric_track = track.clone();
+        spawn_local(async move {
+            let lyric_res = if has_lx && lx_supports {
+                match tauri_bridge::lx_runtime_request_lyric(&lyric_track.source, &lyric_track)
+                    .await
+                {
+                    Ok(data) if !data.lyric.is_empty() => Ok(data),
+                    _ => tauri_bridge::music_get_lyric(&lyric_track).await,
+                }
+            } else {
+                tauri_bridge::music_get_lyric(&lyric_track).await
+            };
+            if self.play_generation.get_untracked() != gen {
+                return;
+            }
+            if let Ok(data) = lyric_res {
+                let parsed = parse_lrc(&data.lyric, data.tlyric.as_deref());
+                let converted = parsed
+                    .into_iter()
+                    .map(|l| LyricLine {
+                        time_ms: l.time_ms,
+                        text: l.text,
+                        translation: l.translation,
+                    })
+                    .collect();
+                self.lyrics.set(converted);
+            }
+        });
+
+        // Resolve playable stream URL (LX source first if active & supported, else backend engine)
+        spawn_local(async move {
+            let mut resolved_url: Option<String> = None;
+            let mut resolved_quality = quality.clone();
+
+            if has_lx && lx_supports && track.source != "local" {
+                if let Ok(raw_url) =
+                    tauri_bridge::lx_runtime_request_music_url(&track.source, &track, &quality)
+                        .await
+                {
+                    if let Ok(proxied) = tauri_bridge::audio_proxy_register(&raw_url, None).await {
+                        resolved_url = Some(proxied);
+                    } else {
+                        resolved_url = Some(raw_url);
+                    }
+                }
+            }
+
+            if resolved_url.is_none() {
+                match tauri_bridge::music_get_url(&track, Some(&quality)).await {
+                    Ok(info) => {
+                        resolved_quality = info.quality;
+                        resolved_url = Some(if info.proxy_url.is_empty() {
+                            info.url
+                        } else {
+                            info.proxy_url
+                        });
+                    }
+                    Err(err) => {
+                        if self.play_generation.get_untracked() == gen {
+                            self.loading.set(false);
+                            toast_with(format!("无法获取音频流：{err}"), Tone::Danger, None);
+                        }
+                        return;
+                    }
+                }
+            }
+
+            if self.play_generation.get_untracked() != gen {
+                return;
+            }
+
+            if let Some(url) = resolved_url {
+                self.active_quality_label.set(Some(resolved_quality));
+                if let Err(err) = tauri_bridge::audio_load_and_play(&url, &track).await {
+                    if self.play_generation.get_untracked() == gen {
+                        self.loading.set(false);
+                        self.playing.set(false);
+                        toast_with(format!("播放失败：{err}"), Tone::Warning, None);
+                    }
+                }
+            }
+        });
+    }
+
+    pub fn toggle_play(self) {
+        if self.playing.get_untracked() {
+            tauri_bridge::audio_pause();
+            self.playing.set(false);
+        } else if self.current_track.with_untracked(|t| t.is_some()) {
+            spawn_local(async move {
+                if let Err(err) = tauri_bridge::audio_play().await {
+                    toast_with(format!("恢复播放失败：{err}"), Tone::Warning, None);
+                }
+            });
+        }
+    }
+
+    fn handle_track_ended(self) {
+        let mode = self.play_mode.get_untracked();
+        let len = self.queue.with_untracked(|q| q.len());
+        if len == 0 {
+            return;
+        }
+        let cur = self.queue_index.get_untracked().unwrap_or(0);
+        match mode {
+            PlayMode::LoopOne => {
+                self.seek_ms(0);
+                let _ = spawn_local(async move {
+                    let _ = tauri_bridge::audio_play().await;
+                });
+            }
+            PlayMode::Sequential => {
+                if cur + 1 < len {
+                    self.play_at_index(cur + 1);
+                } else {
+                    self.playing.set(false);
+                }
+            }
+            PlayMode::LoopList => {
+                let next = (cur + 1) % len;
+                self.play_at_index(next);
+            }
+            PlayMode::Shuffle => {
+                if len == 1 {
+                    self.seek_ms(0);
+                    spawn_local(async move {
+                        let _ = tauri_bridge::audio_play().await;
+                    });
+                } else {
+                    let r = (js_sys::Math::random() * len as f64).floor() as usize;
+                    let next = if r == cur { (cur + 1) % len } else { r };
+                    self.play_at_index(next);
+                }
+            }
+        }
+    }
+
+    pub fn play_next(self) {
+        let len = self.queue.with_untracked(|q| q.len());
+        if len == 0 {
+            return;
+        }
+        let cur = self.queue_index.get_untracked().unwrap_or(0);
+        let next = match self.play_mode.get_untracked() {
+            PlayMode::Shuffle if len > 1 => {
+                let r = (js_sys::Math::random() * len as f64).floor() as usize;
+                if r == cur {
+                    (cur + 1) % len
+                } else {
+                    r
+                }
+            }
+            _ => (cur + 1) % len,
+        };
+        self.play_at_index(next);
+    }
+
+    pub fn play_prev(self) {
+        let len = self.queue.with_untracked(|q| q.len());
+        if len == 0 {
+            return;
+        }
+        let cur = self.queue_index.get_untracked().unwrap_or(0);
+        let prev = if cur == 0 { len - 1 } else { cur - 1 };
+        self.play_at_index(prev);
+    }
+
+    pub fn seek_ms(self, ms: u64) {
+        self.current_ms.set(ms);
+        tauri_bridge::audio_seek(ms);
+    }
+
+    pub fn set_volume(self, vol: f64) {
+        let v = vol.clamp(0.0, 1.0);
+        self.volume.set(v);
+        if v > 0.0 && self.muted.get_untracked() {
+            self.muted.set(false);
+            tauri_bridge::audio_set_muted(false);
+        }
+        tauri_bridge::audio_set_volume(v);
+    }
+
+    pub fn toggle_mute(self) {
+        let next = !self.muted.get_untracked();
+        self.muted.set(next);
+        tauri_bridge::audio_set_muted(next);
+    }
+
+    pub fn cycle_play_mode(self) {
+        let next = self.play_mode.get_untracked().next();
+        self.play_mode.set(next);
+        toast(format!("播放模式：{}", next.label()));
+    }
+
+    pub fn toggle_favorite(self, track: Track) {
+        let key = track.key();
+        let was_fav = self.is_favorite(&key);
+        self.favorites.update(|favs| {
+            if was_fav {
+                favs.retain(|t| t.key() != key);
+            } else {
+                favs.insert(0, track.clone());
+            }
+        });
+        spawn_local(async move {
+            match tauri_bridge::library_toggle_favorite(&track).await {
+                Ok(now_fav) => {
+                    toast_with(
+                        if now_fav {
+                            "已添加到我喜欢的音乐"
+                        } else {
+                            "已取消喜欢"
+                        },
+                        Tone::Success,
+                        None,
+                    );
+                }
+                Err(err) => {
+                    toast_with(format!("收藏操作失败：{err}"), Tone::Danger, None);
+                }
+            }
+        });
+    }
+
+    pub fn add_to_queue(self, track: Track) {
+        let key = track.key();
+        let already = self
+            .queue
+            .with_untracked(|q| q.iter().any(|t| t.key() == key));
+        if already {
+            toast("该曲目已在播放队列中");
+            return;
+        }
+        let name = track.name.clone();
+        self.queue.update(|q| q.push(track));
+        toast_with(format!("已加入队列：{name}"), Tone::Success, None);
+    }
+
+    pub fn remove_from_queue(self, idx: usize) {
+        self.queue.update(|q| {
+            if idx < q.len() {
+                q.remove(idx);
+            }
+        });
+        if let Some(cur) = self.queue_index.get_untracked() {
+            if idx < cur {
+                self.queue_index.set(Some(cur - 1));
+            } else if idx == cur {
+                let len = self.queue.with_untracked(|q| q.len());
+                if len == 0 {
+                    self.queue_index.set(None);
+                } else {
+                    self.play_at_index(cur.min(len - 1));
+                }
+            }
+        }
+    }
+
+    pub fn clear_queue(self) {
+        self.queue.set(Vec::new());
+        self.queue_index.set(None);
+    }
+
+    pub fn download_track(self, track: Track) {
+        let q = self.settings.get_untracked().quality;
+        toast(format!("开始下载：{}", track.name));
+        spawn_local(async move {
+            match tauri_bridge::track_download(&track, Some(&q), None).await {
+                Ok(rec) => {
+                    toast_with(
+                        format!("下载完成：{} ({})", rec.track.name, rec.quality),
+                        Tone::Success,
+                        None,
+                    );
+                }
+                Err(err) => {
+                    toast_with(format!("下载失败：{err}"), Tone::Danger, None);
+                }
+            }
+        });
+    }
+
+    pub fn set_eq_band(self, idx: usize, db: f64) {
+        self.eq_bands.update(|b| {
+            if idx < 10 {
+                b[idx] = db.clamp(-12.0, 12.0);
+            }
+        });
+        self.eq_preset.set("custom".to_string());
+        let bands = self.eq_bands.get_untracked();
+        tauri_bridge::audio_set_eq_bands(&bands);
+    }
+
+    pub fn apply_eq_preset(self, preset: &str) {
+        let bands = tauri_bridge::audio_set_eq_preset(preset);
+        self.eq_bands.set(bands);
+        self.eq_preset.set(preset.to_string());
+    }
+
+    pub fn activate_lx_source(self, id: Option<String>) {
+        spawn_local(async move {
+            self.activate_lx_source_silent(id).await;
+        });
+    }
+
+    async fn activate_lx_source_silent(self, id: Option<String>) {
+        match id {
+            None => {
+                tauri_bridge::lx_runtime_unload();
+                self.lx_supported_sources.set(Vec::new());
+                self.lx_active_info.set(None);
+                let _ = tauri_bridge::lx_source_set_active(None).await;
+                self.settings.update(|s| s.active_lx_source_id = None);
+            }
+            Some(source_id) => {
+                match tauri_bridge::lx_source_get_script(&source_id).await {
+                    Ok(script) => {
+                        match tauri_bridge::lx_runtime_load_script(&source_id, &script).await {
+                            Ok(res) => {
+                                let keys: Vec<String> = res.sources.keys().cloned().collect();
+                                let ok = res.ok;
+                                let err = res.error.clone();
+                                self.lx_supported_sources.set(keys);
+                                self.lx_active_info.set(Some(res));
+                                if ok {
+                                    let _ = tauri_bridge::lx_source_set_active(Some(&source_id))
+                                        .await;
+                                    self.settings
+                                        .update(|s| s.active_lx_source_id = Some(source_id));
+                                    toast_with("自定义音源已激活", Tone::Success, None);
+                                } else {
+                                    toast_with(
+                                        format!(
+                                            "音源加载未就绪：{}",
+                                            err.unwrap_or_else(|| "未知错误".into())
+                                        ),
+                                        Tone::Warning,
+                                        None,
+                                    );
+                                }
+                            }
+                            Err(e) => {
+                                toast_with(format!("音源运行失败：{e}"), Tone::Danger, None);
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        toast_with(format!("读取音源脚本失败：{e}"), Tone::Danger, None);
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn apply_theme_settings(theme: Theme, settings: &AppSettings) {
+    let mode = match settings.theme_mode.as_str() {
+        "light" => ThemeMode::Light,
+        "dark" => ThemeMode::Dark,
+        _ => ThemeMode::System,
+    };
+    theme.set_mode(mode);
+    theme.set_accent(normalize_accent_static(&settings.accent_color));
+}
