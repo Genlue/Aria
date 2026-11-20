@@ -21,13 +21,10 @@ try {
         --out-dir $PkgDir $WasmPath
     if ($LASTEXITCODE -ne 0) { throw "wasm-bindgen failed with exit code $LASTEXITCODE" }
 
-    Write-Host "[3/5] Syncing wallpaper.js from GlassDesign host..." -ForegroundColor Cyan
-    $HostWallpaper = Join-Path $RootDir "..\GlassDesign\host\assets\wallpaper.js"
-    $UiWallpaper = Join-Path $RootDir "ui\wallpaper.js"
-    if (Test-Path $HostWallpaper) {
-        Copy-Item -Path $HostWallpaper -Destination $UiWallpaper -Force
-    } else {
-        Write-Warning "Host wallpaper.js not found at $HostWallpaper"
+    Write-Host "[3/5] Verifying UI static assets..." -ForegroundColor Cyan
+    $UiIndex = Join-Path $RootDir "ui\index.html"
+    if (-not (Test-Path $UiIndex)) {
+        throw "UI entry not found at $UiIndex"
     }
 
     if ($Debug) {

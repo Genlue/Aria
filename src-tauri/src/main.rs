@@ -55,7 +55,14 @@ fn main() {
             commands::downloads_list,
         ])
         .setup(|app| {
-            glass_design_host::install(app.handle())?;
+            // Disable WDA_EXCLUDEFROMCAPTURE so the window is visible (not blacked out)
+            // in remote desktop (e.g. GameViewer), screen capture, and taskbar previews.
+            glass_design_host::install_with(
+                app.handle(),
+                glass_design_host::HostOptions {
+                    exclude_from_capture: false,
+                },
+            )?;
 
             let storage = Storage::new_default()
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;

@@ -7,20 +7,58 @@
   <title>Aira</title>
   <style>
     html, body { height: 100%; margin: 0; overflow: hidden; }
-    body { background: transparent; }
+    body { background: transparent; color: #f5f5f7; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+    #wallpaper {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      background:
+        radial-gradient(1100px 760px at 16% 8%, rgb(122 92 214 / 0.82), transparent 62%),
+        radial-gradient(900px 680px at 84% 14%, rgb(214 122 84 / 0.68), transparent 58%),
+        radial-gradient(1000px 900px at 72% 92%, rgb(52 116 148 / 0.74), transparent 62%),
+        linear-gradient(158deg, #191a2b 0%, #2a2338 42%, #3a2b33 72%, #241f2c 100%);
+    }
+    #aira-boot-error {
+      position: fixed;
+      inset: 24px;
+      z-index: 9999;
+      display: none;
+      padding: 20px 24px;
+      border-radius: 14px;
+      background: rgba(24, 24, 30, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #ff8a80;
+      font: 13px/1.6 ui-monospace, Consolas, monospace;
+      white-space: pre-wrap;
+      overflow: auto;
+    }
   </style>
   <link rel="stylesheet" href="app.css" />
 </head>
 <body>
   <div id="wallpaper" data-source="demo"></div>
   <div id="app"></div>
+  <pre id="aira-boot-error"></pre>
 
-  <script src="wallpaper.js"></script>
+  <script>
+    if (window.__TAURI__) {
+      document.documentElement.dataset.shell = 'host';
+    }
+  </script>
   <script src="audio-engine.js"></script>
   <script src="lx-runtime.js"></script>
   <script type="module">
-    import init from './pkg/aira_ui.js';
-    await init();
+    try {
+      const { default: init } = await import('./pkg/aira_ui.js');
+      await init();
+    } catch (err) {
+      console.error('[Aira] UI bootstrap failed:', err);
+      const box = document.getElementById('aira-boot-error');
+      if (box) {
+        box.style.display = 'block';
+        box.textContent = 'Aira UI failed to initialize:\n\n' + (err && err.stack ? err.stack : String(err));
+      }
+    }
   </script>
 </body>
 </html>
