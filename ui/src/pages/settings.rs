@@ -1,29 +1,267 @@
 use glass_design::prelude::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use wasm_bindgen_futures::JsFuture;
 
 use crate::state::{normalize_accent_static, PlayerState, ACCENT_PRESETS};
 use crate::tauri_bridge;
 use crate::types::{
-    default_lyric_align, default_lyric_blur_strength, default_lyric_font_size,
-    default_lyric_line_gap, format_bytes, source_label, CachedAudioEntry,
+    default_lyric_active_scale, default_lyric_align, default_lyric_blur_strength,
+    default_lyric_dim_strength, default_lyric_font_size, default_lyric_line_gap,
+    default_webdav_remote_path, default_webdav_url, format_bytes, source_label,
+    BackupApplySummary, BackupImportMode, BackupInspectResult, BackupScopeSelection,
+    CachedAudioEntry, WebDavConfig,
 };
+
+fn format_epoch_ts(secs: u64) -> String {
+    if secs == 0 {
+        return "未知时间".to_string();
+    }
+    let d = js_sys::Date::new(&(secs as f64 * 1000.0).into());
+    let y = d.get_full_year();
+    let m = d.get_month() + 1;
+    let day = d.get_date();
+    let hh = d.get_hours();
+    let mm = d.get_minutes();
+    format!("{y:04}-{m:02}-{day:02} {hh:02}:{mm:02}")
+}
+
+fn backup_download_filename() -> String {
+    let d = js_sys::Date::new_0();
+    let y = d.get_full_year();
+    let m = d.get_month() + 1;
+    let day = d.get_date();
+    format!("aria-backup-{y:04}{m:02}{day:02}.json")
+}
+
+fn format_inspect_summary(info: &BackupInspectResult) -> String {
+    let mut parts = Vec::new();
+    if info.has_sources {
+        parts.push(format!("自定义音源 {} 个", info.sources_count));
+    }
+    if info.has_settings {
+        if info.has_webdav_credentials {
+            parts.push("配置文件（含 WebDAV 凭证）".to_string());
+        } else {
+            parts.push("配置文件".to_string());
+        }
+    }
+    if info.has_playlists {
+        parts.push(format!(
+            "自建歌单 {} 个（共 {} 首）",
+            info.playlists_count, info.playlist_tracks_count
+        ));
+    }
+    if info.has_favorites {
+        parts.push(format!("我的收藏 {} 首", info.favorites_count));
+    }
+    let content = if parts.is_empty() {
+        "未检测到有效数据".to_string()
+    } else {
+        parts.join(" · ")
+    };
+    let time_str = if info.exported_at > 0 {
+        format!("导出时间：{}", format_epoch_ts(info.exported_at))
+    } else {
+        String::new()
+    };
+    let ver_str = if !info.app_version.is_empty() {
+        format!("来自 Aria v{}", info.app_version)
+    } else {
+        String::new()
+    };
+    let meta = [ver_str, time_str]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ｜ ");
+    if meta.is_empty() {
+        content
+    } else {
+        format!("{content}\n{meta}")
+    }
+}
+
+fn format_apply_summary(summary: &BackupApplySummary, mode: BackupImportMode) -> String {
+    let mode_label = match mode {
+        BackupImportMode::Merge => "合并去重",
+        BackupImportMode::Replace => "覆盖替换",
+    };
+    let mut parts = Vec::new();
+    if summary.imported_sources > 0 || summary.total_sources > 0 {
+        parts.push(format!(
+            "自定义音源：处理 {} 个（当前共 {} 个）",
+            summary.imported_sources, summary.total_sources
+        ));
+    }
+    if summary.applied_settings {
+        parts.push("配置文件：已应用".to_string());
+    }
+    if summary.imported_playlists > 0 || summary.total_playlists > 0 {
+        parts.push(format!(
+            "歌单：更新/导入 {} 个（当前共 {} 个）",
+            summary.imported_playlists, summary.total_playlists
+        ));
+    }
+    if summary.imported_favorites > 0 || summary.total_favorites > 0 {
+        parts.push(format!(
+            "收藏：导入 {} 首（当前共 {} 首）",
+            summary.imported_favorites, summary.total_favorites
+        ));
+    }
+    if parts.is_empty() {
+        format!("已完成{mode_label}恢复（无新增变更）")
+    } else {
+        format!("已完成{mode_label}恢复：{}", parts.join(" · "))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct BackupTabSignals {
+    scope_sources: RwSignal<bool>,
+    scope_settings: RwSignal<bool>,
+    scope_playlists: RwSignal<bool>,
+    scope_favorites: RwSignal<bool>,
+    import_mode: RwSignal<String>,
+    include_credentials: RwSignal<bool>,
+    preserve_credentials: RwSignal<bool>,
+    local_path: RwSignal<String>,
+    path_disclosure_open: RwSignal<bool>,
+    picked_file: RwSignal<Option<(String, String, BackupInspectResult)>>,
+    local_feedback: RwSignal<Option<(Tone, String, String)>>,
+    local_busy: RwSignal<bool>,
+    webdav_url: RwSignal<String>,
+    webdav_username: RwSignal<String>,
+    webdav_password: RwSignal<String>,
+    webdav_remote_path: RwSignal<String>,
+    show_password: RwSignal<bool>,
+    webdav_feedback: RwSignal<Option<(Tone, String, String)>>,
+    webdav_busy: RwSignal<Option<&'static str>>,
+}
+
+impl BackupTabSignals {
+    fn new(state: PlayerState) -> Self {
+        let s = state.settings.get_untracked();
+        let url = if s.webdav_url.trim().is_empty() {
+            default_webdav_url()
+        } else {
+            s.webdav_url
+        };
+        let remote = if s.webdav_remote_path.trim().is_empty() {
+            default_webdav_remote_path()
+        } else {
+            s.webdav_remote_path
+        };
+        Self {
+            scope_sources: RwSignal::new(true),
+            scope_settings: RwSignal::new(true),
+            scope_playlists: RwSignal::new(true),
+            scope_favorites: RwSignal::new(true),
+            import_mode: RwSignal::new("merge".to_string()),
+            include_credentials: RwSignal::new(false),
+            preserve_credentials: RwSignal::new(true),
+            local_path: RwSignal::new(String::new()),
+            path_disclosure_open: RwSignal::new(false),
+            picked_file: RwSignal::new(None),
+            local_feedback: RwSignal::new(None),
+            local_busy: RwSignal::new(false),
+            webdav_url: RwSignal::new(url),
+            webdav_username: RwSignal::new(s.webdav_username),
+            webdav_password: RwSignal::new(s.webdav_password),
+            webdav_remote_path: RwSignal::new(remote),
+            show_password: RwSignal::new(false),
+            webdav_feedback: RwSignal::new(None),
+            webdav_busy: RwSignal::new(None),
+        }
+    }
+
+    fn current_scopes(self) -> BackupScopeSelection {
+        BackupScopeSelection {
+            sources: self.scope_sources.get_untracked(),
+            settings: self.scope_settings.get_untracked(),
+            playlists: self.scope_playlists.get_untracked(),
+            favorites: self.scope_favorites.get_untracked(),
+        }
+    }
+
+    fn any_scope_selected(self) -> bool {
+        self.scope_sources.get()
+            || self.scope_settings.get()
+            || self.scope_playlists.get()
+            || self.scope_favorites.get()
+    }
+
+    fn current_mode(self) -> BackupImportMode {
+        if self.import_mode.get_untracked() == "replace" {
+            BackupImportMode::Replace
+        } else {
+            BackupImportMode::Merge
+        }
+    }
+
+    fn current_webdav_config(self) -> WebDavConfig {
+        WebDavConfig {
+            url: self.webdav_url.get_untracked(),
+            username: self.webdav_username.get_untracked(),
+            password: self.webdav_password.get_untracked(),
+            remote_path: self.webdav_remote_path.get_untracked(),
+        }
+    }
+
+    fn sync_webdav_from_settings(self, s: &crate::types::AppSettings) {
+        self.webdav_url.set(if s.webdav_url.trim().is_empty() {
+            default_webdav_url()
+        } else {
+            s.webdav_url.clone()
+        });
+        self.webdav_username.set(s.webdav_username.clone());
+        self.webdav_password.set(s.webdav_password.clone());
+        self.webdav_remote_path
+            .set(if s.webdav_remote_path.trim().is_empty() {
+                default_webdav_remote_path()
+            } else {
+                s.webdav_remote_path.clone()
+            });
+    }
+}
 
 #[component]
 pub fn SettingsPage() -> impl IntoView {
     let state = PlayerState::use_state();
+    let active_tab = RwSignal::new("general".to_string());
     let dl_dir = RwSignal::new(state.settings.get_untracked().download_dir);
     let busy_clearing = RwSignal::new(false);
     let cache_dialog_open = RwSignal::new(false);
     let cached_entries = RwSignal::new(Vec::<CachedAudioEntry>::new());
     let cache_filter = RwSignal::new(String::new());
     let loading_entries = RwSignal::new(false);
+    let backup = BackupTabSignals::new(state);
+    let webdav_hydrated = RwSignal::new(!state.settings.get_untracked().webdav_username.is_empty());
 
-    // Keep download_dir input in sync if settings load asynchronously
+    // Keep download_dir & WebDAV inputs in sync if settings load asynchronously
     Effect::new(move |_| {
-        let dir = state.settings.get().download_dir;
-        if dl_dir.get_untracked().is_empty() && !dir.is_empty() {
-            dl_dir.set(dir);
+        let s = state.settings.get();
+        if dl_dir.get_untracked().is_empty() && !s.download_dir.is_empty() {
+            dl_dir.set(s.download_dir.clone());
+        }
+        if !webdav_hydrated.get_untracked()
+            && (!s.webdav_username.is_empty() || !s.webdav_password.is_empty())
+        {
+            backup.sync_webdav_from_settings(&s);
+            webdav_hydrated.set(true);
+        }
+    });
+
+    // Fetch default local export path once when Settings mounts
+    Effect::new(move |_| {
+        if backup.local_path.get_untracked().is_empty() {
+            spawn_local(async move {
+                if let Ok(path) = tauri_bridge::backup_default_export_path().await {
+                    if backup.local_path.get_untracked().is_empty() {
+                        backup.local_path.set(path);
+                    }
+                }
+            });
         }
     });
 
@@ -42,63 +280,6 @@ pub fn SettingsPage() -> impl IntoView {
         });
     };
 
-    let run_clear = move |scope: &'static str, ok_msg: &'static str| {
-        if busy_clearing.get_untracked() {
-            return;
-        }
-        busy_clearing.set(true);
-        spawn_local(async move {
-            match tauri_bridge::cache_clear(scope).await {
-                Ok(stats) => {
-                    state.cache_stats.set(stats);
-                    if scope == "audio" || scope == "all" {
-                        state.cached_keys.update(|k| k.clear());
-                        cached_entries.set(Vec::new());
-                    }
-                    toast_with(ok_msg, Tone::Success, None);
-                }
-                Err(e) => {
-                    toast_with(format!("清理失败：{e}"), Tone::Danger, None);
-                }
-            }
-            busy_clearing.set(false);
-        });
-    };
-
-    let quality_opts = vec![
-        SelectOption::new("128k", "标准音质 (128 kbps)"),
-        SelectOption::new("320k", "高品质 (320 kbps)"),
-        SelectOption::new("flac", "无损音质 (FLAC)"),
-    ];
-
-    let source_opts = vec![
-        SelectOption::new("all", "聚合搜索 (全部平台)"),
-        SelectOption::new("wy", "网易云音乐"),
-        SelectOption::new("kw", "酷我音乐"),
-        SelectOption::new("kg", "酷狗音乐"),
-        SelectOption::new("tx", "QQ音乐"),
-    ];
-
-    let cache_limit_opts = vec![
-        SelectOption::new("256", "256 MB"),
-        SelectOption::new("512", "512 MB"),
-        SelectOption::new("1024", "1 GB (推荐)"),
-        SelectOption::new("2048", "2 GB"),
-        SelectOption::new("5120", "5 GB"),
-        SelectOption::new("0", "不限制容量"),
-    ];
-
-    let theme_opts = vec![
-        SegmentedOption::new("light", "浅色").icon(IconName::SUN),
-        SegmentedOption::new("dark", "深色").icon(IconName::MOON),
-        SegmentedOption::new("system", "跟随系统").icon(IconName::MONITOR),
-    ];
-
-    let swatches: Vec<SwatchItem> = ACCENT_PRESETS
-        .iter()
-        .map(|&(label, hex)| SwatchItem::new(hex, label))
-        .collect();
-
     let filtered_entries = Signal::derive(move || {
         let q = cache_filter.get().trim().to_ascii_lowercase();
         let all = cached_entries.get();
@@ -114,624 +295,57 @@ pub fn SettingsPage() -> impl IntoView {
             .collect()
     });
 
+    let tabs = vec![
+        TabItem::new("general", "常规与音频").icon(IconName::SLIDERS),
+        TabItem::new("storage", "缓存与存储").icon(IconName::HARD_DRIVE),
+        TabItem::new("appearance", "外观与歌词").icon(IconName::PALETTE),
+        TabItem::new("backup", "备份与云同步").icon(IconName::CLOUD),
+        TabItem::new("about", "快捷键与关于").icon(IconName::INFO),
+    ];
+
     view! {
         <Pad>
             <Stack>
-                <SectionTitle>"音频与下载"</SectionTitle>
-                <Card>
-                    <Row label="首选音质" hint="在线播放与下载默认音质">
-                        <Select
-                            options=quality_opts
-                            value=Signal::derive(move || state.settings.get().quality)
-                            label="首选音质"
-                            width=210
-                            on_change=Callback::new(move |q| {
-                                let mut next = state.settings.get_untracked();
-                                next.quality = q;
-                                state.apply_settings(next);
-                                toast("已更新默认音质");
-                            })
-                        />
-                    </Row>
-                    <Row label="默认搜索音源" hint="聚合搜索或指定单一平台">
-                        <Select
-                            options=source_opts
-                            value=Signal::derive(move || state.settings.get().default_source)
-                            label="默认搜索音源"
-                            width=210
-                            on_change=Callback::new(move |s| {
-                                let mut next = state.settings.get_untracked();
-                                next.default_source = s;
-                                state.apply_settings(next);
-                            })
-                        />
-                    </Row>
-                    <Row label="下载目录" hint="留空使用系统音乐/下载默认目录" wide=true>
-                        <Cluster>
-                            <Fill>
-                                <Field
-                                    value=dl_dir
-                                    placeholder="默认应用下载目录"
-                                    icon=IconName::FOLDER
-                                    label="下载目录"
-                                    on_input=Callback::new(move |v| dl_dir.set(v))
-                                    on_enter=Callback::new(move |v| {
-                                        let mut next = state.settings.get_untracked();
-                                        next.download_dir = v;
-                                        state.apply_settings(next);
-                                        toast_with("下载目录已保存", Tone::Success, None);
-                                    })
-                                />
-                            </Fill>
-                            <Button
-                                label="保存"
-                                variant=ButtonVariant::Tonal
-                                size=Size::Sm
-                                on_click=Callback::new(move |_| {
-                                    let mut next = state.settings.get_untracked();
-                                    next.download_dir = dl_dir.get_untracked();
-                                    state.apply_settings(next);
-                                    toast_with("下载目录已保存", Tone::Success, None);
-                                })
-                            />
-                        </Cluster>
-                    </Row>
-                </Card>
+                <div class="aria-settings-tabs">
+                    <Tabs
+                        tabs=tabs
+                        value=Signal::derive(move || active_tab.get())
+                        label="设置分类"
+                        on_change=Callback::new(move |t| active_tab.set(t))
+                    />
+                </div>
 
-                <SectionTitle>"缓存与存储清理"</SectionTitle>
-                <Card>
-                    <Row
-                        label="自动缓存听过的歌曲"
-                        hint="播放过的歌曲与歌词自动保存到本地，再次播放免重新解析、瞬时起播"
-                    >
-                        <Switch
-                            checked=Signal::derive(move || state.settings.get().cache_enabled)
-                            label="自动缓存听过的歌曲"
-                            on_change=Callback::new(move |v| {
-                                let mut next = state.settings.get_untracked();
-                                next.cache_enabled = v;
-                                state.apply_settings(next);
-                                state.refresh_cache_stats();
-                                toast(if v { "已开启自动缓存" } else { "已暂停自动缓存" });
-                            })
-                        />
-                    </Row>
-                    <Row
-                        label="预缓存队列下一首"
-                        hint="当前歌曲播放时静默缓存队列下一首音频与歌词，切歌零等待"
-                    >
-                        <Switch
-                            checked=Signal::derive(move || state.settings.get().prefetch_next)
-                            label="预缓存队列下一首"
-                            on_change=Callback::new(move |v| {
-                                let mut next = state.settings.get_untracked();
-                                next.prefetch_next = v;
-                                state.apply_settings(next);
-                            })
-                        />
-                    </Row>
-                    <Row
-                        label="音频缓存容量上限"
-                        hint="超出上限时自动按最近最少播放 (LRU) 策略淘汰旧缓存"
-                    >
-                        <Select
-                            options=cache_limit_opts
-                            value=Signal::derive(move || state.settings.get().cache_max_mb.to_string())
-                            label="音频缓存容量上限"
-                            width=210
-                            on_change=Callback::new(move |val: String| {
-                                if let Ok(mb) = val.parse::<u64>() {
-                                    let mut next = state.settings.get_untracked();
-                                    next.cache_max_mb = mb;
-                                    state.apply_settings(next);
-                                    state.refresh_cache_stats();
-                                    toast("已更新缓存容量上限");
-                                }
-                            })
-                        />
-                    </Row>
+                <Show when=move || active_tab.get() == "general">
+                    <GeneralSettingsTab state=state dl_dir=dl_dir />
+                </Show>
 
-                    <Divider />
+                <Show when=move || active_tab.get() == "storage">
+                    <StorageSettingsTab
+                        state=state
+                        busy_clearing=busy_clearing
+                        cache_dialog_open=cache_dialog_open
+                        cached_entries=cached_entries
+                        on_open_cache_dialog=Callback::new(move |_| {
+                            cache_dialog_open.set(true);
+                            load_cached_entries();
+                        })
+                        on_refresh_cache_dialog=Callback::new(move |_| {
+                            load_cached_entries();
+                        })
+                    />
+                </Show>
 
-                    <Pad>
-                        <Stack>
-                            {move || {
-                                let stats = state.cache_stats.get();
-                                let pct = if stats.max_bytes > 0 {
-                                    ((stats.audio_bytes as f64 / stats.max_bytes as f64) * 100.0)
-                                        .clamp(0.0, 100.0)
-                                } else {
-                                    0.0
-                                };
-                                let cap_label = if stats.max_bytes > 0 {
-                                    format!("{} / {}", format_bytes(stats.total_bytes), format_bytes(stats.max_bytes))
-                                } else {
-                                    format!("{}（无上限）", format_bytes(stats.total_bytes))
-                                };
-                                view! {
-                                    <div class="aria-cache-meter">
-                                        <Cluster between=true>
-                                            <Cluster>
-                                                <Icon name=IconName::HARD_DRIVE size=16 />
-                                                <strong>"当前缓存总占用"</strong>
-                                            </Cluster>
-                                            <span class="aria-mono">{cap_label}</span>
-                                        </Cluster>
-                                        {(stats.max_bytes > 0).then(|| view! {
-                                            <Progress
-                                                value=pct
-                                                max=100.0
-                                                label="缓存空间占用"
-                                            />
-                                        })}
-                                        {(!stats.cache_dir.is_empty()).then(|| view! {
-                                            <div class="aria-muted aria-cache-dir" title=stats.cache_dir.clone()>
-                                                {format!("缓存路径：{}", stats.cache_dir)}
-                                            </div>
-                                        })}
-                                    </div>
-                                }
-                            }}
-                        </Stack>
-                    </Pad>
+                <Show when=move || active_tab.get() == "appearance">
+                    <AppearanceSettingsTab state=state />
+                </Show>
 
-                    <Row
-                        label="音频缓存"
-                        hint="包含内置音源与 LX 自定义音源自动缓存的音频文件"
-                    >
-                        <Cluster>
-                            {move || {
-                                let s = state.cache_stats.get();
-                                view! {
-                                    <Badge
-                                        label=format!("{} 首 · {}", s.audio_count, format_bytes(s.audio_bytes))
-                                        variant=BadgeVariant::Neutral
-                                    />
-                                }
-                            }}
-                            <Button
-                                label="管理"
-                                icon=IconName::LIST
-                                variant=ButtonVariant::Secondary
-                                size=Size::Sm
-                                on_click=Callback::new(move |_| {
-                                    cache_dialog_open.set(true);
-                                    load_cached_entries();
-                                })
-                            />
-                            <Button
-                                label="清理"
-                                variant=ButtonVariant::Plain
-                                size=Size::Sm
-                                disabled=Signal::derive(move || {
-                                    busy_clearing.get() || state.cache_stats.with(|s| s.audio_count == 0)
-                                })
-                                on_click=Callback::new(move |_| run_clear("audio", "已清理音频缓存"))
-                            />
-                        </Cluster>
-                    </Row>
+                <Show when=move || active_tab.get() == "backup">
+                    <BackupSettingsTab state=state backup=backup dl_dir=dl_dir />
+                </Show>
 
-                    <Row
-                        label="歌词缓存"
-                        hint="已缓存的逐行歌词与双语翻译文件"
-                    >
-                        <Cluster>
-                            {move || {
-                                let s = state.cache_stats.get();
-                                view! {
-                                    <Badge
-                                        label=format!("{} 份 · {}", s.lyric_count, format_bytes(s.lyric_bytes))
-                                        variant=BadgeVariant::Neutral
-                                    />
-                                }
-                            }}
-                            <Button
-                                label="清理"
-                                variant=ButtonVariant::Plain
-                                size=Size::Sm
-                                disabled=Signal::derive(move || {
-                                    busy_clearing.get() || state.cache_stats.with(|s| s.lyric_count == 0)
-                                })
-                                on_click=Callback::new(move |_| run_clear("lyrics", "已清理歌词缓存"))
-                            />
-                        </Cluster>
-                    </Row>
-
-                    <Row
-                        label="接口与列表缓存"
-                        hint="榜单、热门歌单与搜索结果的内存加速缓存（刷新后可获取最新榜单）"
-                    >
-                        <Cluster>
-                            {move || {
-                                let s = state.cache_stats.get();
-                                view! {
-                                    <Badge
-                                        label=format!("{} 项", s.api_entry_count)
-                                        variant=BadgeVariant::Neutral
-                                    />
-                                }
-                            }}
-                            <Button
-                                label="清理"
-                                variant=ButtonVariant::Plain
-                                size=Size::Sm
-                                disabled=Signal::derive(move || {
-                                    busy_clearing.get() || state.cache_stats.with(|s| s.api_entry_count == 0)
-                                })
-                                on_click=Callback::new(move |_| run_clear("api", "已清理接口与列表缓存"))
-                            />
-                        </Cluster>
-                    </Row>
-
-                    <Row
-                        label="最近播放记录"
-                        hint="清理最近播放历史列表（不影响收藏与自建歌单）"
-                    >
-                        <Cluster>
-                            {move || view! {
-                                <Badge
-                                    label=format!("{} 条记录", state.history.with(|h| h.len()))
-                                    variant=BadgeVariant::Neutral
-                                />
-                            }}
-                            <Button
-                                label="清空历史"
-                                variant=ButtonVariant::Plain
-                                size=Size::Sm
-                                disabled=Signal::derive(move || state.history.with(|h| h.is_empty()))
-                                on_click=Callback::new(move |_| state.clear_history())
-                            />
-                        </Cluster>
-                    </Row>
-
-                    <Pad>
-                        <Cluster between=true>
-                            <Cluster>
-                                <Button
-                                    label="刷新统计"
-                                    icon=IconName::REFRESH_CW
-                                    variant=ButtonVariant::Secondary
-                                    size=Size::Sm
-                                    on_click=Callback::new(move |_| {
-                                        state.refresh_cache_stats();
-                                        toast("缓存统计已刷新");
-                                    })
-                                />
-                                <Button
-                                    label="打开缓存目录"
-                                    icon=IconName::FOLDER_OPEN
-                                    variant=ButtonVariant::Secondary
-                                    size=Size::Sm
-                                    on_click=Callback::new(move |_| {
-                                        spawn_local(async move {
-                                            if let Err(e) = tauri_bridge::cache_open_dir().await {
-                                                toast_with(format!("无法打开目录：{e}"), Tone::Warning, None);
-                                            }
-                                        });
-                                    })
-                                />
-                            </Cluster>
-                            <Button
-                                label="一键清理全部缓存"
-                                icon=IconName::TRASH
-                                variant=ButtonVariant::Danger
-                                size=Size::Sm
-                                disabled=Signal::derive(move || {
-                                    busy_clearing.get()
-                                        || state.cache_stats.with(|s| {
-                                            s.audio_count == 0
-                                                && s.lyric_count == 0
-                                                && s.api_entry_count == 0
-                                        })
-                                })
-                                on_click=Callback::new(move |_| run_clear("all", "已清空全部缓存"))
-                            />
-                        </Cluster>
-                    </Pad>
-                </Card>
-
-                <SectionTitle>"外观与歌词"</SectionTitle>
-                <Card>
-                    <Row label="主题外观" hint="自适应 Liquid Glass 折射与调色板">
-                        <Segmented
-                            options=theme_opts
-                            value=Signal::derive(move || state.settings.get().theme_mode)
-                            label="主题外观"
-                            on_change=Callback::new(move |m| {
-                                let mut next = state.settings.get_untracked();
-                                next.theme_mode = m;
-                                state.apply_settings(next);
-                            })
-                        />
-                    </Row>
-                    <Row label="强调色" hint="全局高亮与选中状态主色">
-                        <Swatches
-                            items=swatches
-                            selected=Signal::derive(move || {
-                                normalize_accent_static(&state.settings.get().accent_color).to_string()
-                            })
-                            label="强调色"
-                            on_select=Callback::new(move |hex| {
-                                let mut next = state.settings.get_untracked();
-                                next.accent_color = hex;
-                                state.apply_settings(next);
-                            })
-                        />
-                    </Row>
-                    <Row label="显示双语歌词翻译" hint="自动匹配并展示外文歌词翻译">
-                        <Switch
-                            checked=Signal::derive(move || state.settings.get().show_translation)
-                            label="显示歌词翻译"
-                            on_change=Callback::new(move |v| {
-                                let mut next = state.settings.get_untracked();
-                                next.show_translation = v;
-                                state.apply_settings(next);
-                            })
-                        />
-                    </Row>
-                    <Row label="歌词字号" hint="调节沉浸播放页歌词主体字号（翻译按比例缩放）">
-                        <div class="aria-settings-slider">
-                            <Slider
-                                value=Signal::derive(move || state.settings.get().lyric_font_size)
-                                min=18.0
-                                max=40.0
-                                step=1.0
-                                label="歌词字号"
-                                on_input=Callback::new(move |v: f64| {
-                                    let clamped = v.clamp(18.0, 40.0).round();
-                                    state.settings.update(|s| s.lyric_font_size = clamped);
-                                })
-                                on_change=Callback::new(move |v: f64| {
-                                    let mut next = state.settings.get_untracked();
-                                    next.lyric_font_size = v.clamp(18.0, 40.0).round();
-                                    state.apply_settings(next);
-                                })
-                            />
-                            <span class="aria-settings-slider__val">
-                                {move || format!("{:.0} px", state.settings.get().lyric_font_size)}
-                            </span>
-                        </div>
-                    </Row>
-                    <Row label="歌词行间距" hint="调节逐行歌词之间的纵向留白">
-                        <div class="aria-settings-slider">
-                            <Slider
-                                value=Signal::derive(move || state.settings.get().lyric_line_gap)
-                                min=8.0
-                                max=44.0
-                                step=2.0
-                                label="歌词行间距"
-                                on_input=Callback::new(move |v: f64| {
-                                    let clamped = v.clamp(8.0, 44.0).round();
-                                    state.settings.update(|s| s.lyric_line_gap = clamped);
-                                })
-                                on_change=Callback::new(move |v: f64| {
-                                    let mut next = state.settings.get_untracked();
-                                    next.lyric_line_gap = v.clamp(8.0, 44.0).round();
-                                    state.apply_settings(next);
-                                })
-                            />
-                            <span class="aria-settings-slider__val">
-                                {move || format!("{:.0} px", state.settings.get().lyric_line_gap)}
-                            </span>
-                        </div>
-                    </Row>
-                    <Row label="远景渐进柔焦" hint="邻近行保持清晰，远离当前句的歌词渐进柔焦（0% 为关闭）">
-                        <div class="aria-settings-slider">
-                            <Slider
-                                value=Signal::derive(move || state.settings.get().lyric_blur_strength)
-                                min=0.0
-                                max=1.5
-                                step=0.05
-                                label="远景渐进柔焦"
-                                on_input=Callback::new(move |v: f64| {
-                                    let clamped = (v.clamp(0.0, 1.5) * 20.0).round() / 20.0;
-                                    state.settings.update(|s| s.lyric_blur_strength = clamped);
-                                })
-                                on_change=Callback::new(move |v: f64| {
-                                    let mut next = state.settings.get_untracked();
-                                    next.lyric_blur_strength = (v.clamp(0.0, 1.5) * 20.0).round() / 20.0;
-                                    state.apply_settings(next);
-                                })
-                            />
-                            <span class="aria-settings-slider__val">
-                                {move || {
-                                    let b = state.settings.get().lyric_blur_strength;
-                                    if b <= 0.01 {
-                                        "关闭".to_string()
-                                    } else {
-                                        format!("{:.0}%", b * 100.0)
-                                    }
-                                }}
-                            </span>
-                        </div>
-                    </Row>
-                    <Row label="歌词对齐方式" hint="沉浸播放页歌词排版对齐与一键重置">
-                        <Cluster>
-                            <Segmented
-                                options=vec![
-                                    SegmentedOption::new("left", "左对齐"),
-                                    SegmentedOption::new("center", "居中"),
-                                ]
-                                value=Signal::derive(move || {
-                                    if state.settings.get().lyric_align == "center" {
-                                        "center".to_string()
-                                    } else {
-                                        "left".to_string()
-                                    }
-                                })
-                                label="歌词对齐方式"
-                                on_change=Callback::new(move |align: String| {
-                                    let mut next = state.settings.get_untracked();
-                                    next.lyric_align = if align == "center" {
-                                        "center".to_string()
-                                    } else {
-                                        "left".to_string()
-                                    };
-                                    state.apply_settings(next);
-                                })
-                            />
-                            <Button
-                                label="恢复默认"
-                                variant=ButtonVariant::Plain
-                                size=Size::Sm
-                                on_click=Callback::new(move |_| {
-                                    let mut next = state.settings.get_untracked();
-                                    next.lyric_font_size = default_lyric_font_size();
-                                    next.lyric_line_gap = default_lyric_line_gap();
-                                    next.lyric_blur_strength = default_lyric_blur_strength();
-                                    next.lyric_align = default_lyric_align();
-                                    state.apply_settings(next);
-                                    toast("已恢复默认歌词样式");
-                                })
-                            />
-                        </Cluster>
-                    </Row>
-                </Card>
-
-                <SectionTitle>"版本与软件更新"</SectionTitle>
-                <Card>
-                    <Row
-                        label="当前客户端版本"
-                        hint="通过 GitHub Releases 检测最新 Setup 安装包并支持一键在线升级"
-                    >
-                        <Cluster>
-                            {move || view! {
-                                <Badge
-                                    label=format!("v{}", state.app_version.get())
-                                    variant=BadgeVariant::Accent
-                                />
-                            }}
-                            {move || {
-                                let checking = state.checking_update.get();
-                                view! {
-                                    <Button
-                                        label=if checking { "检查中..." } else { "检查更新" }
-                                        icon=IconName::REFRESH_CW
-                                        variant=ButtonVariant::Secondary
-                                        size=Size::Sm
-                                        disabled=Signal::derive(move || state.checking_update.get() || state.installing_update.get())
-                                        on_click=Callback::new(move |_| state.check_update(false))
-                                    />
-                                }
-                            }}
-                            <Button
-                                label="GitHub 仓库"
-                                icon=IconName::GLOBE
-                                variant=ButtonVariant::Plain
-                                size=Size::Sm
-                                on_click=Callback::new(move |_| {
-                                    spawn_local(async move {
-                                        let _ = tauri_bridge::update_open_url(None).await;
-                                    });
-                                })
-                            />
-                        </Cluster>
-                    </Row>
-
-                    {move || {
-                        let Some(info) = state.update_info.get() else {
-                            return view! { <div></div> }.into_any();
-                        };
-                        if info.has_update {
-                            let html_url = info.html_url.clone();
-                            let size_hint = if info.asset_size > 0 {
-                                format!(" · 安装包大小 {}", format_bytes(info.asset_size))
-                            } else {
-                                String::new()
-                            };
-                            let asset_hint = info
-                                .asset_name
-                                .clone()
-                                .map(|n| format!(" ({n}{size_hint})"))
-                                .unwrap_or_default();
-                            let desc = if info.release_notes.trim().is_empty() {
-                                format!("最新版本 v{} 已发布{}，点击下方按钮即可自动下载 Setup 安装包并升级。", info.latest_version, asset_hint)
-                            } else {
-                                format!("v{}{}\n{}", info.latest_version, asset_hint, info.release_notes)
-                            };
-                            view! {
-                                <Pad>
-                                    <Stack>
-                                        <InlineMessage
-                                            tone=Tone::Info
-                                            title=format!("发现新版本 v{}", info.latest_version)
-                                            description=desc
-                                        />
-                                        <Cluster end=true>
-                                            <Button
-                                                label="查看发布页"
-                                                icon=IconName::GLOBE
-                                                variant=ButtonVariant::Secondary
-                                                size=Size::Sm
-                                                on_click=Callback::new(move |_| {
-                                                    let u = html_url.clone();
-                                                    spawn_local(async move {
-                                                        let _ = tauri_bridge::update_open_url(Some(&u)).await;
-                                                    });
-                                                })
-                                            />
-                                            {move || {
-                                                let installing = state.installing_update.get();
-                                                view! {
-                                                    <Button
-                                                        label=if installing { "正在下载并启动安装..." } else { "一键下载并安装更新" }
-                                                        icon=IconName::DOWNLOAD
-                                                        variant=ButtonVariant::Primary
-                                                        size=Size::Sm
-                                                        disabled=Signal::derive(move || state.installing_update.get())
-                                                        on_click=Callback::new(move |_| state.install_update())
-                                                    />
-                                                }
-                                            }}
-                                        </Cluster>
-                                    </Stack>
-                                </Pad>
-                            }.into_any()
-                        } else {
-                            view! {
-                                <Pad>
-                                    <InlineMessage
-                                        tone=Tone::Success
-                                        title=format!("当前已是最新版本 (v{})", info.current_version)
-                                        description=if info.release_notes.is_empty() {
-                                            "无需更新，已同步至最新 GitHub Release 版本。".to_string()
-                                        } else {
-                                            format!("最新 Release (v{})：{}", info.latest_version, info.release_notes)
-                                        }
-                                    />
-                                </Pad>
-                            }.into_any()
-                        }
-                    }}
-                </Card>
-
-                <SectionTitle>"全局快捷键"</SectionTitle>
-                <Card>
-                    <Row label="播放 / 暂停">
-                        <span class="aria-kbd">"Space"</span>
-                    </Row>
-                    <Row label="快退 / 快进 5 秒">
-                        <Cluster>
-                            <span class="aria-kbd">"←"</span>
-                            <span class="aria-kbd">"→"</span>
-                        </Cluster>
-                    </Row>
-                    <Row label="上一曲 / 下一曲">
-                        <Cluster>
-                            <span class="aria-kbd">"Ctrl + ←"</span>
-                            <span class="aria-kbd">"Ctrl + →"</span>
-                        </Cluster>
-                    </Row>
-                    <Row label="音量增 / 减 5%">
-                        <Cluster>
-                            <span class="aria-kbd">"↑"</span>
-                            <span class="aria-kbd">"↓"</span>
-                        </Cluster>
-                    </Row>
-                    <Row label="静音 / 取消静音">
-                        <span class="aria-kbd">"M"</span>
-                    </Row>
-                </Card>
+                <Show when=move || active_tab.get() == "about">
+                    <AboutSettingsTab state=state />
+                </Show>
             </Stack>
         </Pad>
 
@@ -870,5 +484,1759 @@ pub fn SettingsPage() -> impl IntoView {
                 </div>
             </Stack>
         </Dialog>
+    }
+}
+
+#[component]
+fn GeneralSettingsTab(state: PlayerState, dl_dir: RwSignal<String>) -> impl IntoView {
+    let quality_opts = vec![
+        SelectOption::new("128k", "标准音质 (128 kbps)"),
+        SelectOption::new("320k", "高品质 (320 kbps)"),
+        SelectOption::new("flac", "无损音质 (FLAC)"),
+    ];
+
+    let source_opts = vec![
+        SelectOption::new("all", "聚合搜索 (全部平台)"),
+        SelectOption::new("wy", "网易云音乐"),
+        SelectOption::new("kw", "酷我音乐"),
+        SelectOption::new("kg", "酷狗音乐"),
+        SelectOption::new("tx", "QQ音乐"),
+    ];
+
+    view! {
+        <Stack>
+            <SectionTitle>"播放与音源"</SectionTitle>
+            <Card>
+                <Row label="首选音质" hint="在线播放与下载默认音质">
+                    <Select
+                        options=quality_opts
+                        value=Signal::derive(move || state.settings.get().quality)
+                        label="首选音质"
+                        width=210
+                        on_change=Callback::new(move |q| {
+                            let mut next = state.settings.get_untracked();
+                            next.quality = q;
+                            state.apply_settings(next);
+                            toast("已更新默认音质");
+                        })
+                    />
+                </Row>
+                <Row label="默认搜索音源" hint="聚合搜索或指定单一平台">
+                    <Select
+                        options=source_opts
+                        value=Signal::derive(move || state.settings.get().default_source)
+                        label="默认搜索音源"
+                        width=210
+                        on_change=Callback::new(move |s| {
+                            let mut next = state.settings.get_untracked();
+                            next.default_source = s;
+                            state.apply_settings(next);
+                        })
+                    />
+                </Row>
+            </Card>
+
+            <SectionTitle>"下载路径"</SectionTitle>
+            <Card>
+                <Row label="下载目录" hint="留空使用系统音乐/下载默认目录" wide=true>
+                    <Cluster>
+                        <Fill>
+                            <Field
+                                value=dl_dir
+                                placeholder="默认应用下载目录"
+                                icon=IconName::FOLDER
+                                label="下载目录"
+                                on_input=Callback::new(move |v| dl_dir.set(v))
+                                on_enter=Callback::new(move |v| {
+                                    let mut next = state.settings.get_untracked();
+                                    next.download_dir = v;
+                                    state.apply_settings(next);
+                                    toast_with("下载目录已保存", Tone::Success, None);
+                                })
+                            />
+                        </Fill>
+                        <Button
+                            label="保存"
+                            variant=ButtonVariant::Tonal
+                            size=Size::Sm
+                            on_click=Callback::new(move |_| {
+                                let mut next = state.settings.get_untracked();
+                                next.download_dir = dl_dir.get_untracked();
+                                state.apply_settings(next);
+                                toast_with("下载目录已保存", Tone::Success, None);
+                            })
+                        />
+                    </Cluster>
+                </Row>
+            </Card>
+        </Stack>
+    }
+}
+
+#[component]
+fn StorageSettingsTab(
+    state: PlayerState,
+    busy_clearing: RwSignal<bool>,
+    cache_dialog_open: RwSignal<bool>,
+    cached_entries: RwSignal<Vec<CachedAudioEntry>>,
+    on_open_cache_dialog: Callback<()>,
+    on_refresh_cache_dialog: Callback<()>,
+) -> impl IntoView {
+    let cache_limit_opts = vec![
+        SelectOption::new("256", "256 MB"),
+        SelectOption::new("512", "512 MB"),
+        SelectOption::new("1024", "1 GB (推荐)"),
+        SelectOption::new("2048", "2 GB"),
+        SelectOption::new("5120", "5 GB"),
+        SelectOption::new("0", "不限制容量"),
+    ];
+
+    let run_clear = move |scope: &'static str, ok_msg: &'static str| {
+        if busy_clearing.get_untracked() {
+            return;
+        }
+        busy_clearing.set(true);
+        let protect = state.settings.get_untracked().protect_favorite_cache;
+        spawn_local(async move {
+            match tauri_bridge::cache_clear(scope, Some(protect)).await {
+                Ok(stats) => {
+                    let kept_audio = stats.audio_count;
+                    state.cache_stats.set(stats);
+                    if scope == "audio" || scope == "all" {
+                        if kept_audio == 0 {
+                            state.cached_keys.update(|k| k.clear());
+                            cached_entries.set(Vec::new());
+                        } else {
+                            state.refresh_cache_stats();
+                            if cache_dialog_open.get_untracked() {
+                                on_refresh_cache_dialog.run(());
+                            }
+                        }
+                    }
+                    if protect && (scope == "audio" || scope == "all") && kept_audio > 0 {
+                        toast_with(
+                            format!("{ok_msg}（已保留 {kept_audio} 首收藏/歌单缓存）"),
+                            Tone::Success,
+                            None,
+                        );
+                    } else {
+                        toast_with(ok_msg, Tone::Success, None);
+                    }
+                }
+                Err(e) => {
+                    toast_with(format!("清理失败：{e}"), Tone::Danger, None);
+                }
+            }
+            busy_clearing.set(false);
+        });
+    };
+
+    view! {
+        <Stack>
+            <SectionTitle>"缓存策略"</SectionTitle>
+            <Card>
+                <Row
+                    label="自动缓存听过的歌曲"
+                    hint="播放过的歌曲与歌词自动保存到本地，再次播放免重新解析、瞬时起播"
+                >
+                    <Switch
+                        checked=Signal::derive(move || state.settings.get().cache_enabled)
+                        label="自动缓存听过的歌曲"
+                        on_change=Callback::new(move |v| {
+                            let mut next = state.settings.get_untracked();
+                            next.cache_enabled = v;
+                            state.apply_settings(next);
+                            state.refresh_cache_stats();
+                            toast(if v { "已开启自动缓存" } else { "已暂停自动缓存" });
+                        })
+                    />
+                </Row>
+                <Row
+                    label="预缓存队列下一首"
+                    hint="当前歌曲播放时静默缓存队列下一首音频与歌词，切歌零等待"
+                >
+                    <Switch
+                        checked=Signal::derive(move || state.settings.get().prefetch_next)
+                        label="预缓存队列下一首"
+                        on_change=Callback::new(move |v| {
+                            let mut next = state.settings.get_untracked();
+                            next.prefetch_next = v;
+                            state.apply_settings(next);
+                        })
+                    />
+                </Row>
+                <Row
+                    label="清理与淘汰时保留收藏/歌单"
+                    hint="开启后，清理音频缓存或触发容量淘汰时优先保护「我喜欢的音乐」和自建歌单中的本地缓存"
+                >
+                    <Switch
+                        checked=Signal::derive(move || state.settings.get().protect_favorite_cache)
+                        label="清理与淘汰时保留收藏/歌单"
+                        on_change=Callback::new(move |v| {
+                            let mut next = state.settings.get_untracked();
+                            next.protect_favorite_cache = v;
+                            state.apply_settings(next);
+                            toast(if v {
+                                "已开启收藏与歌单缓存保护"
+                            } else {
+                                "已关闭收藏缓存保护"
+                            });
+                        })
+                    />
+                </Row>
+                <Row
+                    label="音频缓存容量上限"
+                    hint="超出上限时自动按最近最少播放 (LRU) 策略淘汰旧缓存"
+                >
+                    <Select
+                        options=cache_limit_opts
+                        value=Signal::derive(move || state.settings.get().cache_max_mb.to_string())
+                        label="音频缓存容量上限"
+                        width=210
+                        on_change=Callback::new(move |val: String| {
+                            if let Ok(mb) = val.parse::<u64>() {
+                                let mut next = state.settings.get_untracked();
+                                next.cache_max_mb = mb;
+                                state.apply_settings(next);
+                                state.refresh_cache_stats();
+                                toast("已更新缓存容量上限");
+                            }
+                        })
+                    />
+                </Row>
+            </Card>
+
+            <SectionTitle>"空间占用与清理"</SectionTitle>
+            <Card>
+                <Pad>
+                    <Stack>
+                        {move || {
+                            let stats = state.cache_stats.get();
+                            let pct = if stats.max_bytes > 0 {
+                                ((stats.audio_bytes as f64 / stats.max_bytes as f64) * 100.0)
+                                    .clamp(0.0, 100.0)
+                            } else {
+                                0.0
+                            };
+                            let cap_label = if stats.max_bytes > 0 {
+                                format!("{} / {}", format_bytes(stats.total_bytes), format_bytes(stats.max_bytes))
+                            } else {
+                                format!("{}（无上限）", format_bytes(stats.total_bytes))
+                            };
+                            view! {
+                                <div class="aria-cache-meter">
+                                    <Cluster between=true>
+                                        <Cluster>
+                                            <Icon name=IconName::HARD_DRIVE size=16 />
+                                            <strong>"当前缓存总占用"</strong>
+                                        </Cluster>
+                                        <span class="aria-mono">{cap_label}</span>
+                                    </Cluster>
+                                    {(stats.max_bytes > 0).then(|| view! {
+                                        <Progress
+                                            value=pct
+                                            max=100.0
+                                            label="缓存空间占用"
+                                        />
+                                    })}
+                                    {(!stats.cache_dir.is_empty()).then(|| view! {
+                                        <div class="aria-muted aria-cache-dir" title=stats.cache_dir.clone()>
+                                            {format!("缓存路径：{}", stats.cache_dir)}
+                                        </div>
+                                    })}
+                                </div>
+                            }
+                        }}
+                    </Stack>
+                </Pad>
+
+                <Row
+                    label="音频缓存"
+                    hint="包含内置音源与 LX 自定义音源自动缓存的音频文件"
+                >
+                    <Cluster>
+                        {move || {
+                            let s = state.cache_stats.get();
+                            view! {
+                                <Badge
+                                    label=format!("{} 首 · {}", s.audio_count, format_bytes(s.audio_bytes))
+                                    variant=BadgeVariant::Neutral
+                                />
+                            }
+                        }}
+                        <Button
+                            label="管理"
+                            icon=IconName::LIST
+                            variant=ButtonVariant::Secondary
+                            size=Size::Sm
+                            on_click=Callback::new(move |_| on_open_cache_dialog.run(()))
+                        />
+                        <Button
+                            label="清理"
+                            variant=ButtonVariant::Plain
+                            size=Size::Sm
+                            disabled=Signal::derive(move || {
+                                busy_clearing.get() || state.cache_stats.with(|s| s.audio_count == 0)
+                            })
+                            on_click=Callback::new(move |_| run_clear("audio", "已清理音频缓存"))
+                        />
+                    </Cluster>
+                </Row>
+
+                <Row
+                    label="歌词缓存"
+                    hint="已缓存的逐行歌词与双语翻译文件"
+                >
+                    <Cluster>
+                        {move || {
+                            let s = state.cache_stats.get();
+                            view! {
+                                <Badge
+                                    label=format!("{} 份 · {}", s.lyric_count, format_bytes(s.lyric_bytes))
+                                    variant=BadgeVariant::Neutral
+                                />
+                            }
+                        }}
+                        <Button
+                            label="清理"
+                            variant=ButtonVariant::Plain
+                            size=Size::Sm
+                            disabled=Signal::derive(move || {
+                                busy_clearing.get() || state.cache_stats.with(|s| s.lyric_count == 0)
+                            })
+                            on_click=Callback::new(move |_| run_clear("lyrics", "已清理歌词缓存"))
+                        />
+                    </Cluster>
+                </Row>
+
+                <Row
+                    label="接口与列表缓存"
+                    hint="榜单、热门歌单与搜索结果的内存加速缓存（刷新后可获取最新榜单）"
+                >
+                    <Cluster>
+                        {move || {
+                            let s = state.cache_stats.get();
+                            view! {
+                                <Badge
+                                    label=format!("{} 项", s.api_entry_count)
+                                    variant=BadgeVariant::Neutral
+                                />
+                            }
+                        }}
+                        <Button
+                            label="清理"
+                            variant=ButtonVariant::Plain
+                            size=Size::Sm
+                            disabled=Signal::derive(move || {
+                                busy_clearing.get() || state.cache_stats.with(|s| s.api_entry_count == 0)
+                            })
+                            on_click=Callback::new(move |_| run_clear("api", "已清理接口与列表缓存"))
+                        />
+                    </Cluster>
+                </Row>
+
+                <Row
+                    label="最近播放记录"
+                    hint="清理最近播放历史列表（不影响收藏与自建歌单）"
+                >
+                    <Cluster>
+                        {move || view! {
+                            <Badge
+                                label=format!("{} 条记录", state.history.with(|h| h.len()))
+                                variant=BadgeVariant::Neutral
+                            />
+                        }}
+                        <Button
+                            label="清空历史"
+                            variant=ButtonVariant::Plain
+                            size=Size::Sm
+                            disabled=Signal::derive(move || state.history.with(|h| h.is_empty()))
+                            on_click=Callback::new(move |_| state.clear_history())
+                        />
+                    </Cluster>
+                </Row>
+
+                <Pad>
+                    <Cluster between=true>
+                        <Cluster>
+                            <Button
+                                label="刷新统计"
+                                icon=IconName::REFRESH_CW
+                                variant=ButtonVariant::Secondary
+                                size=Size::Sm
+                                on_click=Callback::new(move |_| {
+                                    state.refresh_cache_stats();
+                                    toast("缓存统计已刷新");
+                                })
+                            />
+                            <Button
+                                label="打开缓存目录"
+                                icon=IconName::FOLDER_OPEN
+                                variant=ButtonVariant::Secondary
+                                size=Size::Sm
+                                on_click=Callback::new(move |_| {
+                                    spawn_local(async move {
+                                        if let Err(e) = tauri_bridge::cache_open_dir().await {
+                                            toast_with(format!("无法打开目录：{e}"), Tone::Warning, None);
+                                        }
+                                    });
+                                })
+                            />
+                        </Cluster>
+                        <Button
+                            label="一键清理全部缓存"
+                            icon=IconName::TRASH
+                            variant=ButtonVariant::Danger
+                            size=Size::Sm
+                            disabled=Signal::derive(move || {
+                                busy_clearing.get()
+                                    || state.cache_stats.with(|s| {
+                                        s.audio_count == 0
+                                            && s.lyric_count == 0
+                                            && s.api_entry_count == 0
+                                    })
+                            })
+                            on_click=Callback::new(move |_| run_clear("all", "已清空全部缓存"))
+                        />
+                    </Cluster>
+                </Pad>
+            </Card>
+        </Stack>
+    }
+}
+
+#[component]
+fn AppearanceSettingsTab(state: PlayerState) -> impl IntoView {
+    let theme_opts = vec![
+        SegmentedOption::new("light", "浅色").icon(IconName::SUN),
+        SegmentedOption::new("dark", "深色").icon(IconName::MOON),
+        SegmentedOption::new("system", "跟随系统").icon(IconName::MONITOR),
+    ];
+
+    let swatches: Vec<SwatchItem> = ACCENT_PRESETS
+        .iter()
+        .map(|&(label, hex)| SwatchItem::new(hex, label))
+        .collect();
+
+    view! {
+        <Stack>
+            <SectionTitle>"主题与侧栏"</SectionTitle>
+            <Card>
+                <Row label="主题外观" hint="自适应 Liquid Glass 折射与调色板">
+                    <Segmented
+                        options=theme_opts
+                        value=Signal::derive(move || state.settings.get().theme_mode)
+                        label="主题外观"
+                        on_change=Callback::new(move |m| {
+                            let mut next = state.settings.get_untracked();
+                            next.theme_mode = m;
+                            state.apply_settings(next);
+                        })
+                    />
+                </Row>
+                <Row label="强调色" hint="全局高亮与选中状态主色">
+                    <Swatches
+                        items=swatches
+                        selected=Signal::derive(move || {
+                            normalize_accent_static(&state.settings.get().accent_color).to_string()
+                        })
+                        label="强调色"
+                        on_select=Callback::new(move |hex| {
+                            let mut next = state.settings.get_untracked();
+                            next.accent_color = hex;
+                            state.apply_settings(next);
+                        })
+                    />
+                </Row>
+                <Row label="侧边栏背景" hint="随深浅模式与强调色自动切换磨砂渐变，或使用纯净中性窗格">
+                    <Segmented
+                        options=vec![
+                            SegmentedOption::new("accent", "随强调色"),
+                            SegmentedOption::new("neutral", "纯净中性"),
+                        ]
+                        value=Signal::derive(move || {
+                            if state.settings.get().nav_bg_style == "neutral" {
+                                "neutral".to_string()
+                            } else {
+                                "accent".to_string()
+                            }
+                        })
+                        label="侧边栏背景"
+                        on_change=Callback::new(move |style: String| {
+                            let mut next = state.settings.get_untracked();
+                            next.nav_bg_style = if style == "neutral" {
+                                "neutral".to_string()
+                            } else {
+                                "accent".to_string()
+                            };
+                            state.apply_settings(next);
+                        })
+                    />
+                </Row>
+            </Card>
+
+            <SectionTitle>"歌词排版与动效"</SectionTitle>
+            <Card>
+                <Row label="显示双语歌词翻译" hint="自动匹配并展示外文歌词翻译">
+                    <Switch
+                        checked=Signal::derive(move || state.settings.get().show_translation)
+                        label="显示歌词翻译"
+                        on_change=Callback::new(move |v| {
+                            let mut next = state.settings.get_untracked();
+                            next.show_translation = v;
+                            state.apply_settings(next);
+                        })
+                    />
+                </Row>
+                <Row label="歌词字号" hint="调节沉浸播放页歌词主体字号（翻译按比例缩放）">
+                    <div class="aria-settings-slider">
+                        <Slider
+                            value=Signal::derive(move || state.settings.get().lyric_font_size)
+                            min=18.0
+                            max=40.0
+                            step=1.0
+                            label="歌词字号"
+                            on_input=Callback::new(move |v: f64| {
+                                let clamped = v.clamp(18.0, 40.0).round();
+                                state.settings.update(|s| s.lyric_font_size = clamped);
+                            })
+                            on_change=Callback::new(move |v: f64| {
+                                let mut next = state.settings.get_untracked();
+                                next.lyric_font_size = v.clamp(18.0, 40.0).round();
+                                state.apply_settings(next);
+                            })
+                        />
+                        <span class="aria-settings-slider__val">
+                            {move || format!("{:.0} px", state.settings.get().lyric_font_size)}
+                        </span>
+                    </div>
+                </Row>
+                <Row label="歌词行间距" hint="调节逐行歌词之间的纵向留白">
+                    <div class="aria-settings-slider">
+                        <Slider
+                            value=Signal::derive(move || state.settings.get().lyric_line_gap)
+                            min=8.0
+                            max=44.0
+                            step=2.0
+                            label="歌词行间距"
+                            on_input=Callback::new(move |v: f64| {
+                                let clamped = v.clamp(8.0, 44.0).round();
+                                state.settings.update(|s| s.lyric_line_gap = clamped);
+                            })
+                            on_change=Callback::new(move |v: f64| {
+                                let mut next = state.settings.get_untracked();
+                                next.lyric_line_gap = v.clamp(8.0, 44.0).round();
+                                state.apply_settings(next);
+                            })
+                        />
+                        <span class="aria-settings-slider__val">
+                            {move || format!("{:.0} px", state.settings.get().lyric_line_gap)}
+                        </span>
+                    </div>
+                </Row>
+                <Row label="当前行放大" hint="沉浸播放页当前正在演唱歌词的缩放强调比例">
+                    <div class="aria-settings-slider">
+                        <Slider
+                            value=Signal::derive(move || state.settings.get().lyric_active_scale)
+                            min=1.0
+                            max=1.36
+                            step=0.02
+                            label="当前行放大"
+                            on_input=Callback::new(move |v: f64| {
+                                let clamped = (v.clamp(1.0, 1.36) * 50.0).round() / 50.0;
+                                state.settings.update(|s| s.lyric_active_scale = clamped);
+                            })
+                            on_change=Callback::new(move |v: f64| {
+                                let mut next = state.settings.get_untracked();
+                                next.lyric_active_scale = (v.clamp(1.0, 1.36) * 50.0).round() / 50.0;
+                                state.apply_settings(next);
+                            })
+                        />
+                        <span class="aria-settings-slider__val">
+                            {move || {
+                                let sc = state.settings.get().lyric_active_scale.clamp(1.0, 1.36);
+                                if sc <= 1.005 {
+                                    "关闭".to_string()
+                                } else {
+                                    format!("{:.2}×", sc)
+                                }
+                            }}
+                        </span>
+                    </div>
+                </Row>
+                <Row label="非当前行压暗" hint="远离当前句的歌词逐级压暗，离得越远越暗（0% 为关闭）">
+                    <div class="aria-settings-slider">
+                        <Slider
+                            value=Signal::derive(move || state.settings.get().lyric_dim_strength)
+                            min=0.0
+                            max=1.5
+                            step=0.05
+                            label="非当前行压暗"
+                            on_input=Callback::new(move |v: f64| {
+                                let clamped = (v.clamp(0.0, 1.5) * 20.0).round() / 20.0;
+                                state.settings.update(|s| s.lyric_dim_strength = clamped);
+                            })
+                            on_change=Callback::new(move |v: f64| {
+                                let mut next = state.settings.get_untracked();
+                                next.lyric_dim_strength = (v.clamp(0.0, 1.5) * 20.0).round() / 20.0;
+                                state.apply_settings(next);
+                            })
+                        />
+                        <span class="aria-settings-slider__val">
+                            {move || {
+                                let d = state.settings.get().lyric_dim_strength.clamp(0.0, 1.5);
+                                if d <= 0.01 {
+                                    "关闭".to_string()
+                                } else {
+                                    format!("{:.0}%", d * 100.0)
+                                }
+                            }}
+                        </span>
+                    </div>
+                </Row>
+                <Row label="远景渐进柔焦" hint="邻近行保持清晰，远离当前句的歌词渐进柔焦（0% 为关闭）">
+                    <div class="aria-settings-slider">
+                        <Slider
+                            value=Signal::derive(move || state.settings.get().lyric_blur_strength)
+                            min=0.0
+                            max=1.5
+                            step=0.05
+                            label="远景渐进柔焦"
+                            on_input=Callback::new(move |v: f64| {
+                                let clamped = (v.clamp(0.0, 1.5) * 20.0).round() / 20.0;
+                                state.settings.update(|s| s.lyric_blur_strength = clamped);
+                            })
+                            on_change=Callback::new(move |v: f64| {
+                                let mut next = state.settings.get_untracked();
+                                next.lyric_blur_strength = (v.clamp(0.0, 1.5) * 20.0).round() / 20.0;
+                                state.apply_settings(next);
+                            })
+                        />
+                        <span class="aria-settings-slider__val">
+                            {move || {
+                                let b = state.settings.get().lyric_blur_strength;
+                                if b <= 0.01 {
+                                    "关闭".to_string()
+                                } else {
+                                    format!("{:.0}%", b * 100.0)
+                                }
+                            }}
+                        </span>
+                    </div>
+                </Row>
+                <Row label="歌词对齐方式" hint="沉浸播放页歌词排版对齐与一键重置">
+                    <Cluster>
+                        <Segmented
+                            options=vec![
+                                SegmentedOption::new("left", "左对齐"),
+                                SegmentedOption::new("center", "居中"),
+                            ]
+                            value=Signal::derive(move || {
+                                if state.settings.get().lyric_align == "center" {
+                                    "center".to_string()
+                                } else {
+                                    "left".to_string()
+                                }
+                            })
+                            label="歌词对齐方式"
+                            on_change=Callback::new(move |align: String| {
+                                let mut next = state.settings.get_untracked();
+                                next.lyric_align = if align == "center" {
+                                    "center".to_string()
+                                } else {
+                                    "left".to_string()
+                                };
+                                state.apply_settings(next);
+                            })
+                        />
+                        <Button
+                            label="恢复默认"
+                            variant=ButtonVariant::Plain
+                            size=Size::Sm
+                            on_click=Callback::new(move |_| {
+                                let mut next = state.settings.get_untracked();
+                                next.lyric_font_size = default_lyric_font_size();
+                                next.lyric_line_gap = default_lyric_line_gap();
+                                next.lyric_blur_strength = default_lyric_blur_strength();
+                                next.lyric_align = default_lyric_align();
+                                next.lyric_anchor_offset = 0.0;
+                                next.lyric_active_scale = default_lyric_active_scale();
+                                next.lyric_dim_strength = default_lyric_dim_strength();
+                                state.apply_settings(next);
+                                toast("已恢复默认歌词样式");
+                            })
+                        />
+                    </Cluster>
+                </Row>
+            </Card>
+
+            <SectionTitle>"沉浸播放背景"</SectionTitle>
+            <Card>
+                <Row label="沉浸背景流动模式" hint="让沉浸播放页的弥散封面模糊背景持续流动与呼吸">
+                    <Switch
+                        checked=Signal::derive(move || state.settings.get().np_bg_flow)
+                        label="沉浸背景流动模式"
+                        on_change=Callback::new(move |v| {
+                            let mut next = state.settings.get_untracked();
+                            next.np_bg_flow = v;
+                            state.apply_settings(next);
+                        })
+                    />
+                </Row>
+                <Row label="沉浸背景动效" hint="选择沉浸播放页流动背景的动效风格">
+                    <Segmented
+                        options=vec![
+                            SegmentedOption::new("fluid", "流体"),
+                            SegmentedOption::new("aurora", "极光"),
+                            SegmentedOption::new("vortex", "旋涡"),
+                            SegmentedOption::new("pulse", "律动"),
+                            SegmentedOption::new("prism", "棱镜"),
+                        ]
+                        value=Signal::derive(move || {
+                            match state.settings.get().np_bg_effect.as_str() {
+                                "aurora" => "aurora".to_string(),
+                                "vortex" => "vortex".to_string(),
+                                "pulse" => "pulse".to_string(),
+                                "prism" => "prism".to_string(),
+                                _ => "fluid".to_string(),
+                            }
+                        })
+                        label="沉浸背景动效"
+                        on_change=Callback::new(move |effect: String| {
+                            let mut next = state.settings.get_untracked();
+                            next.np_bg_flow = true;
+                            next.np_bg_effect = effect;
+                            state.apply_settings(next);
+                        })
+                    />
+                </Row>
+                <Row label="背景动效强度" hint="控制沉浸播放页流动背景的色彩浓度与音频律动幅度">
+                    <div class="aria-settings-slider">
+                        <Slider
+                            value=Signal::derive(move || state.settings.get().np_bg_intensity)
+                            min=0.2
+                            max=1.8
+                            step=0.05
+                            label="背景动效强度"
+                            on_input=Callback::new(move |v: f64| {
+                                let clamped = (v.clamp(0.2, 1.8) * 20.0).round() / 20.0;
+                                state.settings.update(|s| s.np_bg_intensity = clamped);
+                            })
+                            on_change=Callback::new(move |v: f64| {
+                                let mut next = state.settings.get_untracked();
+                                next.np_bg_intensity = (v.clamp(0.2, 1.8) * 20.0).round() / 20.0;
+                                state.apply_settings(next);
+                            })
+                        />
+                        <span class="aria-settings-slider__val">
+                            {move || format!("{:.0}%", state.settings.get().np_bg_intensity.clamp(0.2, 1.8) * 100.0)}
+                        </span>
+                    </div>
+                </Row>
+                <Row label="背景流动速度" hint="控制沉浸播放页流动背景动画的快慢倍率">
+                    <div class="aria-settings-slider">
+                        <Slider
+                            value=Signal::derive(move || state.settings.get().np_bg_speed)
+                            min=0.4
+                            max=2.5
+                            step=0.1
+                            label="背景流动速度"
+                            on_input=Callback::new(move |v: f64| {
+                                let clamped = (v.clamp(0.4, 2.5) * 10.0).round() / 10.0;
+                                state.settings.update(|s| s.np_bg_speed = clamped);
+                            })
+                            on_change=Callback::new(move |v: f64| {
+                                let mut next = state.settings.get_untracked();
+                                next.np_bg_speed = (v.clamp(0.4, 2.5) * 10.0).round() / 10.0;
+                                state.apply_settings(next);
+                            })
+                        />
+                        <span class="aria-settings-slider__val">
+                            {move || format!("{:.1}×", state.settings.get().np_bg_speed.clamp(0.4, 2.5))}
+                        </span>
+                    </div>
+                </Row>
+            </Card>
+        </Stack>
+    }
+}
+
+#[component]
+fn BackupSettingsTab(
+    state: PlayerState,
+    backup: BackupTabSignals,
+    dl_dir: RwSignal<String>,
+) -> impl IntoView {
+    let theme = use_context::<Theme>();
+
+    let do_browser_export = move |_| {
+        if backup.local_busy.get_untracked() {
+            return;
+        }
+        if !backup.any_scope_selected() {
+            toast_with("请至少勾选一项需要导出的内容", Tone::Warning, None);
+            return;
+        }
+        let scopes = backup.current_scopes();
+        let include_creds = backup.include_credentials.get_untracked();
+        backup.local_busy.set(true);
+        spawn_local(async move {
+            match tauri_bridge::backup_export_json(&scopes, include_creds).await {
+                Ok(json_text) => {
+                    let fname = backup_download_filename();
+                    match tauri_bridge::trigger_json_download(&fname, &json_text) {
+                        Ok(()) => {
+                            let bytes = json_text.len() as u64;
+                            let msg = format!("已生成备份文件 {fname}（{}）", format_bytes(bytes));
+                            backup.local_feedback.set(Some((
+                                Tone::Success,
+                                "本地导出成功".to_string(),
+                                msg.clone(),
+                            )));
+                            toast_with(msg, Tone::Success, None);
+                        }
+                        Err(e) => {
+                            backup.local_feedback.set(Some((
+                                Tone::Warning,
+                                "浏览器下载触发失败".to_string(),
+                                format!("{e}，可使用下方「通过本地文件路径导出」"),
+                            )));
+                        }
+                    }
+                }
+                Err(e) => {
+                    backup.local_feedback.set(Some((
+                        Tone::Danger,
+                        "导出失败".to_string(),
+                        e.clone(),
+                    )));
+                    toast_with(format!("导出失败：{e}"), Tone::Danger, None);
+                }
+            }
+            backup.local_busy.set(false);
+        });
+    };
+
+    let do_file_export = move |_| {
+        if backup.local_busy.get_untracked() {
+            return;
+        }
+        if !backup.any_scope_selected() {
+            toast_with("请至少勾选一项需要导出的内容", Tone::Warning, None);
+            return;
+        }
+        let path = backup.local_path.get_untracked();
+        let scopes = backup.current_scopes();
+        let include_creds = backup.include_credentials.get_untracked();
+        backup.local_busy.set(true);
+        spawn_local(async move {
+            match tauri_bridge::backup_export_to_file(&path, &scopes, include_creds).await {
+                Ok(inspect) => {
+                    let summary = format_inspect_summary(&inspect);
+                    backup.local_feedback.set(Some((
+                        Tone::Success,
+                        format!("已导出到 {path}"),
+                        summary,
+                    )));
+                    toast_with("已导出备份到本地路径", Tone::Success, None);
+                }
+                Err(e) => {
+                    backup.local_feedback.set(Some((
+                        Tone::Danger,
+                        "导出到本地路径失败".to_string(),
+                        e.clone(),
+                    )));
+                    toast_with(format!("导出失败：{e}"), Tone::Danger, None);
+                }
+            }
+            backup.local_busy.set(false);
+        });
+    };
+
+    let on_file_picked = Callback::new(move |files: Vec<FileItem>| {
+        let Some(item) = files.into_iter().next() else {
+            backup.picked_file.set(None);
+            return;
+        };
+        let fname = item.name.clone();
+        let file = item.file;
+        backup.local_busy.set(true);
+        spawn_local(async move {
+            match JsFuture::from(file.text()).await {
+                Ok(js_val) => {
+                    let Some(text) = js_val.as_string() else {
+                        backup.local_feedback.set(Some((
+                            Tone::Danger,
+                            "读取文件失败".to_string(),
+                            "无法以 UTF-8 文本读取该文件".to_string(),
+                        )));
+                        backup.local_busy.set(false);
+                        return;
+                    };
+                    match tauri_bridge::backup_inspect_json(&text).await {
+                        Ok(inspect) => {
+                            backup.picked_file.set(Some((fname, text, inspect)));
+                            backup.local_feedback.set(None);
+                        }
+                        Err(e) => {
+                            backup.picked_file.set(None);
+                            backup.local_feedback.set(Some((
+                                Tone::Danger,
+                                "备份文件格式无效".to_string(),
+                                e,
+                            )));
+                        }
+                    }
+                }
+                Err(e) => {
+                    backup.local_feedback.set(Some((
+                        Tone::Danger,
+                        "读取文件失败".to_string(),
+                        format!("{e:?}"),
+                    )));
+                }
+            }
+            backup.local_busy.set(false);
+        });
+    });
+
+    let do_picked_import = move |_| {
+        if backup.local_busy.get_untracked() {
+            return;
+        }
+        let Some((fname, json_text, _)) = backup.picked_file.get_untracked() else {
+            toast_with("请先选择一个备份 JSON 文件", Tone::Warning, None);
+            return;
+        };
+        if !backup.any_scope_selected() {
+            toast_with("请至少勾选一项需要恢复的内容", Tone::Warning, None);
+            return;
+        }
+        let scopes = backup.current_scopes();
+        let mode = backup.current_mode();
+        let preserve_creds = backup.preserve_credentials.get_untracked();
+        backup.local_busy.set(true);
+        spawn_local(async move {
+            match tauri_bridge::backup_import_json(&json_text, &scopes, mode, preserve_creds).await
+            {
+                Ok(summary) => {
+                    let msg = format_apply_summary(&summary, mode);
+                    let next_dl = summary.library.settings.download_dir.clone();
+                    let next_settings = summary.library.settings.clone();
+                    state
+                        .apply_backup_summary(summary, theme, scopes.sources)
+                        .await;
+                    if scopes.settings {
+                        dl_dir.set(next_dl);
+                        backup.sync_webdav_from_settings(&next_settings);
+                    }
+                    backup.local_feedback.set(Some((
+                        Tone::Success,
+                        format!("已从 {fname} 完成恢复"),
+                        msg.clone(),
+                    )));
+                    toast_with("本地备份恢复成功", Tone::Success, None);
+                }
+                Err(e) => {
+                    backup.local_feedback.set(Some((
+                        Tone::Danger,
+                        "导入恢复失败".to_string(),
+                        e.clone(),
+                    )));
+                    toast_with(format!("导入失败：{e}"), Tone::Danger, None);
+                }
+            }
+            backup.local_busy.set(false);
+        });
+    };
+
+    let do_path_inspect = move |_| {
+        if backup.local_busy.get_untracked() {
+            return;
+        }
+        let path = backup.local_path.get_untracked();
+        backup.local_busy.set(true);
+        spawn_local(async move {
+            match tauri_bridge::backup_inspect_file(&path).await {
+                Ok(inspect) => {
+                    backup.local_feedback.set(Some((
+                        Tone::Info,
+                        format!("本地文件预览：{path}"),
+                        format_inspect_summary(&inspect),
+                    )));
+                }
+                Err(e) => {
+                    backup.local_feedback.set(Some((
+                        Tone::Danger,
+                        "读取预览失败".to_string(),
+                        e,
+                    )));
+                }
+            }
+            backup.local_busy.set(false);
+        });
+    };
+
+    let do_path_import = move |_| {
+        if backup.local_busy.get_untracked() {
+            return;
+        }
+        if !backup.any_scope_selected() {
+            toast_with("请至少勾选一项需要恢复的内容", Tone::Warning, None);
+            return;
+        }
+        let path = backup.local_path.get_untracked();
+        let scopes = backup.current_scopes();
+        let mode = backup.current_mode();
+        let preserve_creds = backup.preserve_credentials.get_untracked();
+        backup.local_busy.set(true);
+        spawn_local(async move {
+            match tauri_bridge::backup_import_file(&path, &scopes, mode, preserve_creds).await {
+                Ok(summary) => {
+                    let msg = format_apply_summary(&summary, mode);
+                    let next_dl = summary.library.settings.download_dir.clone();
+                    let next_settings = summary.library.settings.clone();
+                    state
+                        .apply_backup_summary(summary, theme, scopes.sources)
+                        .await;
+                    if scopes.settings {
+                        dl_dir.set(next_dl);
+                        backup.sync_webdav_from_settings(&next_settings);
+                    }
+                    backup.local_feedback.set(Some((
+                        Tone::Success,
+                        format!("已从 {path} 完成恢复"),
+                        msg,
+                    )));
+                    toast_with("从本地路径恢复成功", Tone::Success, None);
+                }
+                Err(e) => {
+                    backup.local_feedback.set(Some((
+                        Tone::Danger,
+                        "从路径导入失败".to_string(),
+                        e.clone(),
+                    )));
+                    toast_with(format!("导入失败：{e}"), Tone::Danger, None);
+                }
+            }
+            backup.local_busy.set(false);
+        });
+    };
+
+    let save_webdav_settings = move |_| {
+        let mut next = state.settings.get_untracked();
+        let cfg = backup.current_webdav_config();
+        next.webdav_url = cfg.url.trim().to_string();
+        next.webdav_username = cfg.username.trim().to_string();
+        next.webdav_password = cfg.password;
+        next.webdav_remote_path = if cfg.remote_path.trim().is_empty() {
+            default_webdav_remote_path()
+        } else {
+            cfg.remote_path.trim().to_string()
+        };
+        state.apply_settings(next);
+        toast_with("WebDAV 配置已保存", Tone::Success, None);
+    };
+
+    let do_webdav_test = move |_| {
+        if backup.webdav_busy.get_untracked().is_some() {
+            return;
+        }
+        let cfg = backup.current_webdav_config();
+        backup.webdav_busy.set(Some("test"));
+        spawn_local(async move {
+            match tauri_bridge::webdav_test(&cfg).await {
+                Ok(res) => {
+                    let size_note = res
+                        .remote_bytes
+                        .map(|b| format!("（云端备份大小：{}）", format_bytes(b)))
+                        .unwrap_or_default();
+                    backup.webdav_feedback.set(Some((
+                        Tone::Success,
+                        "WebDAV 连接测试通过".to_string(),
+                        format!("{}{}", res.message, size_note),
+                    )));
+                    toast_with("WebDAV 连接测试成功", Tone::Success, None);
+                }
+                Err(e) => {
+                    backup.webdav_feedback.set(Some((
+                        Tone::Danger,
+                        "WebDAV 连接失败".to_string(),
+                        e.clone(),
+                    )));
+                    toast_with(e, Tone::Danger, None);
+                }
+            }
+            backup.webdav_busy.set(None);
+        });
+    };
+
+    let do_webdav_inspect = move |_| {
+        if backup.webdav_busy.get_untracked().is_some() {
+            return;
+        }
+        let cfg = backup.current_webdav_config();
+        backup.webdav_busy.set(Some("inspect"));
+        spawn_local(async move {
+            match tauri_bridge::webdav_inspect(&cfg).await {
+                Ok(inspect) => {
+                    backup.webdav_feedback.set(Some((
+                        Tone::Info,
+                        "云端备份内容概览".to_string(),
+                        format_inspect_summary(&inspect),
+                    )));
+                }
+                Err(e) => {
+                    backup.webdav_feedback.set(Some((
+                        Tone::Warning,
+                        "无法读取云端备份".to_string(),
+                        e,
+                    )));
+                }
+            }
+            backup.webdav_busy.set(None);
+        });
+    };
+
+    let do_webdav_upload = move |_| {
+        if backup.webdav_busy.get_untracked().is_some() {
+            return;
+        }
+        if !backup.any_scope_selected() {
+            toast_with("请至少勾选一项需要上传同步的内容", Tone::Warning, None);
+            return;
+        }
+        let cfg = backup.current_webdav_config();
+        let scopes = backup.current_scopes();
+        let include_creds = backup.include_credentials.get_untracked();
+        backup.webdav_busy.set(Some("upload"));
+        spawn_local(async move {
+            match tauri_bridge::webdav_upload(&cfg, &scopes, include_creds).await {
+                Ok(res) => {
+                    state.settings.set(res.settings.clone());
+                    let desc = format!(
+                        "已上传 {} 至 {}\n{}",
+                        format_bytes(res.bytes_uploaded as u64),
+                        cfg.remote_path,
+                        format_inspect_summary(&res.inspect)
+                    );
+                    backup.webdav_feedback.set(Some((
+                        Tone::Success,
+                        format!("云端上传完成（{}）", format_epoch_ts(res.synced_at)),
+                        desc,
+                    )));
+                    toast_with("已上传备份到云端", Tone::Success, None);
+                }
+                Err(e) => {
+                    backup.webdav_feedback.set(Some((
+                        Tone::Danger,
+                        "上传到云端失败".to_string(),
+                        e.clone(),
+                    )));
+                    toast_with(e, Tone::Danger, None);
+                }
+            }
+            backup.webdav_busy.set(None);
+        });
+    };
+
+    let do_webdav_download = move |_| {
+        if backup.webdav_busy.get_untracked().is_some() {
+            return;
+        }
+        if !backup.any_scope_selected() {
+            toast_with("请至少勾选一项需要恢复的内容", Tone::Warning, None);
+            return;
+        }
+        let cfg = backup.current_webdav_config();
+        let scopes = backup.current_scopes();
+        let mode = backup.current_mode();
+        let preserve_creds = backup.preserve_credentials.get_untracked();
+        backup.webdav_busy.set(Some("download"));
+        spawn_local(async move {
+            match tauri_bridge::webdav_download(&cfg, &scopes, mode, preserve_creds).await {
+                Ok(res) => {
+                    let msg = format_apply_summary(&res.summary, mode);
+                    let next_dl = res.summary.library.settings.download_dir.clone();
+                    let next_settings = res.summary.library.settings.clone();
+                    state
+                        .apply_backup_summary(res.summary, theme, scopes.sources)
+                        .await;
+                    if scopes.settings {
+                        dl_dir.set(next_dl);
+                    }
+                    backup.sync_webdav_from_settings(&next_settings);
+                    backup.webdav_feedback.set(Some((
+                        Tone::Success,
+                        format!("云端拉取恢复成功（{}）", format_epoch_ts(res.synced_at)),
+                        msg,
+                    )));
+                    toast_with("已从云端拉取并恢复数据", Tone::Success, None);
+                }
+                Err(e) => {
+                    backup.webdav_feedback.set(Some((
+                        Tone::Danger,
+                        "从云端拉取恢复失败".to_string(),
+                        e.clone(),
+                    )));
+                    toast_with(e, Tone::Danger, None);
+                }
+            }
+            backup.webdav_busy.set(None);
+        });
+    };
+
+    view! {
+        <Stack>
+            <SectionTitle>"备份范围与恢复策略"</SectionTitle>
+            <Card>
+                <Pad>
+                    <Stack>
+                        <Cluster between=true>
+                            <span class="aria-muted">"选择要导出、上传或恢复的数据模块（支持单独或组合操作）"</span>
+                            <Cluster>
+                                <Button
+                                    label="全选"
+                                    variant=ButtonVariant::Plain
+                                    size=Size::Sm
+                                    on_click=Callback::new(move |_| {
+                                        backup.scope_sources.set(true);
+                                        backup.scope_settings.set(true);
+                                        backup.scope_playlists.set(true);
+                                        backup.scope_favorites.set(true);
+                                    })
+                                />
+                                <Button
+                                    label="仅歌单与收藏"
+                                    variant=ButtonVariant::Plain
+                                    size=Size::Sm
+                                    on_click=Callback::new(move |_| {
+                                        backup.scope_sources.set(false);
+                                        backup.scope_settings.set(false);
+                                        backup.scope_playlists.set(true);
+                                        backup.scope_favorites.set(true);
+                                    })
+                                />
+                            </Cluster>
+                        </Cluster>
+
+                        <div class="aria-backup-scopes">
+                            <div class="aria-backup-scope-card">
+                                <Checkbox
+                                    checked=Signal::derive(move || backup.scope_sources.get())
+                                    label="自定义音源"
+                                    on_change=Callback::new(move |v| backup.scope_sources.set(v))
+                                />
+                                <span class="aria-muted">
+                                    {move || format!("当前 {} 个 · 含 .js 脚本与主备顺序", state.lx_sources.with(|v| v.len()))}
+                                </span>
+                            </div>
+                            <div class="aria-backup-scope-card">
+                                <Checkbox
+                                    checked=Signal::derive(move || backup.scope_settings.get())
+                                    label="配置文件"
+                                    on_change=Callback::new(move |v| backup.scope_settings.set(v))
+                                />
+                                <span class="aria-muted">"音质、外观主题、歌词排版与缓存策略"</span>
+                            </div>
+                            <div class="aria-backup-scope-card">
+                                <Checkbox
+                                    checked=Signal::derive(move || backup.scope_playlists.get())
+                                    label="自建歌单"
+                                    on_change=Callback::new(move |v| backup.scope_playlists.set(v))
+                                />
+                                <span class="aria-muted">
+                                    {move || format!("当前 {} 个歌单", state.playlists.with(|v| v.len()))}
+                                </span>
+                            </div>
+                            <div class="aria-backup-scope-card">
+                                <Checkbox
+                                    checked=Signal::derive(move || backup.scope_favorites.get())
+                                    label="我的收藏"
+                                    on_change=Callback::new(move |v| backup.scope_favorites.set(v))
+                                />
+                                <span class="aria-muted">
+                                    {move || format!("当前 {} 首收藏歌曲", state.favorites.with(|v| v.len()))}
+                                </span>
+                            </div>
+                        </div>
+                    </Stack>
+                </Pad>
+
+                <Row label="导入 / 拉取恢复模式" hint="合并去重会保留本机已有歌单、收藏和音源并补充新项；覆盖替换会以备份内容为准">
+                    <Segmented
+                        options=vec![
+                            SegmentedOption::new("merge", "合并去重"),
+                            SegmentedOption::new("replace", "覆盖替换"),
+                        ]
+                        value=Signal::derive(move || backup.import_mode.get())
+                        label="恢复模式"
+                        on_change=Callback::new(move |m| backup.import_mode.set(m))
+                    />
+                </Row>
+
+                <Row label="WebDAV 凭证策略" hint="避免分享本地配置时泄露密码，或在恢复配置时误覆盖当前登录信息">
+                    <Stack>
+                        <Checkbox
+                            checked=Signal::derive(move || backup.include_credentials.get())
+                            label="导出/上传配置时包含 WebDAV 账号与密码"
+                            on_change=Callback::new(move |v| backup.include_credentials.set(v))
+                        />
+                        <Checkbox
+                            checked=Signal::derive(move || backup.preserve_credentials.get())
+                            label="导入/恢复配置时保留本机当前 WebDAV 登录信息"
+                            on_change=Callback::new(move |v| backup.preserve_credentials.set(v))
+                        />
+                    </Stack>
+                </Row>
+            </Card>
+
+            <SectionTitle>"本地 JSON 导入与导出"</SectionTitle>
+            <Card>
+                <Row label="导出备份文件" hint="将上方勾选的数据打包为标准 JSON 文件下载保存">
+                    <Button
+                        label="导出 JSON 文件"
+                        icon=IconName::DOWNLOAD
+                        variant=ButtonVariant::Primary
+                        disabled=Signal::derive(move || backup.local_busy.get() || !backup.any_scope_selected())
+                        on_click=Callback::new(do_browser_export)
+                    />
+                </Row>
+
+                <Divider />
+
+                <Pad>
+                    <Stack>
+                        <Cluster between=true>
+                            <strong>"从本地 JSON 文件恢复"</strong>
+                            <span class="aria-muted">"选择备份文件后可先预览内含模块，再确认导入"</span>
+                        </Cluster>
+
+                        <FilePicker
+                            label="选择 Aria 备份文件 (.json)"
+                            accept=".json"
+                            multiple=false
+                            disabled=backup.local_busy.get_untracked()
+                            on_change=on_file_picked
+                        />
+
+                        {move || {
+                            backup.picked_file.get().map(|(fname, _, inspect)| {
+                                view! {
+                                    <Stack>
+                                        <InlineMessage
+                                            tone=Tone::Info
+                                            title=format!("已就绪：{fname}")
+                                            description=format_inspect_summary(&inspect)
+                                        />
+                                        <Cluster end=true>
+                                            <Button
+                                                label="取消选择"
+                                                variant=ButtonVariant::Plain
+                                                size=Size::Sm
+                                                on_click=Callback::new(move |_| backup.picked_file.set(None))
+                                            />
+                                            <Button
+                                                label="确认导入恢复"
+                                                icon=IconName::UPLOAD
+                                                variant=ButtonVariant::Primary
+                                                size=Size::Sm
+                                                disabled=Signal::derive(move || backup.local_busy.get() || !backup.any_scope_selected())
+                                                on_click=Callback::new(do_picked_import)
+                                            />
+                                        </Cluster>
+                                    </Stack>
+                                }
+                            })
+                        }}
+
+                        <Disclosure
+                            title="通过本地文件路径直接读写（WebView2 备用方案）"
+                            hint="直接由桌面端读写指定路径"
+                            open=Signal::derive(move || backup.path_disclosure_open.get())
+                            on_toggle=Callback::new(move |open| backup.path_disclosure_open.set(open))
+                        >
+                            <Stack>
+                                <Cluster>
+                                    <Fill>
+                                        <Field
+                                            value=backup.local_path
+                                            placeholder="输入完整 JSON 文件路径，例如 C:\\Users\\...\\aria-backup.json"
+                                            icon=IconName::FOLDER
+                                            label="本地备份文件路径"
+                                            on_input=Callback::new(move |v| backup.local_path.set(v))
+                                        />
+                                    </Fill>
+                                </Cluster>
+                                <Cluster end=true>
+                                    <Button
+                                        label="读取预览"
+                                        variant=ButtonVariant::Secondary
+                                        size=Size::Sm
+                                        disabled=Signal::derive(move || backup.local_busy.get())
+                                        on_click=Callback::new(do_path_inspect)
+                                    />
+                                    <Button
+                                        label="导出到此路径"
+                                        icon=IconName::DOWNLOAD
+                                        variant=ButtonVariant::Tonal
+                                        size=Size::Sm
+                                        disabled=Signal::derive(move || backup.local_busy.get() || !backup.any_scope_selected())
+                                        on_click=Callback::new(do_file_export)
+                                    />
+                                    <Button
+                                        label="从此路径导入"
+                                        icon=IconName::UPLOAD
+                                        variant=ButtonVariant::Primary
+                                        size=Size::Sm
+                                        disabled=Signal::derive(move || backup.local_busy.get() || !backup.any_scope_selected())
+                                        on_click=Callback::new(do_path_import)
+                                    />
+                                </Cluster>
+                            </Stack>
+                        </Disclosure>
+
+                        {move || {
+                            backup.local_feedback.get().map(|(tone, title, desc)| {
+                                view! {
+                                    <InlineMessage tone=tone title=title description=desc />
+                                }
+                            })
+                        }}
+                    </Stack>
+                </Pad>
+            </Card>
+
+            <SectionTitle>"坚果云 / WebDAV 云同步"</SectionTitle>
+            <Card>
+                <Pad>
+                    <Stack>
+                        <Cluster between=true>
+                            <Cluster>
+                                <Icon name=IconName::CLOUD size=16 />
+                                <strong>"WebDAV 云端备份与恢复"</strong>
+                                {move || {
+                                    let label = match state.settings.get().webdav_last_sync_at {
+                                        Some(ts) if ts > 0 => format!("最近同步：{}", format_epoch_ts(ts)),
+                                        _ => "尚未同步".to_string(),
+                                    };
+                                    view! { <Badge label=label variant=BadgeVariant::Neutral /> }
+                                }}
+                            </Cluster>
+                            <Button
+                                label="填入坚果云默认配置"
+                                variant=ButtonVariant::Tonal
+                                size=Size::Sm
+                                on_click=Callback::new(move |_| {
+                                    backup.webdav_url.set(default_webdav_url());
+                                    if backup.webdav_remote_path.get_untracked().trim().is_empty() {
+                                        backup.webdav_remote_path.set(default_webdav_remote_path());
+                                    }
+                                    toast("已填入坚果云默认 WebDAV 地址");
+                                })
+                            />
+                        </Cluster>
+                        <InlineMessage
+                            tone=Tone::Info
+                            title="坚果云使用提示"
+                            description="坚果云 WebDAV 地址为 https://dav.jianguoyun.com/dav/。请前往坚果云网页端「账户信息 → 安全选项 → 第三方应用管理」添加应用并生成「应用专用密码」填入下方密码栏。"
+                        />
+                    </Stack>
+                </Pad>
+
+                <Row label="服务器地址" hint="支持坚果云及其他标准 WebDAV 服务" wide=true>
+                    <Field
+                        value=backup.webdav_url
+                        placeholder="https://dav.jianguoyun.com/dav/"
+                        icon=IconName::GLOBE
+                        label="WebDAV 服务器地址"
+                        on_input=Callback::new(move |v| backup.webdav_url.set(v))
+                    />
+                </Row>
+
+                <Row label="用户名 / 邮箱" hint="坚果云注册邮箱账号" wide=true>
+                    <Field
+                        value=backup.webdav_username
+                        placeholder="example@email.com"
+                        icon=IconName::PERSON
+                        label="WebDAV 用户名"
+                        on_input=Callback::new(move |v| backup.webdav_username.set(v))
+                    />
+                </Row>
+
+                <Row label="应用专用密码" hint="切勿填写网页登录密码；请使用第三方应用专用密码" wide=true>
+                    <Cluster>
+                        <Fill>
+                            {move || {
+                                let input_type = if backup.show_password.get() { "text" } else { "password" };
+                                view! {
+                                    <Field
+                                        value=backup.webdav_password
+                                        placeholder="坚果云应用专用密码"
+                                        icon=IconName::LOCK
+                                        input_type=input_type
+                                        label="WebDAV 应用专用密码"
+                                        on_input=Callback::new(move |v| backup.webdav_password.set(v))
+                                    />
+                                }
+                            }}
+                        </Fill>
+                        <IconButton
+                            icon=IconName::EYE
+                            label="显示或隐藏密码"
+                            size=Size::Sm
+                            on_click=Callback::new(move |_| {
+                                backup.show_password.update(|v| *v = !*v);
+                            })
+                        />
+                    </Cluster>
+                </Row>
+
+                <Row label="云端备份路径" hint="例如 Aria/aria-backup.json（上传时会自动创建目录）" wide=true>
+                    <Field
+                        value=backup.webdav_remote_path
+                        placeholder="Aria/aria-backup.json"
+                        icon=IconName::FOLDER
+                        label="云端备份路径"
+                        on_input=Callback::new(move |v| backup.webdav_remote_path.set(v))
+                    />
+                </Row>
+
+                <Pad>
+                    <Stack>
+                        <Cluster between=true>
+                            <Cluster>
+                                <Button
+                                    label="保存配置"
+                                    variant=ButtonVariant::Secondary
+                                    size=Size::Sm
+                                    disabled=Signal::derive(move || backup.webdav_busy.get().is_some())
+                                    on_click=Callback::new(save_webdav_settings)
+                                />
+                                {move || {
+                                    let testing = backup.webdav_busy.get() == Some("test");
+                                    view! {
+                                        <Button
+                                            label=if testing { "测试中..." } else { "测试连接" }
+                                            icon=IconName::SPARKLES
+                                            variant=ButtonVariant::Tonal
+                                            size=Size::Sm
+                                            disabled=Signal::derive(move || backup.webdav_busy.get().is_some())
+                                            on_click=Callback::new(do_webdav_test)
+                                        />
+                                    }
+                                }}
+                                {move || {
+                                    let inspecting = backup.webdav_busy.get() == Some("inspect");
+                                    view! {
+                                        <Button
+                                            label=if inspecting { "读取中..." } else { "查看云端备份" }
+                                            icon=IconName::INFO
+                                            variant=ButtonVariant::Plain
+                                            size=Size::Sm
+                                            disabled=Signal::derive(move || backup.webdav_busy.get().is_some())
+                                            on_click=Callback::new(do_webdav_inspect)
+                                        />
+                                    }
+                                }}
+                            </Cluster>
+
+                            <Cluster>
+                                {move || {
+                                    let uploading = backup.webdav_busy.get() == Some("upload");
+                                    view! {
+                                        <Button
+                                            label=if uploading { "上传中..." } else { "上传备份到云端" }
+                                            icon=IconName::UPLOAD
+                                            variant=ButtonVariant::Primary
+                                            size=Size::Sm
+                                            disabled=Signal::derive(move || {
+                                                backup.webdav_busy.get().is_some() || !backup.any_scope_selected()
+                                            })
+                                            on_click=Callback::new(do_webdav_upload)
+                                        />
+                                    }
+                                }}
+                                {move || {
+                                    let downloading = backup.webdav_busy.get() == Some("download");
+                                    view! {
+                                        <Button
+                                            label=if downloading { "拉取中..." } else { "从云端拉取恢复" }
+                                            icon=IconName::DOWNLOAD
+                                            variant=ButtonVariant::Tonal
+                                            size=Size::Sm
+                                            disabled=Signal::derive(move || {
+                                                backup.webdav_busy.get().is_some() || !backup.any_scope_selected()
+                                            })
+                                            on_click=Callback::new(do_webdav_download)
+                                        />
+                                    }
+                                }}
+                            </Cluster>
+                        </Cluster>
+
+                        {move || {
+                            backup.webdav_feedback.get().map(|(tone, title, desc)| {
+                                view! {
+                                    <InlineMessage tone=tone title=title description=desc />
+                                }
+                            })
+                        }}
+                    </Stack>
+                </Pad>
+            </Card>
+        </Stack>
+    }
+}
+
+#[component]
+fn AboutSettingsTab(state: PlayerState) -> impl IntoView {
+    view! {
+        <Stack>
+            <SectionTitle>"版本与软件更新"</SectionTitle>
+            <Card>
+                <Row
+                    label="当前客户端版本"
+                    hint="通过 GitHub Releases 检测最新 Setup 安装包并支持一键在线升级"
+                >
+                    <Cluster>
+                        {move || view! {
+                            <Badge
+                                label=format!("v{}", state.app_version.get())
+                                variant=BadgeVariant::Accent
+                            />
+                        }}
+                        {move || {
+                            let checking = state.checking_update.get();
+                            view! {
+                                <Button
+                                    label=if checking { "检查中..." } else { "检查更新" }
+                                    icon=IconName::REFRESH_CW
+                                    variant=ButtonVariant::Secondary
+                                    size=Size::Sm
+                                    disabled=Signal::derive(move || state.checking_update.get() || state.installing_update.get())
+                                    on_click=Callback::new(move |_| state.check_update(false))
+                                />
+                            }
+                        }}
+                        <Button
+                            label="GitHub 仓库"
+                            icon=IconName::GLOBE
+                            variant=ButtonVariant::Plain
+                            size=Size::Sm
+                            on_click=Callback::new(move |_| {
+                                spawn_local(async move {
+                                    let _ = tauri_bridge::update_open_url(None).await;
+                                });
+                            })
+                        />
+                    </Cluster>
+                </Row>
+
+                {move || {
+                    let Some(info) = state.update_info.get() else {
+                        return view! { <div></div> }.into_any();
+                    };
+                    if info.has_update {
+                        let html_url = info.html_url.clone();
+                        let size_hint = if info.asset_size > 0 {
+                            format!(" · 安装包大小 {}", format_bytes(info.asset_size))
+                        } else {
+                            String::new()
+                        };
+                        let asset_hint = info
+                            .asset_name
+                            .clone()
+                            .map(|n| format!(" ({n}{size_hint})"))
+                            .unwrap_or_default();
+                        let desc = if info.release_notes.trim().is_empty() {
+                            format!("最新版本 v{} 已发布{}，点击下方按钮即可自动下载 Setup 安装包并升级。", info.latest_version, asset_hint)
+                        } else {
+                            format!("v{}{}\n{}", info.latest_version, asset_hint, info.release_notes)
+                        };
+                        view! {
+                            <Pad>
+                                <Stack>
+                                    <InlineMessage
+                                        tone=Tone::Info
+                                        title=format!("发现新版本 v{}", info.latest_version)
+                                        description=desc
+                                    />
+                                    <Cluster end=true>
+                                        <Button
+                                            label="查看发布页"
+                                            icon=IconName::GLOBE
+                                            variant=ButtonVariant::Secondary
+                                            size=Size::Sm
+                                            on_click=Callback::new(move |_| {
+                                                let u = html_url.clone();
+                                                spawn_local(async move {
+                                                    let _ = tauri_bridge::update_open_url(Some(&u)).await;
+                                                });
+                                            })
+                                        />
+                                        {move || {
+                                            let installing = state.installing_update.get();
+                                            view! {
+                                                <Button
+                                                    label=if installing { "正在下载并启动安装..." } else { "一键下载并安装更新" }
+                                                    icon=IconName::DOWNLOAD
+                                                    variant=ButtonVariant::Primary
+                                                    size=Size::Sm
+                                                    disabled=Signal::derive(move || state.installing_update.get())
+                                                    on_click=Callback::new(move |_| state.install_update())
+                                                />
+                                            }
+                                        }}
+                                    </Cluster>
+                                </Stack>
+                            </Pad>
+                        }.into_any()
+                    } else {
+                        view! {
+                            <Pad>
+                                <InlineMessage
+                                    tone=Tone::Success
+                                    title=format!("当前已是最新版本 (v{})", info.current_version)
+                                    description=if info.release_notes.is_empty() {
+                                        "无需更新，已同步至最新 GitHub Release 版本。".to_string()
+                                    } else {
+                                        format!("最新 Release (v{})：{}", info.latest_version, info.release_notes)
+                                    }
+                                />
+                            </Pad>
+                        }.into_any()
+                    }
+                }}
+            </Card>
+
+            <SectionTitle>"全局快捷键"</SectionTitle>
+            <Card>
+                <Row label="播放 / 暂停">
+                    <span class="aria-kbd">"Space"</span>
+                </Row>
+                <Row label="快退 / 快进 5 秒">
+                    <Cluster>
+                        <span class="aria-kbd">"←"</span>
+                        <span class="aria-kbd">"→"</span>
+                    </Cluster>
+                </Row>
+                <Row label="上一曲 / 下一曲">
+                    <Cluster>
+                        <span class="aria-kbd">"Ctrl + ←"</span>
+                        <span class="aria-kbd">"Ctrl + →"</span>
+                    </Cluster>
+                </Row>
+                <Row label="音量增 / 减 5%">
+                    <Cluster>
+                        <span class="aria-kbd">"↑"</span>
+                        <span class="aria-kbd">"↓"</span>
+                    </Cluster>
+                </Row>
+                <Row label="静音 / 取消静音">
+                    <span class="aria-kbd">"M"</span>
+                </Row>
+            </Card>
+        </Stack>
     }
 }

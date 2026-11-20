@@ -8,9 +8,32 @@ use wasm_bindgen::JsCast;
 use crate::state::PlayerState;
 use crate::tauri_bridge;
 use crate::types::{
-    default_lyric_align, default_lyric_blur_strength, default_lyric_font_size,
-    default_lyric_line_gap, format_duration,
+    default_lyric_active_scale, default_lyric_align, default_lyric_blur_strength,
+    default_lyric_dim_strength, default_lyric_font_size, default_lyric_line_gap,
+    default_np_bg_effect, default_np_bg_intensity, default_np_bg_speed, format_duration,
 };
+
+const BG_EFFECT_OPTIONS: &[(&str, &str, &str)] = &[
+    ("fluid", "流体弥散", "多层色彩游走融合"),
+    ("aurora", "极光潮汐", "光幕流转与呼吸"),
+    ("vortex", "星云旋涡", "封面星云双轨盘旋"),
+    ("pulse", "声波律动", "随音频低频脉冲扩散"),
+    ("prism", "棱镜折光", "对角光影色散漂移"),
+];
+
+const FLUID_BG_ICON: IconName = IconName::custom(
+    r#"<path d="M2 8c2.2-2 4.4-2 6.6 0s4.4 2 6.6 0 4.4-2 6.8 0"/><path d="M2 13.5c2.2-2 4.4-2 6.6 0s4.4 2 6.6 0 4.4-2 6.8 0"/><path d="M2 19c2.2-2 4.4-2 6.6 0s4.4 2 6.6 0 4.4-2 6.8 0"/>"#,
+);
+
+fn normalize_bg_effect(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "aurora" => "aurora",
+        "vortex" => "vortex",
+        "pulse" => "pulse",
+        "prism" => "prism",
+        _ => "fluid",
+    }
+}
 
 /// 抽屉收起动画持续时长（ms），略大于 CSS 的 340ms 退场过渡，确保完全落定后再隐藏。
 const DRAWER_EXIT_MS: i32 = 380;
@@ -71,6 +94,8 @@ pub fn NowPlayingView() -> impl IntoView {
     let show_remaining = RwSignal::new(true);
     // 歌词样式调节气泡开关
     let lyric_style_open = RwSignal::new(false);
+    // 流动背景动效调节气泡开关
+    let bg_style_open = RwSignal::new(false);
     // 当前歌词相对歌词容器的垂直锚点比例与上下留白（实时对齐左侧专辑封面中心高度）
     let lyric_anchor_ratio = RwSignal::new(0.36f64);
     let lyric_pad_px = RwSignal::new((220.0f64, 380.0f64));
@@ -146,6 +171,14 @@ pub fn NowPlayingView() -> impl IntoView {
 
     let active_idx_prop = MaybeProp::derive(move || state.active_lyric_idx.get());
     let show_trans = Signal::derive(move || state.settings.get().show_translation);
+    let has_translation = Signal::derive(move || {
+        state.lyrics.with(|lines| {
+            lines
+                .iter()
+                .any(|l| l.translation.as_deref().is_some_and(|t| !t.trim().is_empty()))
+        })
+    });
+    let has_lyrics = Signal::derive(move || state.lyrics.with(|lines| !lines.is_empty()));
     let is_playing = Signal::derive(move || state.playing.get());
     let is_loading = Signal::derive(move || state.loading.get());
     let has_track = Signal::derive(move || state.current_track.with(|t| t.is_some()));
@@ -165,17 +198,23 @@ pub fn NowPlayingView() -> impl IntoView {
         }
         // 窄屏上下堆叠布局时（歌词在封面下方），回落居中对齐（0.45）
         let stacked = (s_rect.top() - c_rect.bottom()) > -20.0 && c_rect.left() < s_rect.left() + 40.0 && (c_rect.left() - s_rect.left()).abs() < 120.0;
-        let next = if stacked {
+        let base_ratio = if stacked {
             0.45
         } else {
             let cover_center_y = c_rect.top() + c_rect.height() * 0.5;
             ((cover_center_y - s_rect.top()) / s_rect.height()).clamp(0.22, 0.56)
         };
+        let offset = state
+            .settings
+            .get_untracked()
+            .lyric_anchor_offset
+            .clamp(-0.20, 0.30);
+        let next = (base_ratio + offset).clamp(0.16, 0.72);
         if (lyric_anchor_ratio.get_untracked() - next).abs() > 0.004 {
             lyric_anchor_ratio.set(next);
         }
-        let pad_top = (s_rect.height() * next - 28.0).max(72.0);
-        let pad_bottom = (s_rect.height() * (1.0 - next)).max(220.0);
+        let pad_top = (s_rect.height() * next - 28.0).max(56.0);
+        let pad_bottom = (s_rect.height() * (1.0 - next)).max(180.0);
         let (prev_top, prev_bot) = lyric_pad_px.get_untracked();
         if (prev_top - pad_top).abs() > 1.0 || (prev_bot - pad_bottom).abs() > 1.0 {
             lyric_pad_px.set((pad_top, pad_bottom));
@@ -189,9 +228,17 @@ pub fn NowPlayingView() -> impl IntoView {
         let _spec = show_spectrum.get();
         let _vinyl = vinyl_mode.get();
         let s = state.settings.get();
-        let _ = (s.lyric_font_size, s.lyric_line_gap, s.lyric_align.len(), s.show_translation);
+        let _ = (
+            s.lyric_font_size,
+            s.lyric_line_gap,
+            s.lyric_align.len(),
+            s.lyric_anchor_offset.to_bits(),
+            s.lyric_active_scale.to_bits(),
+            s.show_translation,
+        );
         if !open_now {
             lyric_style_open.set(false);
+            bg_style_open.set(false);
             return;
         }
         if !lyrics_on {
@@ -464,20 +511,33 @@ pub fn NowPlayingView() -> impl IntoView {
                 aria-label="沉浸播放"
                 data-playing=move || if is_visible.get() && is_playing.get() { "true" } else { "false" }
                 data-lyrics=move || if show_lyrics.get() { "true" } else { "false" }
-                style=move || format!("--np-energy:{:.3}", ambient_energy.get())
+                data-bg-flow=move || if state.settings.get().np_bg_flow { "true" } else { "false" }
+                data-bg-effect=move || normalize_bg_effect(&state.settings.get().np_bg_effect)
+                style=move || {
+                    let s = state.settings.get();
+                    let intensity = s.np_bg_intensity.clamp(0.2, 1.8);
+                    let speed = s.np_bg_speed.clamp(0.4, 2.5);
+                    let energy = (ambient_energy.get() as f64 * intensity).clamp(0.0, 1.6);
+                    format!(
+                        "--np-energy:{energy:.3};--np-bg-intensity:{intensity:.2};--np-bg-speed:{speed:.2};"
+                    )
+                }
                 on:pointerdown=on_section_down
                 on:pointermove=on_section_move
                 on:pointerup=on_section_up
                 on:pointercancel=on_section_cancel
             >
-                // 多层动态封面流体弥散背景（Apple Music Animated Mesh 灵感）
+                // 多层动态封面流体弥散背景（Apple Music Animated Mesh + 多动效流动模式）
                 <div class="aria-np-bg" aria-hidden="true">
                     <div class="aria-np-bg__aurora aria-np-bg__aurora--1"></div>
                     <div class="aria-np-bg__aurora aria-np-bg__aurora--2"></div>
+                    <div class="aria-np-bg__aurora aria-np-bg__aurora--3"></div>
+                    <div class="aria-np-bg__ribbon"></div>
                     {move || {
                         let url = cover_src.get();
                         (!url.is_empty()).then(|| {
                             let url_b = url.clone();
+                            let url_c = url.clone();
                             view! {
                                 <img
                                     class="aria-np-bg__art aria-np-bg__art--a"
@@ -488,6 +548,12 @@ pub fn NowPlayingView() -> impl IntoView {
                                 <img
                                     class="aria-np-bg__art aria-np-bg__art--b"
                                     src=url_b
+                                    alt=""
+                                    draggable="false"
+                                />
+                                <img
+                                    class="aria-np-bg__art aria-np-bg__art--c"
+                                    src=url_c
                                     alt=""
                                     draggable="false"
                                 />
@@ -578,18 +644,40 @@ pub fn NowPlayingView() -> impl IntoView {
                             <Show when=move || show_lyrics.get()>
                                 {move || {
                                     let show_tr = state.settings.get().show_translation;
+                                    let has_tr = has_translation.get();
+                                    let has_lrc = has_lyrics.get();
+                                    let cls = if show_tr {
+                                        "c-iconbtn c-iconbtn--tonal aria-np-pill-text"
+                                    } else {
+                                        "c-iconbtn aria-np-pill-text"
+                                    };
+                                    let tip = if has_lrc && !has_tr {
+                                        if show_tr {
+                                            "双语翻译已开启（当前曲目暂无译文）"
+                                        } else {
+                                            "开启双语翻译（当前曲目暂无译文）"
+                                        }
+                                    } else if show_tr {
+                                        "隐藏双语歌词翻译"
+                                    } else {
+                                        "显示双语歌词翻译"
+                                    };
                                     view! {
-                                        <Button
-                                            label="译"
-                                            variant=if show_tr { ButtonVariant::Tonal } else { ButtonVariant::Plain }
-                                            size=Size::Sm
-                                            class="aria-np-trans-btn"
-                                            on_click=Callback::new(move |_| {
+                                        <button
+                                            type="button"
+                                            class=cls
+                                            aria-label=tip
+                                            title=tip
+                                            aria-pressed=show_tr.to_string()
+                                            data-has-trans=if has_tr { "1" } else { "0" }
+                                            on:click=move |_| {
                                                 let mut next = state.settings.get_untracked();
                                                 next.show_translation = !next.show_translation;
                                                 state.apply_settings(next);
-                                            })
-                                        />
+                                            }
+                                        >
+                                            <span class="aria-np-pill-text__label">"译"</span>
+                                        </button>
                                     }
                                 }}
                                 <Popover
@@ -602,16 +690,25 @@ pub fn NowPlayingView() -> impl IntoView {
                                         view! {
                                             {move || {
                                                 let active = lyric_style_open.get();
+                                                let cls = if active {
+                                                    "c-iconbtn c-iconbtn--tonal aria-np-pill-text"
+                                                } else {
+                                                    "c-iconbtn aria-np-pill-text"
+                                                };
                                                 view! {
-                                                    <Button
-                                                        label="Aa"
-                                                        variant=if active { ButtonVariant::Tonal } else { ButtonVariant::Plain }
-                                                        size=Size::Sm
-                                                        class="aria-np-trans-btn"
-                                                        on_click=Callback::new(move |_| {
+                                                    <button
+                                                        type="button"
+                                                        class=cls
+                                                        aria-label="歌词排版与景深"
+                                                        title="歌词排版与景深"
+                                                        aria-pressed=active.to_string()
+                                                        on:click=move |_| {
+                                                            bg_style_open.set(false);
                                                             lyric_style_open.update(|v| *v = !*v);
-                                                        })
-                                                    />
+                                                        }
+                                                    >
+                                                        <span class="aria-np-pill-text__label">"Aa"</span>
+                                                    </button>
                                                 }
                                             }}
                                         }.into_any()
@@ -630,6 +727,9 @@ pub fn NowPlayingView() -> impl IntoView {
                                                     next.lyric_line_gap = default_lyric_line_gap();
                                                     next.lyric_blur_strength = default_lyric_blur_strength();
                                                     next.lyric_align = default_lyric_align();
+                                                    next.lyric_anchor_offset = 0.0;
+                                                    next.lyric_active_scale = default_lyric_active_scale();
+                                                    next.lyric_dim_strength = default_lyric_dim_strength();
                                                     state.apply_settings(next);
                                                 })
                                             />
@@ -687,6 +787,70 @@ pub fn NowPlayingView() -> impl IntoView {
 
                                         <div class="aria-np-lyric-popover__row">
                                             <div class="aria-np-lyric-popover__meta">
+                                                <span class="aria-np-lyric-popover__label">"当前行放大"</span>
+                                                <span class="aria-np-lyric-popover__val">
+                                                    {move || {
+                                                        let sc = state.settings.get().lyric_active_scale.clamp(1.0, 1.36);
+                                                        if sc <= 1.005 {
+                                                            "关闭 (1.00×)".to_string()
+                                                        } else {
+                                                            format!("{:.2}×", sc)
+                                                        }
+                                                    }}
+                                                </span>
+                                            </div>
+                                            <Slider
+                                                value=Signal::derive(move || state.settings.get().lyric_active_scale)
+                                                min=1.0
+                                                max=1.36
+                                                step=0.02
+                                                label="当前歌词放大程度"
+                                                on_input=Callback::new(move |v: f64| {
+                                                    let clamped = (v.clamp(1.0, 1.36) * 50.0).round() / 50.0;
+                                                    state.settings.update(|s| s.lyric_active_scale = clamped);
+                                                })
+                                                on_change=Callback::new(move |v: f64| {
+                                                    let mut next = state.settings.get_untracked();
+                                                    next.lyric_active_scale = (v.clamp(1.0, 1.36) * 50.0).round() / 50.0;
+                                                    state.apply_settings(next);
+                                                })
+                                            />
+                                        </div>
+
+                                        <div class="aria-np-lyric-popover__row">
+                                            <div class="aria-np-lyric-popover__meta">
+                                                <span class="aria-np-lyric-popover__label">"非当前行压暗"</span>
+                                                <span class="aria-np-lyric-popover__val">
+                                                    {move || {
+                                                        let d = state.settings.get().lyric_dim_strength.clamp(0.0, 1.5);
+                                                        if d <= 0.01 {
+                                                            "关闭".to_string()
+                                                        } else {
+                                                            format!("{:.0}%", d * 100.0)
+                                                        }
+                                                    }}
+                                                </span>
+                                            </div>
+                                            <Slider
+                                                value=Signal::derive(move || state.settings.get().lyric_dim_strength)
+                                                min=0.0
+                                                max=1.5
+                                                step=0.05
+                                                label="非当前歌词压暗程度"
+                                                on_input=Callback::new(move |v: f64| {
+                                                    let clamped = (v.clamp(0.0, 1.5) * 20.0).round() / 20.0;
+                                                    state.settings.update(|s| s.lyric_dim_strength = clamped);
+                                                })
+                                                on_change=Callback::new(move |v: f64| {
+                                                    let mut next = state.settings.get_untracked();
+                                                    next.lyric_dim_strength = (v.clamp(0.0, 1.5) * 20.0).round() / 20.0;
+                                                    state.apply_settings(next);
+                                                })
+                                            />
+                                        </div>
+
+                                        <div class="aria-np-lyric-popover__row">
+                                            <div class="aria-np-lyric-popover__meta">
                                                 <span class="aria-np-lyric-popover__label">"远景柔焦"</span>
                                                 <span class="aria-np-lyric-popover__val">
                                                     {move || {
@@ -712,6 +876,40 @@ pub fn NowPlayingView() -> impl IntoView {
                                                 on_change=Callback::new(move |v: f64| {
                                                     let mut next = state.settings.get_untracked();
                                                     next.lyric_blur_strength = (v.clamp(0.0, 1.5) * 20.0).round() / 20.0;
+                                                    state.apply_settings(next);
+                                                })
+                                            />
+                                        </div>
+
+                                        <div class="aria-np-lyric-popover__row">
+                                            <div class="aria-np-lyric-popover__meta">
+                                                <span class="aria-np-lyric-popover__label">"当前行高度"</span>
+                                                <span class="aria-np-lyric-popover__val">
+                                                    {move || {
+                                                        let off = state.settings.get().lyric_anchor_offset;
+                                                        if off.abs() < 0.005 {
+                                                            "封面中心".to_string()
+                                                        } else if off < 0.0 {
+                                                            format!("偏高 -{:.0}%", off.abs() * 100.0)
+                                                        } else {
+                                                            format!("偏低 +{:.0}%", off * 100.0)
+                                                        }
+                                                    }}
+                                                </span>
+                                            </div>
+                                            <Slider
+                                                value=Signal::derive(move || state.settings.get().lyric_anchor_offset)
+                                                min=-0.20
+                                                max=0.30
+                                                step=0.02
+                                                label="当前歌词行高度"
+                                                on_input=Callback::new(move |v: f64| {
+                                                    let clamped = (v.clamp(-0.20, 0.30) * 50.0).round() / 50.0;
+                                                    state.settings.update(|s| s.lyric_anchor_offset = clamped);
+                                                })
+                                                on_change=Callback::new(move |v: f64| {
+                                                    let mut next = state.settings.get_untracked();
+                                                    next.lyric_anchor_offset = (v.clamp(-0.20, 0.30) * 50.0).round() / 50.0;
                                                     state.apply_settings(next);
                                                 })
                                             />
@@ -756,6 +954,145 @@ pub fn NowPlayingView() -> impl IntoView {
                                     </div>
                                 </Popover>
                             </Show>
+                            <Popover
+                                open=Signal::derive(move || bg_style_open.get())
+                                placement=PopoverPlacement::BottomEnd
+                                width=304
+                                label="背景流动动效"
+                                on_close=Callback::new(move |_| bg_style_open.set(false))
+                                trigger=Box::new(move || {
+                                    view! {
+                                        {move || {
+                                            let flow_on = state.settings.get().np_bg_flow;
+                                            let pop_open = bg_style_open.get();
+                                            let active = flow_on || pop_open;
+                                            view! {
+                                                <IconButton
+                                                    icon=FLUID_BG_ICON
+                                                    label=if flow_on { "背景流动模式与动效（已开启）" } else { "背景流动模式与动效（已关闭）" }
+                                                    variant=if active { IconButtonVariant::Tonal } else { IconButtonVariant::Plain }
+                                                    toggle=true
+                                                    active=flow_on
+                                                    on_click=Callback::new(move |_| {
+                                                        lyric_style_open.set(false);
+                                                        bg_style_open.update(|v| *v = !*v);
+                                                    })
+                                                />
+                                            }
+                                        }}
+                                    }.into_any()
+                                })
+                            >
+                                <div class="aria-np-lyric-popover">
+                                    <div class="aria-np-lyric-popover__head">
+                                        <span class="aria-np-lyric-popover__title">"流动背景动效"</span>
+                                        <Button
+                                            label="默认流光"
+                                            variant=ButtonVariant::Plain
+                                            size=Size::Sm
+                                            on_click=Callback::new(move |_| {
+                                                let mut next = state.settings.get_untracked();
+                                                next.np_bg_flow = true;
+                                                next.np_bg_effect = default_np_bg_effect();
+                                                next.np_bg_intensity = default_np_bg_intensity();
+                                                next.np_bg_speed = default_np_bg_speed();
+                                                state.apply_settings(next);
+                                            })
+                                        />
+                                    </div>
+
+                                    <div class="aria-np-lyric-popover__inline">
+                                        <span class="aria-np-lyric-popover__label">"流动模式（随播放持续流动）"</span>
+                                        <Switch
+                                            checked=Signal::derive(move || state.settings.get().np_bg_flow)
+                                            label="流动模式"
+                                            on_change=Callback::new(move |v: bool| {
+                                                let mut next = state.settings.get_untracked();
+                                                next.np_bg_flow = v;
+                                                state.apply_settings(next);
+                                            })
+                                        />
+                                    </div>
+
+                                    <div class="aria-np-bg-effects">
+                                        {BG_EFFECT_OPTIONS
+                                            .iter()
+                                            .map(|&(id, name, desc)| {
+                                                let is_selected = move || {
+                                                    let s = state.settings.get();
+                                                    s.np_bg_flow && normalize_bg_effect(&s.np_bg_effect) == id
+                                                };
+                                                view! {
+                                                    <button
+                                                        type="button"
+                                                        class="aria-np-bg-effect-btn"
+                                                        data-active=move || if is_selected() { "1" } else { "0" }
+                                                        on:click=move |_| {
+                                                            let mut next = state.settings.get_untracked();
+                                                            next.np_bg_flow = true;
+                                                            next.np_bg_effect = id.to_string();
+                                                            state.apply_settings(next);
+                                                        }
+                                                    >
+                                                        <span class="aria-np-bg-effect-btn__name">{name}</span>
+                                                        <span class="aria-np-bg-effect-btn__desc">{desc}</span>
+                                                    </button>
+                                                }
+                                            })
+                                            .collect_view()}
+                                    </div>
+
+                                    <div class="aria-np-lyric-popover__row">
+                                        <div class="aria-np-lyric-popover__meta">
+                                            <span class="aria-np-lyric-popover__label">"动效强度"</span>
+                                            <span class="aria-np-lyric-popover__val">
+                                                {move || format!("{:.0}%", state.settings.get().np_bg_intensity.clamp(0.2, 1.8) * 100.0)}
+                                            </span>
+                                        </div>
+                                        <Slider
+                                            value=Signal::derive(move || state.settings.get().np_bg_intensity)
+                                            min=0.2
+                                            max=1.8
+                                            step=0.05
+                                            label="背景动效强度"
+                                            on_input=Callback::new(move |v: f64| {
+                                                let clamped = (v.clamp(0.2, 1.8) * 20.0).round() / 20.0;
+                                                state.settings.update(|s| s.np_bg_intensity = clamped);
+                                            })
+                                            on_change=Callback::new(move |v: f64| {
+                                                let mut next = state.settings.get_untracked();
+                                                next.np_bg_intensity = (v.clamp(0.2, 1.8) * 20.0).round() / 20.0;
+                                                state.apply_settings(next);
+                                            })
+                                        />
+                                    </div>
+
+                                    <div class="aria-np-lyric-popover__row">
+                                        <div class="aria-np-lyric-popover__meta">
+                                            <span class="aria-np-lyric-popover__label">"流动速度"</span>
+                                            <span class="aria-np-lyric-popover__val">
+                                                {move || format!("{:.1}×", state.settings.get().np_bg_speed.clamp(0.4, 2.5))}
+                                            </span>
+                                        </div>
+                                        <Slider
+                                            value=Signal::derive(move || state.settings.get().np_bg_speed)
+                                            min=0.4
+                                            max=2.5
+                                            step=0.1
+                                            label="背景流动速度"
+                                            on_input=Callback::new(move |v: f64| {
+                                                let clamped = (v.clamp(0.4, 2.5) * 10.0).round() / 10.0;
+                                                state.settings.update(|s| s.np_bg_speed = clamped);
+                                            })
+                                            on_change=Callback::new(move |v: f64| {
+                                                let mut next = state.settings.get_untracked();
+                                                next.np_bg_speed = (v.clamp(0.4, 2.5) * 10.0).round() / 10.0;
+                                                state.apply_settings(next);
+                                            })
+                                        />
+                                    </div>
+                                </div>
+                            </Popover>
                             {move || {
                                 let spec_on = show_spectrum.get();
                                 view! {
@@ -1116,9 +1453,11 @@ pub fn NowPlayingView() -> impl IntoView {
                                 let fs = s.lyric_font_size.clamp(18.0, 40.0);
                                 let gap = s.lyric_line_gap.clamp(8.0, 44.0);
                                 let blur = s.lyric_blur_strength.clamp(0.0, 1.5);
+                                let active_scale = s.lyric_active_scale.clamp(1.0, 1.36);
+                                let dim = s.lyric_dim_strength.clamp(0.0, 1.5);
                                 let (pad_top, pad_bot) = lyric_pad_px.get();
                                 format!(
-                                    "--lyric-fs:{fs:.1}px;--lyric-gap:{gap:.1}px;--lyric-blur-scale:{blur:.2};--lyric-pad-top:{pad_top:.1}px;--lyric-pad-bottom:{pad_bot:.1}px;"
+                                    "--lyric-fs:{fs:.1}px;--lyric-gap:{gap:.1}px;--lyric-blur-scale:{blur:.2};--lyric-active-scale:{active_scale:.2};--lyric-dim:{dim:.2};--lyric-pad-top:{pad_top:.1}px;--lyric-pad-bottom:{pad_bot:.1}px;"
                                 )
                             }
                         >

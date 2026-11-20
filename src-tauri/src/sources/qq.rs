@@ -490,6 +490,45 @@ impl MusicProvider for QqProvider {
                 .get("songmid")
                 .and_then(|v| v.as_str())
                 .unwrap_or(&track.id);
+
+            let decode_b64_from = |obj: &Value, field: &str| -> Option<String> {
+                let raw = obj.get(field).and_then(|v| v.as_str())?.trim();
+                if raw.is_empty() {
+                    return None;
+                }
+                let bytes = base64::engine::general_purpose::STANDARD.decode(raw).ok()?;
+                let text = clean_music_text(&String::from_utf8_lossy(&bytes));
+                let trimmed = text.trim().to_string();
+                if trimmed.is_empty() { None } else { Some(trimmed) }
+            };
+
+            // 1. Prefer musicu.fcg GetPlayLyricInfo (returns full `lyric`, `trans`, and `roma`)
+            let payload = serde_json::json!({
+                "comm": { "ct": 24, "cv": 0 },
+                "lyric": {
+                    "module": "music.musichallSong.PlayLyricInfo",
+                    "method": "GetPlayLyricInfo",
+                    "param": {
+                        "songMID": songmid,
+                        "trans": 1,
+                        "roma": 1
+                    }
+                }
+            });
+            if let Ok(mu_resp) = self.musicu(payload).await {
+                if let Some(ldata) = mu_resp.get("lyric").and_then(|v| v.get("data")) {
+                    let lyric = decode_b64_from(ldata, "lyric").unwrap_or_default();
+                    if !lyric.is_empty() {
+                        return Ok(LyricData {
+                            lyric,
+                            tlyric: decode_b64_from(ldata, "trans"),
+                            rlyric: decode_b64_from(ldata, "roma"),
+                        });
+                    }
+                }
+            }
+
+            // 2. Fallback to legacy fcg_query_lyric_new.fcg
             let url = format!(
                 "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid={}&format=json&nobase64=0",
                 urlencoding::encode(songmid)
@@ -507,19 +546,9 @@ impl MusicProvider for QqProvider {
                 .await
                 .map_err(|e| format!("QQ lyric JSON failed: {e}"))?;
 
-            let decode_b64 = |field: &str| -> Option<String> {
-                let raw = data.get(field).and_then(|v| v.as_str())?.trim();
-                if raw.is_empty() {
-                    return None;
-                }
-                let bytes = base64::engine::general_purpose::STANDARD.decode(raw).ok()?;
-                let text = String::from_utf8_lossy(&bytes).trim().to_string();
-                if text.is_empty() { None } else { Some(text) }
-            };
-
             Ok(LyricData {
-                lyric: decode_b64("lyric").unwrap_or_default(),
-                tlyric: decode_b64("trans"),
+                lyric: decode_b64_from(&data, "lyric").unwrap_or_default(),
+                tlyric: decode_b64_from(&data, "trans"),
                 rlyric: None,
             })
         })

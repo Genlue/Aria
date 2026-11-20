@@ -12,6 +12,7 @@ use wasm_bindgen::JsCast;
 
 use components::context_menu::{ContextMenuController, ContextMenuHost};
 use components::eq_dialog::EqDialog;
+use components::fallback_picker::FallbackPickerDialog;
 use components::now_playing::NowPlayingView;
 use components::playlist_picker::PlaylistPickerDialog;
 use components::queue_drawer::QueueDrawer;
@@ -431,15 +432,21 @@ fn App() -> impl IntoView {
                             />
                         }
                     }}
-                    <NavItem
-                        icon=IconName::ALBUM
-                        label="自建歌单"
-                        selected=Signal::derive(move || state.active_page.get() == AppPage::Playlists && !state.now_playing_open.get())
-                        on_click=Callback::new(move |_| {
-                            state.now_playing_open.set(false);
-                            state.active_page.set(AppPage::Playlists);
-                        })
-                    />
+                    {move || {
+                        let pl_count = state.playlists.with(|p| p.len() as u32);
+                        view! {
+                            <NavItem
+                                icon=IconName::ALBUM
+                                label="自建歌单"
+                                count=pl_count
+                                selected=Signal::derive(move || state.active_page.get() == AppPage::Playlists && !state.now_playing_open.get())
+                                on_click=Callback::new(move |_| {
+                                    state.now_playing_open.set(false);
+                                    state.active_page.set(AppPage::Playlists);
+                                })
+                            />
+                        }
+                    }}
                     <NavItem
                         icon=IconName::HARD_DRIVE
                         label="本地与下载"
@@ -570,6 +577,7 @@ fn App() -> impl IntoView {
             <QueueDrawer />
             <EqDialog />
             <PlaylistPickerDialog />
+            <FallbackPickerDialog />
             <ContextMenuHost />
         </AppShell>
     }

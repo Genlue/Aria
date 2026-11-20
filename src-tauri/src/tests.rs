@@ -106,6 +106,10 @@ fn dto_camel_case_serialization_roundtrip() {
             id: "pl-1".to_string(),
             name: "Favs".to_string(),
             created_at: 123,
+            updated_at: 123,
+            description: String::new(),
+            cover_url: None,
+            pinned: false,
             tracks: vec![track.clone()],
         }],
         history: vec![track.clone()],
@@ -699,7 +703,7 @@ fn updater_semver_and_asset_selection_works() {
 
 #[test]
 fn audio_magic_bytes_detection_distinguishes_audio_from_html() {
-    use crate::commands::looks_like_audio_bytes;
+    use crate::http_utils::looks_like_audio_bytes;
 
     assert!(looks_like_audio_bytes(b"ID3\x03\x00\x00\x00\x00"));
     assert!(looks_like_audio_bytes(b"fLaC\x00\x00\x00\x22"));
@@ -712,7 +716,7 @@ fn audio_magic_bytes_detection_distinguishes_audio_from_html() {
 
 #[tokio::test]
 async fn audio_probe_and_proxy_set_cookies_work_correctly() {
-    use crate::commands::{execute_http_proxy, probe_audio_stream};
+    use crate::http_utils::{execute_http_proxy, probe_audio_stream};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -781,4 +785,697 @@ async fn audio_probe_and_proxy_set_cookies_work_correctly() {
     assert!(proxy_res.set_cookies.iter().any(|c| c.starts_with("Hm_Iuvt_abc=12345")));
 
     let _ = server.await;
+}
+
+#[test]
+fn bilingual_lyric_extractors_handle_kugou_krc_and_kuwo_interleaved() {
+    use base64::Engine as _;
+    use crate::sources::kugou::parse_krc_text;
+    use crate::sources::kuwo::parse_kuwo_lrclist;
+
+    let lang_json = serde_json::json!({
+        "content": [
+            {
+                "type": 1,
+                "lyricContent": [
+                    [" "],
+                    ["如果这一切都是梦"],
+                    ["至今仍能梦见你"]
+                ]
+            }
+        ],
+        "version": 1
+    });
+    let lang_b64 = base64::engine::general_purpose::STANDARD.encode(lang_json.to_string().as_bytes());
+    let krc = format!(
+        "[language:{lang_b64}]\n[0,500]<0,500,0>Lemon\n[1540,1340]<0,300,0>夢<300,300,0>ならば\n[6880,3000]<0,500,0>未だに\n"
+    );
+    let parsed_krc = parse_krc_text(&krc).expect("parse krc text");
+    assert!(parsed_krc.lyric.contains("[00:01.54]夢ならば"));
+    let tlyric = parsed_krc.tlyric.expect("expected krc tlyric");
+    assert!(tlyric.contains("[00:01.54]如果这一切都是梦"));
+    assert!(tlyric.contains("[00:06.88]至今仍能梦见你"));
+    assert!(!tlyric.contains("[00:00.00]"));
+
+    let kw_entries = vec![
+        (0.0, "Lemon - 米津玄師".to_string()),
+        (0.53, "   ".to_string()),
+        (0.53, "词：米津玄師".to_string()),
+        (1.54, "   ".to_string()),
+        (1.54, "夢ならば".to_string()),
+        (2.88, "如果只是一场梦".to_string()),
+        (2.88, "どれほどよかったでしょう".to_string()),
+        (6.88, "那该有多好".to_string()),
+        (6.88, "未だにあなたのことを夢にみる".to_string()),
+        (12.41, "你依旧出现在我梦里".to_string()),
+    ];
+    let parsed_kw = parse_kuwo_lrclist(&kw_entries);
+    assert!(parsed_kw.lyric.contains("[00:01.54]夢ならば"));
+    assert!(!parsed_kw.lyric.contains("如果只是一场梦"));
+    let kw_t = parsed_kw.tlyric.expect("expected kuwo tlyric");
+    assert!(kw_t.contains("[00:01.54]如果只是一场梦"));
+    assert!(kw_t.contains("[00:02.88]那该有多好"));
+    assert!(kw_t.contains("[00:06.88]你依旧出现在我梦里"));
+}
+
+#[tokio::test]
+async fn live_qq_and_netease_return_bilingual_translations() {
+    let engine = MusicEngine::new().expect("create music engine");
+
+    let qq_lemon = Track {
+        id: "000akynZ2Rbro5".to_string(),
+        source: "tx".to_string(),
+        name: "Lemon".to_string(),
+        artist: "米津玄師".to_string(),
+        album: "Lemon".to_string(),
+        duration_ms: 255_000,
+        cover_url: None,
+        qualities: vec!["320k".to_string()],
+        extra: serde_json::json!({ "songmid": "000akynZ2Rbro5" }),
+    };
+    let qq_lyric = engine.get_lyric(&qq_lemon).await.expect("QQ Lemon lyric");
+    assert!(!qq_lyric.lyric.trim().is_empty());
+    assert!(
+        qq_lyric
+            .tlyric
+            .as_deref()
+            .is_some_and(|t| t.contains("如果只是一场梦")),
+        "expected QQ Lemon tlyric, got {:?}",
+        qq_lyric.tlyric
+    );
+
+    let wy_lemon = Track {
+        id: "536622304".to_string(),
+        source: "wy".to_string(),
+        name: "Lemon".to_string(),
+        artist: "米津玄師".to_string(),
+        album: "Lemon".to_string(),
+        duration_ms: 255_000,
+        cover_url: None,
+        qualities: vec!["320k".to_string()],
+        extra: serde_json::Value::Null,
+    };
+    let wy_lyric = engine.get_lyric(&wy_lemon).await.expect("NetEase Lemon lyric");
+    assert!(!wy_lyric.lyric.trim().is_empty());
+    assert!(
+        wy_lyric
+            .tlyric
+            .as_deref()
+            .is_some_and(|t| t.contains("梦境")),
+        "expected NetEase Lemon tlyric, got {:?}",
+        wy_lyric.tlyric
+    );
+}
+
+#[test]
+fn multi_lx_sources_reorder_and_replace_library_track_work() {
+    let dir = temp_test_dir("multi_lx");
+    let storage = Storage::new_in_dir(dir.clone()).expect("init storage");
+
+    let s1 = storage.import_lx_source("// @name S1\n", None).unwrap();
+    let s2 = storage.import_lx_source("// @name S2\n", None).unwrap();
+    let s3 = storage.import_lx_source("// @name S3\n", None).unwrap();
+
+    let active = storage
+        .set_active_lx_sources(vec![s2.id.clone(), s1.id.clone()])
+        .unwrap();
+    assert_eq!(active, vec![s2.id.clone(), s1.id.clone()]);
+    assert_eq!(
+        storage.get_settings().effective_lx_source_ids(),
+        vec![s2.id.clone(), s1.id.clone()]
+    );
+    assert_eq!(
+        storage.get_settings().active_lx_source_id.as_deref(),
+        Some(s2.id.as_str())
+    );
+
+    let reordered = storage
+        .reorder_lx_sources(vec![s3.id.clone(), s1.id.clone(), s2.id.clone()])
+        .unwrap();
+    assert_eq!(
+        reordered.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+        vec![s3.id.as_str(), s1.id.as_str(), s2.id.as_str()]
+    );
+    // Active IDs should align with the new source order
+    assert_eq!(
+        storage.get_settings().effective_lx_source_ids(),
+        vec![s1.id.clone(), s2.id.clone()]
+    );
+
+    // Promote s3 (previously disabled) to primary source: must become #1 and enabled, keeping s1 & s2 as backups
+    let after_primary = storage.set_primary_lx_source(&s3.id).unwrap();
+    assert_eq!(after_primary[0].id, s3.id);
+    assert!(after_primary[0].enabled);
+    assert_eq!(
+        storage.get_settings().active_lx_source_id.as_deref(),
+        Some(s3.id.as_str())
+    );
+    assert_eq!(
+        storage.get_settings().effective_lx_source_ids(),
+        vec![s3.id.clone(), s1.id.clone(), s2.id.clone()]
+    );
+
+    // Replace track across favorites and playlists with deduplication
+    let old_track = sample_track();
+    let mut replacement = sample_track();
+    replacement.source = "tx".to_string();
+    replacement.id = "001ABC".to_string();
+
+    storage.toggle_favorite(old_track.clone()).unwrap();
+    let pl = storage.create_playlist("Mix".to_string()).unwrap();
+    storage.add_to_playlist(&pl.id, replacement.clone()).unwrap();
+    storage.add_to_playlist(&pl.id, old_track.clone()).unwrap();
+
+    let updated = storage
+        .replace_library_track(&old_track.id, &old_track.source, replacement.clone())
+        .unwrap();
+    assert_eq!(updated.favorites.len(), 1);
+    assert_eq!(updated.favorites[0].source, "tx");
+    assert_eq!(updated.favorites[0].id, "001ABC");
+    // Playlist already had replacement, so old_track is removed without duplicating replacement
+    assert_eq!(updated.playlists[0].tracks.len(), 1);
+    assert_eq!(updated.playlists[0].tracks[0].source, "tx");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cache_protects_library_tracks_on_eviction_and_scoped_clear() {
+    use std::collections::HashSet;
+
+    let dir = temp_test_dir("cache_protect");
+    let cache = CacheManager::new(&dir).expect("init cache");
+
+    let fav_track = sample_track();
+    let mut non_fav = sample_track();
+    non_fav.id = "777888".to_string();
+
+    let mut protected = HashSet::new();
+    protected.insert(make_track_key(&fav_track));
+    cache.set_protected_library_keys(protected.clone());
+
+    let bytes = vec![0x11u8; 60 * 1024];
+    cache
+        .store_audio_bytes_sync(fav_track.clone(), "320k", "320k", "wy", "mp3", &bytes, 0)
+        .unwrap();
+    // Make non_fav newer in last_accessed_at so normal LRU without protection would evict fav_track first
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    cache
+        .store_audio_bytes_sync(non_fav.clone(), "320k", "320k", "wy", "mp3", &bytes, 0)
+        .unwrap();
+
+    // Limit 80 KB: fav_track must survive even though it's older!
+    cache.evict_to_limit(80 * 1024);
+    assert!(cache.has_audio_cached(&fav_track, "320k"));
+    assert!(!cache.has_audio_cached(&non_fav, "320k"));
+
+    // Store non_fav again and test clear_with_protected
+    cache
+        .store_audio_bytes_sync(non_fav.clone(), "320k", "320k", "wy", "mp3", &bytes, 0)
+        .unwrap();
+    cache
+        .clear_with_protected("audio", Some(&protected))
+        .unwrap();
+    assert!(cache.has_audio_cached(&fav_track, "320k"));
+    assert!(!cache.has_audio_cached(&non_fav, "320k"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn backup_bundle_serialization_and_webdav_settings_backwards_compat() {
+    use crate::backup::{build_bundle, inspect_bundle, parse_bundle};
+    use crate::models::BackupScopeSelection;
+
+    // Legacy AppSettings JSON without WebDAV fields must deserialize cleanly with Jianguoyun defaults
+    let legacy_json = r#"{"defaultSource":"wy","quality":"flac","themeMode":"light"}"#;
+    let parsed_settings: AppSettings = serde_json::from_str(legacy_json).expect("legacy settings");
+    assert_eq!(parsed_settings.quality, "flac");
+    assert_eq!(parsed_settings.webdav_url, "https://dav.jianguoyun.com/dav/");
+    assert_eq!(parsed_settings.webdav_remote_path, "Aria/aria-backup.json");
+    assert!(parsed_settings.webdav_username.is_empty());
+    assert!(parsed_settings.webdav_last_sync_at.is_none());
+
+    let dir = temp_test_dir("backup_ser");
+    let storage = Storage::new_in_dir(dir.clone()).expect("init storage");
+    let mut settings = storage.get_settings();
+    settings.webdav_username = "user@example.com".to_string();
+    settings.webdav_password = "app-secret-password".to_string();
+    settings.webdav_last_sync_at = Some(1_700_000_000);
+    storage.save_settings(settings).unwrap();
+
+    let s1 = storage
+        .import_lx_source("// @name SourceOne\nconsole.log(1);", None)
+        .unwrap();
+    storage.set_active_lx_sources(vec![s1.id.clone()]).unwrap();
+    storage.toggle_favorite(sample_track()).unwrap();
+    let pl = storage.create_playlist("开车歌单".to_string()).unwrap();
+    storage.add_to_playlist(&pl.id, sample_track()).unwrap();
+
+    // Export excluding credentials
+    let scopes_all = BackupScopeSelection::default();
+    let bundle_no_cred = build_bundle(&storage, &scopes_all, false).expect("build bundle");
+    let raw_no_cred = serde_json::to_string(&bundle_no_cred).unwrap();
+    let reparsed = parse_bundle(&raw_no_cred).unwrap();
+    let inspect = inspect_bundle(&reparsed);
+    assert_eq!(inspect.format, "aria-backup");
+    assert!(inspect.has_sources && inspect.sources_count == 1);
+    assert!(inspect.has_settings && !inspect.has_webdav_credentials);
+    assert!(inspect.has_playlists && inspect.playlists_count == 1 && inspect.playlist_tracks_count == 1);
+    assert!(inspect.has_favorites && inspect.favorites_count == 1);
+
+    // Export including credentials
+    let bundle_with_cred = build_bundle(&storage, &scopes_all, true).expect("build with cred");
+    let inspect_cred = inspect_bundle(&bundle_with_cred);
+    assert!(inspect_cred.has_webdav_credentials);
+    assert_eq!(
+        bundle_with_cred.settings.as_ref().unwrap().webdav_password,
+        "app-secret-password"
+    );
+
+    // Partial export: only favorites
+    let scopes_fav_only = BackupScopeSelection {
+        sources: false,
+        settings: false,
+        playlists: false,
+        favorites: true,
+    };
+    let fav_bundle = build_bundle(&storage, &scopes_fav_only, false).unwrap();
+    assert!(fav_bundle.lx_sources.is_none());
+    assert!(fav_bundle.settings.is_none());
+    assert!(fav_bundle.playlists.is_none());
+    assert_eq!(fav_bundle.favorites.as_ref().unwrap().len(), 1);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn backup_import_merge_vs_replace_and_lx_source_restoration() {
+    use crate::backup::{apply_bundle, build_bundle, export_to_file, import_from_file};
+    use crate::models::{BackupImportMode, BackupScopeSelection};
+
+    let src_dir = temp_test_dir("backup_src");
+    let dst_dir = temp_test_dir("backup_dst");
+    let export_path = src_dir.join("nested").join("aria-backup.json");
+
+    let src_storage = Storage::new_in_dir(src_dir.clone()).expect("src storage");
+    let dst_storage = Storage::new_in_dir(dst_dir.clone()).expect("dst storage");
+
+    // Populate source storage
+    let script_a = "// @name Alpha\n// @version 1.0\nwindow.lx.on('request', () => 'a');";
+    let script_b = "// @name Beta\n// @version 2.0\nwindow.lx.on('request', () => 'b');";
+    let sa = src_storage.import_lx_source(script_a, None).unwrap();
+    let sb = src_storage.import_lx_source(script_b, None).unwrap();
+    // Make Beta primary, Alpha backup
+    src_storage
+        .set_active_lx_sources(vec![sb.id.clone(), sa.id.clone()])
+        .unwrap();
+
+    let t1 = sample_track();
+    let mut t2 = sample_track();
+    t2.id = "999001".to_string();
+    t2.name = "夜曲".to_string();
+
+    src_storage.toggle_favorite(t1.clone()).unwrap();
+    src_storage.toggle_favorite(t2.clone()).unwrap();
+    let pl_src = src_storage.create_playlist("Night".to_string()).unwrap();
+    src_storage.add_to_playlist(&pl_src.id, t1.clone()).unwrap();
+    src_storage.add_to_playlist(&pl_src.id, t2.clone()).unwrap();
+
+    let mut src_settings = src_storage.get_settings();
+    src_settings.quality = "flac".to_string();
+    src_settings.theme_mode = "light".to_string();
+    src_settings.webdav_username = String::new();
+    src_settings.webdav_password = String::new();
+    src_storage.save_settings(src_settings).unwrap();
+
+    // Populate destination storage with pre-existing data & WebDAV credentials
+    let mut t3 = sample_track();
+    t3.id = "888002".to_string();
+    t3.name = "稻香".to_string();
+    dst_storage.toggle_favorite(t1.clone()).unwrap(); // overlaps with t1
+    dst_storage.toggle_favorite(t3.clone()).unwrap(); // unique to dst
+    let pl_dst = dst_storage.create_playlist("Night".to_string()).unwrap();
+    dst_storage.add_to_playlist(&pl_dst.id, t3.clone()).unwrap();
+    // Pre-import identical script_a under a different UUID to test script-content dedup in Merge mode
+    let dst_sa = dst_storage.import_lx_source(script_a, None).unwrap();
+    dst_storage.set_active_lx_sources(vec![dst_sa.id.clone()]).unwrap();
+
+    let mut dst_settings = dst_storage.get_settings();
+    dst_settings.webdav_username = "keepme@jianguoyun.com".to_string();
+    dst_settings.webdav_password = "keep-app-password".to_string();
+    dst_storage.save_settings(dst_settings).unwrap();
+
+    // Export to file on disk
+    let all_scopes = BackupScopeSelection::default();
+    export_to_file(
+        &src_storage,
+        export_path.to_str().unwrap(),
+        &all_scopes,
+        false,
+    )
+    .expect("export to file");
+
+    // 1. Merge mode import into dst_storage
+    let merge_summary = import_from_file(
+        &dst_storage,
+        export_path.to_str().unwrap(),
+        &all_scopes,
+        BackupImportMode::Merge,
+        true,
+    )
+    .expect("merge import");
+
+    // Favorites merged & deduplicated: t1, t3, t2 => 3 total, 1 newly imported (t2)
+    assert_eq!(merge_summary.imported_favorites, 1);
+    assert_eq!(merge_summary.total_favorites, 3);
+    // Playlist "Night" matched by name and merged: t3 + t1 + t2 => 3 tracks in 1 playlist
+    assert_eq!(merge_summary.total_playlists, 1);
+    assert_eq!(merge_summary.library.playlists[0].tracks.len(), 3);
+    // LX sources merged without duplicating script_a: dst_sa + sb => 2 total, 1 added
+    assert_eq!(merge_summary.imported_sources, 1);
+    assert_eq!(merge_summary.total_sources, 2);
+    // Settings applied while preserving dst's WebDAV credentials
+    assert!(merge_summary.applied_settings);
+    assert_eq!(merge_summary.library.settings.quality, "flac");
+    assert_eq!(merge_summary.library.settings.theme_mode, "light");
+    assert_eq!(
+        merge_summary.library.settings.webdav_username,
+        "keepme@jianguoyun.com"
+    );
+    assert_eq!(
+        merge_summary.library.settings.webdav_password,
+        "keep-app-password"
+    );
+
+    // 2. Replace mode import (sources + favorites only, leaving settings untouched)
+    let partial_scopes = BackupScopeSelection {
+        sources: true,
+        settings: false,
+        playlists: false,
+        favorites: true,
+    };
+    let bundle = build_bundle(&src_storage, &all_scopes, false).unwrap();
+    let replace_summary = apply_bundle(
+        &dst_storage,
+        &bundle,
+        &partial_scopes,
+        BackupImportMode::Replace,
+        true,
+    )
+    .expect("replace import");
+
+    assert_eq!(replace_summary.total_favorites, 2);
+    assert_eq!(replace_summary.total_sources, 2);
+    assert!(!replace_summary.applied_settings);
+    // Active LX source order restored from backup: Beta (sb) primary, Alpha (sa) backup
+    assert_eq!(
+        replace_summary.library.settings.effective_lx_source_ids(),
+        vec![sb.id.clone(), sa.id.clone()]
+    );
+    assert_eq!(
+        dst_storage.get_lx_source_script(&sb.id).unwrap(),
+        script_b
+    );
+    assert_eq!(
+        dst_storage.get_lx_source_script(&sa.id).unwrap(),
+        script_a
+    );
+
+    let _ = std::fs::remove_dir_all(&src_dir);
+    let _ = std::fs::remove_dir_all(&dst_dir);
+}
+
+#[test]
+fn webdav_url_normalization_and_error_mapping() {
+    use crate::backup::{map_webdav_status, normalize_webdav_urls};
+
+    let (base, parents, file_url) =
+        normalize_webdav_urls("https://dav.jianguoyun.com/dav/", "/Aria/云端备份/aria backup.json")
+            .expect("normalize webdav");
+    assert_eq!(base, "https://dav.jianguoyun.com/dav");
+    assert_eq!(
+        parents,
+        vec![
+            "https://dav.jianguoyun.com/dav/Aria/".to_string(),
+            "https://dav.jianguoyun.com/dav/Aria/%E4%BA%91%E7%AB%AF%E5%A4%87%E4%BB%BD/".to_string(),
+        ]
+    );
+    assert_eq!(
+        file_url,
+        "https://dav.jianguoyun.com/dav/Aria/%E4%BA%91%E7%AB%AF%E5%A4%87%E4%BB%BD/aria%20backup.json"
+    );
+
+    assert!(normalize_webdav_urls("https://dav.jianguoyun.com/dav/", "../secret.json").is_err());
+    assert!(normalize_webdav_urls("ftp://dav.jianguoyun.com/dav/", "a.json").is_err());
+
+    let msg_401 = map_webdav_status(reqwest::StatusCode::UNAUTHORIZED, "上传");
+    assert!(msg_401.contains("401") && msg_401.contains("应用专用密码"));
+    let msg_403 = map_webdav_status(reqwest::StatusCode::FORBIDDEN, "上传");
+    assert!(msg_403.contains("403"));
+    let msg_409 = map_webdav_status(reqwest::StatusCode::CONFLICT, "上传");
+    assert!(msg_409.contains("409"));
+}
+
+#[test]
+fn storage_cli_batch_and_organization_operations() {
+    let dir = temp_test_dir("cli_storage");
+    let storage = Storage::new_in_dir(dir.clone()).expect("init storage");
+
+    let mut t1 = sample_track();
+    t1.name = "晴天".to_string();
+    t1.artist = "周杰伦".to_string();
+
+    let mut t2 = sample_track();
+    t2.id = "999001".to_string();
+    t2.source = "tx".to_string();
+    t2.name = "夜曲".to_string();
+    t2.artist = "周杰伦".to_string();
+
+    let mut t3 = sample_track();
+    t3.id = "888002".to_string();
+    t3.source = "kw".to_string();
+    t3.name = "江南".to_string();
+    t3.artist = "林俊杰".to_string();
+
+    // Idempotent batch add/remove favorites
+    let (added, skipped, total) = storage
+        .add_favorites(vec![t1.clone(), t2.clone(), t1.clone()])
+        .unwrap();
+    assert_eq!((added, skipped, total), (2, 1, 2));
+
+    let (added2, skipped2, total2) = storage.add_favorites(vec![t2.clone(), t3.clone()]).unwrap();
+    assert_eq!((added2, skipped2, total2), (1, 1, 3));
+
+    // Create + resolve by name + rename + batch add + sort
+    let pl = storage.create_playlist("华语精选".to_string()).unwrap();
+    assert_eq!(storage.resolve_playlist("华语精选").unwrap().id, pl.id);
+    let renamed = storage
+        .rename_playlist("华语精选", "周杰伦 & 林俊杰".to_string())
+        .unwrap();
+    assert_eq!(renamed.name, "周杰伦 & 林俊杰");
+
+    // Copy & move from favorites -> playlist
+    let mv = storage
+        .copy_or_move_tracks(
+            "favorites",
+            "周杰伦 & 林俊杰",
+            &["wy:5257138".to_string(), "kw:888002".to_string()],
+            true,
+            false,
+        )
+        .unwrap();
+    assert_eq!(mv.copied, 2);
+    assert_eq!(mv.removed_from_source, 2);
+    assert_eq!(storage.get_library().favorites.len(), 1);
+
+    let sorted = storage
+        .sort_playlist("周杰伦 & 林俊杰", "artist", false)
+        .unwrap();
+    assert_eq!(sorted.tracks[0].artist, "周杰伦");
+    assert_eq!(sorted.tracks[1].artist, "林俊杰");
+
+    let matches = storage.find_tracks_in_library("夜曲", "favorites");
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].location, "favorites");
+
+    let (removed, fav_total) = storage
+        .remove_favorites(&["tx:999001".to_string()])
+        .unwrap();
+    assert_eq!((removed, fav_total), (1, 0));
+
+    let deleted = storage.delete_playlist_by_ref("周杰伦 & 林俊杰").unwrap();
+    assert_eq!(deleted.id, pl.id);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ipc_server_roundtrip_emits_events_and_cleans_up() {
+    use std::sync::{Arc, Mutex, RwLock};
+    use crate::ipc::{connect_if_running, read_discovery_file, EventEmitter, IpcClient, IpcDiscoveryInfo, IpcServer};
+    use crate::models::PlayerRuntimeStatus;
+
+    let dir = temp_test_dir("ipc_roundtrip");
+    let storage = Storage::new_in_dir(dir.clone()).expect("init storage");
+    let cache = CacheManager::new(&dir).expect("init cache");
+    let music_engine = MusicEngine::new().expect("init music engine");
+    let player_status = Arc::new(RwLock::new(PlayerRuntimeStatus {
+        playing: true,
+        current_track: Some(sample_track()),
+        position_ms: 12_345,
+        duration_ms: 319_000,
+        queue_length: 5,
+        queue_index: Some(0),
+        play_mode: "loop_list".to_string(),
+        updated_at: 100,
+    }));
+
+    let emitted = Arc::new(Mutex::new(Vec::<(String, serde_json::Value)>::new()));
+    let emitted_ref = emitted.clone();
+    let emitter: EventEmitter = Arc::new(move |ev, payload| {
+        emitted_ref.lock().unwrap().push((ev.to_string(), payload));
+    });
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let server = IpcServer::start(
+            storage.clone(),
+            cache,
+            music_engine,
+            player_status,
+            emitter,
+        )
+        .await
+        .expect("start IPC server");
+
+        let client = connect_if_running(&dir)
+            .await
+            .expect("discover running IPC server");
+
+        // Rejects wrong token
+        let bad_client = IpcClient::new(IpcDiscoveryInfo {
+            token: "wrong-token".to_string(),
+            ..server.info().clone()
+        })
+        .unwrap();
+        assert!(bad_client.health().await.is_err());
+
+        // Create playlist & add track via RPC
+        let created = client
+            .call("playlist.create", serde_json::json!({ "name": "AI 分类歌单" }))
+            .await
+            .expect("create playlist via IPC");
+        let pid = created["id"].as_str().unwrap().to_string();
+
+        let add_res = client
+            .call(
+                "playlist.add",
+                serde_json::json!({
+                    "playlist": pid,
+                    "tracks": [sample_track()],
+                }),
+            )
+            .await
+            .expect("add track via IPC");
+        assert_eq!(add_res["added"], 1);
+        assert_eq!(storage.resolve_playlist("AI 分类歌单").unwrap().tracks.len(), 1);
+
+        // Check player.status RPC
+        let st = client
+            .call("player.status", serde_json::json!({}))
+            .await
+            .expect("player.status via IPC");
+        assert_eq!(st["playing"], true);
+        assert_eq!(st["currentTrack"]["name"], "屋顶");
+
+        // Verify live UI sync events were emitted
+        let events = emitted.lock().unwrap();
+        assert!(events.iter().any(|(name, _)| name == "library-updated"));
+
+        server.cleanup();
+        assert!(read_discovery_file(&dir).is_none());
+    });
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn storage_playlist_extended_operations_roundtrip() {
+    let dir = temp_test_dir("playlist_extended");
+    let storage = Storage::new_in_dir(dir.clone()).expect("init storage");
+
+    let mut t1 = sample_track();
+    t1.id = "1".to_string();
+    t1.name = "Alpha".to_string();
+
+    let mut t2 = sample_track();
+    t2.id = "2".to_string();
+    t2.name = "Beta".to_string();
+
+    let mut t3 = sample_track();
+    t3.id = "3".to_string();
+    t3.name = "Gamma".to_string();
+
+    let pl = storage
+        .create_playlist_with_meta(
+            "初始歌单".to_string(),
+            Some("夜晚编程精选".to_string()),
+            Some("https://example.com/cover.jpg".to_string()),
+            true,
+            vec![t1.clone(), t2.clone(), t3.clone(), t1.clone()],
+        )
+        .expect("create playlist with meta");
+    assert_eq!(pl.name, "初始歌单");
+    assert_eq!(pl.description, "夜晚编程精选");
+    assert_eq!(pl.cover_url.as_deref(), Some("https://example.com/cover.jpg"));
+    assert!(pl.pinned);
+    assert_eq!(pl.tracks.len(), 3); // deduplicated
+
+    // Update playlist metadata
+    let updated = storage
+        .update_playlist(
+            &pl.id,
+            "重命名后的歌单".to_string(),
+            Some("更新后的简介".to_string()),
+            Some(String::new()), // clear cover
+            Some(false),
+        )
+        .expect("update playlist");
+    assert_eq!(updated.name, "重命名后的歌单");
+    assert_eq!(updated.description, "更新后的简介");
+    assert_eq!(updated.cover_url, None);
+    assert!(!updated.pinned);
+
+    // Move track positions
+    let moved = storage
+        .move_playlist_track(&pl.id, "wy:3", "top")
+        .expect("move track to top");
+    assert_eq!(moved.tracks[0].id, "3");
+    assert_eq!(moved.tracks[1].id, "1");
+    assert_eq!(moved.tracks[2].id, "2");
+
+    // Reverse sort
+    let reversed = storage
+        .sort_playlist(&pl.id, "reverse", false)
+        .expect("reverse playlist tracks");
+    assert_eq!(reversed.tracks[0].id, "2");
+    assert_eq!(reversed.tracks[1].id, "1");
+    assert_eq!(reversed.tracks[2].id, "3");
+
+    // Duplicate playlist
+    let dup = storage
+        .duplicate_playlist(&pl.id, None)
+        .expect("duplicate playlist");
+    assert_eq!(dup.name, "重命名后的歌单 (副本)");
+    assert_eq!(dup.tracks.len(), 3);
+
+    // Reorder playlists
+    let reordered = storage
+        .reorder_playlists(vec![dup.id.clone(), pl.id.clone()])
+        .expect("reorder playlists");
+    assert_eq!(reordered[0].id, dup.id);
+    assert_eq!(reordered[1].id, pl.id);
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

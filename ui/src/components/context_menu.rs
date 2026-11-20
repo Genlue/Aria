@@ -6,9 +6,9 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
-use crate::state::{play_mode_to_str, PlayerState};
+use crate::state::{play_mode_to_str, PlaySourceOverride, PlayerState};
 use crate::tauri_bridge;
-use crate::types::{AppPage, Track};
+use crate::types::{AppPage, PlaylistModalRequest, Track};
 
 #[derive(Clone)]
 pub enum ContextMenuKind {
@@ -17,6 +17,9 @@ pub enum ContextMenuKind {
         play_list: Option<(Vec<Track>, usize)>,
         queue_index: Option<usize>,
         playlist_id: Option<String>,
+    },
+    Playlist {
+        playlist_id: String,
     },
     Editable {
         element: web_sys::HtmlElement,
@@ -97,6 +100,10 @@ impl ContextMenuController {
                 playlist_id,
             },
         );
+    }
+
+    pub fn open_playlist(self, playlist_id: String, x: f64, y: f64) {
+        self.show(x, y, ContextMenuKind::Playlist { playlist_id });
     }
 
     pub fn open_editable(self, el: web_sys::HtmlElement, x: f64, y: f64) {
@@ -249,6 +256,35 @@ fn build_track_items(
         .with_untracked(|favs| favs.iter().any(|t| t.key() == key));
     let mut items = vec![MenuItem::new("track:play", "立即播放").icon(IconName::PLAY)];
 
+    if track.source != "local" {
+        let lx_list = state.lx_sources.get_untracked();
+        let active_ids = state
+            .settings
+            .with_untracked(|s| s.effective_lx_source_ids());
+        let mut source_children = vec![
+            MenuItem::new("src:auto", "自动选择（缓存 / 优先级顺延）"),
+            MenuItem::new("src:builtin", "仅内置音源引擎（跳过缓存）"),
+        ];
+        for src in lx_list {
+            let prio = active_ids.iter().position(|id| id == &src.id);
+            let label = match prio {
+                Some(0) => format!("{} (v{}) · 主音源", src.name, src.version),
+                Some(idx) => format!("{} (v{}) · 备用 #{}", src.name, src.version, idx + 1),
+                None => format!("{} (v{})", src.name, src.version),
+            };
+            source_children.push(MenuItem::new(format!("src:lx:{}", src.id), label));
+        }
+        items.push(
+            MenuItem::new("track:play_source", "指定音源播放")
+                .icon(IconName::GLOBE)
+                .children(source_children),
+        );
+        items.push(
+            MenuItem::new("track:fallback_picker", "查找替代平台版本…")
+                .icon(IconName::REFRESH_CW),
+        );
+    }
+
     if queue_index.is_some() {
         items.push(
             MenuItem::new("track:remove_queue", "移出播放队列")
@@ -282,6 +318,17 @@ fn build_track_items(
     }
 
     if playlist_id.is_some() {
+        let move_children = vec![
+            MenuItem::new("track:move:top", "移至歌单顶部").icon(IconName::ARROW_UP),
+            MenuItem::new("track:move:up", "上移一位").icon(IconName::CHEVRON_UP),
+            MenuItem::new("track:move:down", "下移一位").icon(IconName::CHEVRON_DOWN),
+            MenuItem::new("track:move:bottom", "移至歌单底部").icon(IconName::ARROW_RIGHT),
+        ];
+        items.push(
+            MenuItem::new("track:move", "调整在歌单中的位置")
+                .icon(IconName::MOVE)
+                .children(move_children),
+        );
         items.push(
             MenuItem::new("track:remove_playlist", "从当前歌单移除")
                 .icon(IconName::TRASH)
@@ -309,6 +356,106 @@ fn build_track_items(
     }
 
     items
+}
+
+pub fn build_playlist_items(state: PlayerState, playlist_id: &str) -> Vec<MenuItem> {
+    let (pl_opt, idx_opt, total_pls) = state.playlists.with_untracked(|all| {
+        let pos = all.iter().position(|p| p.id == playlist_id);
+        let pl = pos.map(|i| all[i].clone());
+        (pl, pos, all.len())
+    });
+    let Some(pl) = pl_opt else {
+        return Vec::new();
+    };
+    let is_empty = pl.tracks.is_empty();
+    let idx = idx_opt.unwrap_or(0);
+
+    let mut play_item = MenuItem::new("pl:play", "播放全部").icon(IconName::PLAY);
+    let mut shuffle_item = MenuItem::new("pl:shuffle", "随机播放").icon(IconName::SHUFFLE);
+    let mut queue_item =
+        MenuItem::new("pl:add_queue", "全部加入播放队列").icon(media_icons::LIST_MUSIC);
+    if is_empty {
+        play_item = play_item.disabled();
+        shuffle_item = shuffle_item.disabled();
+        queue_item = queue_item.disabled();
+    }
+
+    let pin_item = MenuItem::new(
+        "pl:pin",
+        if pl.pinned {
+            "取消置顶歌单"
+        } else {
+            "置顶此歌单"
+        },
+    )
+    .icon(IconName::PIN)
+    .separator_before();
+
+    let mut up_item = MenuItem::new("pl:move_up", "上移歌单").icon(IconName::CHEVRON_UP);
+    if idx == 0 {
+        up_item = up_item.disabled();
+    }
+    let mut down_item = MenuItem::new("pl:move_down", "下移歌单").icon(IconName::CHEVRON_DOWN);
+    if idx + 1 >= total_pls {
+        down_item = down_item.disabled();
+    }
+
+    let edit_item = MenuItem::new("pl:edit", "编辑歌单信息 / 重命名…")
+        .icon(IconName::SQUARE_PEN)
+        .separator_before();
+    let dup_item = MenuItem::new("pl:duplicate", "创建歌单副本").icon(IconName::COPY);
+    let export_item = MenuItem::new("pl:export", "导出 / 分享歌单…").icon(IconName::DOWNLOAD);
+
+    let sort_children = vec![
+        MenuItem::new("pl:sort:name:asc", "按歌曲名 (A → Z)"),
+        MenuItem::new("pl:sort:name:desc", "按歌曲名 (Z → A)"),
+        MenuItem::new("pl:sort:artist:asc", "按歌手名 (A → Z)"),
+        MenuItem::new("pl:sort:album:asc", "按专辑名 (A → Z)"),
+        MenuItem::new("pl:sort:duration:asc", "按时长 (从短到长)"),
+        MenuItem::new("pl:sort:duration:desc", "按时长 (从长到短)"),
+        MenuItem::new("pl:sort:source:asc", "按音源平台归类"),
+        MenuItem::new("pl:sort:reverse", "倒序排列当前曲目").separator_before(),
+    ];
+    let mut sort_item = MenuItem::new("pl:sort", "曲目排序")
+        .icon(IconName::SORT)
+        .separator_before()
+        .children(sort_children);
+    if pl.tracks.len() < 2 {
+        sort_item = sort_item.disabled();
+    }
+
+    let mut dedup_item = MenuItem::new("pl:dedup", "清理重复曲目").icon(IconName::SPARKLES);
+    if pl.tracks.len() < 2 {
+        dedup_item = dedup_item.disabled();
+    }
+
+    let mut clear_item = MenuItem::new("pl:clear", "清空歌单曲目…")
+        .icon(IconName::MINUS_CIRCLE)
+        .separator_before()
+        .danger();
+    if is_empty {
+        clear_item = clear_item.disabled();
+    }
+
+    let delete_item = MenuItem::new("pl:delete", "删除此歌单…")
+        .icon(IconName::TRASH)
+        .danger();
+
+    vec![
+        play_item,
+        shuffle_item,
+        queue_item,
+        pin_item,
+        up_item,
+        down_item,
+        edit_item,
+        dup_item,
+        export_item,
+        sort_item,
+        dedup_item,
+        clear_item,
+        delete_item,
+    ]
 }
 
 fn build_editable_items(
@@ -483,6 +630,90 @@ fn build_general_items(state: PlayerState, selected_text: &str) -> Vec<MenuItem>
     items
 }
 
+pub fn run_playlist_menu_action(state: PlayerState, playlist_id: &str, action: &str) {
+    let pl_opt = state
+        .playlists
+        .with_untracked(|all| all.iter().find(|p| p.id == playlist_id).cloned());
+    let Some(pl) = pl_opt else {
+        return;
+    };
+    match action {
+        "pl:play" => {
+            state.selected_playlist_id.set(Some(pl.id.clone()));
+            state.play_tracks(pl.tracks, 0);
+        }
+        "pl:shuffle" => {
+            state.selected_playlist_id.set(Some(pl.id.clone()));
+            state.play_tracks_shuffled(pl.tracks);
+        }
+        "pl:add_queue" => {
+            state.add_tracks_to_queue(pl.tracks);
+        }
+        "pl:pin" => {
+            state.toggle_pin_playlist(pl.id);
+        }
+        "pl:move_up" => {
+            state.move_playlist_order(pl.id, -1);
+        }
+        "pl:move_down" => {
+            state.move_playlist_order(pl.id, 1);
+        }
+        "pl:edit" => {
+            state.playlist_modal.set(Some(PlaylistModalRequest::Edit(pl)));
+        }
+        "pl:duplicate" => {
+            state.duplicate_playlist(pl.id);
+        }
+        "pl:export" => {
+            state.playlist_modal.set(Some(PlaylistModalRequest::Export(pl)));
+        }
+        "pl:dedup" => {
+            state.dedup_playlist(pl.id);
+        }
+        "pl:clear" => {
+            state.playlist_modal.set(Some(PlaylistModalRequest::Clear(pl)));
+        }
+        "pl:delete" => {
+            state.playlist_modal.set(Some(PlaylistModalRequest::Delete(pl)));
+        }
+        "pl:sort:name:asc" => {
+            state.sort_playlist(pl.id, "name".into(), false, "按歌曲名 (A → Z) 排序".into());
+        }
+        "pl:sort:name:desc" => {
+            state.sort_playlist(pl.id, "name".into(), true, "按歌曲名 (Z → A) 排序".into());
+        }
+        "pl:sort:artist:asc" => {
+            state.sort_playlist(pl.id, "artist".into(), false, "按歌手名排序".into());
+        }
+        "pl:sort:album:asc" => {
+            state.sort_playlist(pl.id, "album".into(), false, "按专辑名排序".into());
+        }
+        "pl:sort:duration:asc" => {
+            state.sort_playlist(
+                pl.id,
+                "duration".into(),
+                false,
+                "按时长从短到长排序".into(),
+            );
+        }
+        "pl:sort:duration:desc" => {
+            state.sort_playlist(
+                pl.id,
+                "duration".into(),
+                true,
+                "按时长从长到短排序".into(),
+            );
+        }
+        "pl:sort:source:asc" => {
+            state.sort_playlist(pl.id, "source".into(), false, "按音源平台归类".into());
+        }
+        "pl:sort:reverse" => {
+            state.sort_playlist(pl.id, "reverse".into(), false, "倒序排列".into());
+        }
+        _ => {}
+    }
+}
+
 fn handle_select(state: PlayerState, kind: &ContextMenuKind, action: &str) {
     match kind {
         ContextMenuKind::Track {
@@ -500,6 +731,35 @@ fn handle_select(state: PlayerState, kind: &ContextMenuKind, action: &str) {
                     state.play_single_track(track.clone());
                 }
             }
+            "src:auto" => {
+                state.play_track_with_source(
+                    track.clone(),
+                    play_list.clone(),
+                    *queue_index,
+                    PlaySourceOverride::Auto,
+                );
+            }
+            "src:builtin" => {
+                state.play_track_with_source(
+                    track.clone(),
+                    play_list.clone(),
+                    *queue_index,
+                    PlaySourceOverride::BuiltinOnly,
+                );
+            }
+            "track:fallback_picker" => {
+                state.fallback_picker_track.set(Some(track.clone()));
+            }
+            _ if action.starts_with("src:lx:") => {
+                if let Some(sid) = action.strip_prefix("src:lx:") {
+                    state.play_track_with_source(
+                        track.clone(),
+                        play_list.clone(),
+                        *queue_index,
+                        PlaySourceOverride::LxSource(sid.to_string()),
+                    );
+                }
+            }
             "track:add_queue" => state.add_to_queue(track.clone()),
             "track:remove_queue" => {
                 if let Some(idx) = *queue_index {
@@ -509,6 +769,12 @@ fn handle_select(state: PlayerState, kind: &ContextMenuKind, action: &str) {
             "track:like" => state.toggle_favorite(track.clone()),
             "track:add_playlist" => state.playlist_picker_track.set(Some(track.clone())),
             "track:download" => state.download_track(track.clone()),
+            "track:move:top" | "track:move:up" | "track:move:down" | "track:move:bottom" => {
+                if let Some(pid) = playlist_id.clone() {
+                    let dir = action.strip_prefix("track:move:").unwrap_or("up").to_string();
+                    state.move_playlist_track(pid, track.key(), dir);
+                }
+            }
             "track:remove_playlist" => {
                 if let Some(pid) = playlist_id.clone() {
                     let t = track.clone();
@@ -545,6 +811,9 @@ fn handle_select(state: PlayerState, kind: &ContextMenuKind, action: &str) {
             }
             _ => {}
         },
+        ContextMenuKind::Playlist { playlist_id } => {
+            run_playlist_menu_action(state, playlist_id, action);
+        }
         ContextMenuKind::Editable {
             element,
             is_readonly,
@@ -706,6 +975,9 @@ pub fn ContextMenuHost() -> impl IntoView {
                     playlist_id,
                     ..
                 } => build_track_items(state, track, *queue_index, playlist_id.as_deref()),
+                ContextMenuKind::Playlist { playlist_id } => {
+                    build_playlist_items(state, playlist_id)
+                }
                 ContextMenuKind::Editable {
                     is_readonly,
                     has_selection,

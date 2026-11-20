@@ -40,18 +40,22 @@ try {
     }
 
     if ($Debug) {
-        Write-Host "[4/5] Building Tauri backend (aria, debug)..." -ForegroundColor Cyan
-        cargo build -p aria
+        Write-Host "[4/5] Building Tauri backend & CLI (aria + aria-cli, debug)..." -ForegroundColor Cyan
+        cargo build -p aria --bin aria --bin aria-cli
         if ($LASTEXITCODE -ne 0) { throw "cargo build aria failed with exit code $LASTEXITCODE" }
-        Write-Host "[5/5] Debug binary ready at target\debug\aria.exe" -ForegroundColor Green
+        Write-Host "[5/5] Debug binaries ready at target\debug\aria.exe and target\debug\aria-cli.exe" -ForegroundColor Green
     } else {
         $TauriConfPath = Join-Path $RootDir "src-tauri\tauri.conf.json"
         $TauriConf = Get-Content $TauriConfPath -Raw | ConvertFrom-Json
         $Version = $TauriConf.version
 
+        Write-Host "[4/5] Building aria-cli (release)..." -ForegroundColor Cyan
+        cargo build -p aria --bin aria-cli --release
+        if ($LASTEXITCODE -ne 0) { throw "cargo build aria-cli --release failed with exit code $LASTEXITCODE" }
+
         if ($SkipInstaller) {
             Write-Host "[4/5] Building Tauri backend (aria v$Version, release)..." -ForegroundColor Cyan
-            cargo build -p aria --release
+            cargo build -p aria --bin aria --release
             if ($LASTEXITCODE -ne 0) { throw "cargo build aria --release failed with exit code $LASTEXITCODE" }
         } else {
             Write-Host "[4/5] Building Tauri release binary & NSIS Setup installer (v$Version)..." -ForegroundColor Cyan
@@ -68,6 +72,13 @@ try {
             $DistExe = Join-Path $DistDir "Aria.exe"
             Copy-Item -Path $ReleaseExe -Destination $DistExe -Force
             Write-Host "  -> Standalone executable: $DistExe" -ForegroundColor Green
+        }
+
+        $ReleaseCliExe = Join-Path $RootDir "target\release\aria-cli.exe"
+        if (Test-Path $ReleaseCliExe) {
+            $DistCliExe = Join-Path $DistDir "aria-cli.exe"
+            Copy-Item -Path $ReleaseCliExe -Destination $DistCliExe -Force
+            Write-Host "  -> CLI executable: $DistCliExe" -ForegroundColor Green
         }
 
         $NsisOutDir = Join-Path $RootDir "target\release\bundle\nsis"

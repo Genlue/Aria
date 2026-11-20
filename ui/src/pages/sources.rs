@@ -83,7 +83,7 @@ pub fn SourcesPage() -> impl IntoView {
     let script_input = RwSignal::new(String::new());
     let importing = RwSignal::new(false);
     let testing = RwSignal::new(false);
-    let test_result = RwSignal::new(Option::<(Tone, String)>::None);
+    let test_results = RwSignal::new(std::collections::HashMap::<String, (Tone, String)>::new());
 
     let reload_sources = move || {
         spawn_local(async move {
@@ -104,10 +104,13 @@ pub fn SourcesPage() -> impl IntoView {
             match tauri_bridge::lx_source_import_url(&u).await {
                 Ok(meta) => {
                     let id = meta.id.clone();
+                    let name = meta.name.clone();
                     url_input.set(String::new());
-                    reload_sources();
-                    state.activate_lx_source(Some(id));
-                    toast_with(format!("已导入音源：{}", meta.name), Tone::Success, None);
+                    if let Ok(list) = tauri_bridge::lx_sources_list().await {
+                        state.lx_sources.set(list);
+                    }
+                    state.enable_lx_source(id);
+                    toast_with(format!("已导入音源：{name}"), Tone::Success, None);
                 }
                 Err(e) => { toast_with(format!("导入失败：{e}"), Tone::Danger, None); }
             }
@@ -126,10 +129,13 @@ pub fn SourcesPage() -> impl IntoView {
             match tauri_bridge::lx_source_import_text(&text, None).await {
                 Ok(meta) => {
                     let id = meta.id.clone();
+                    let name = meta.name.clone();
                     script_input.set(String::new());
-                    reload_sources();
-                    state.activate_lx_source(Some(id));
-                    toast_with(format!("已导入音源：{}", meta.name), Tone::Success, None);
+                    if let Ok(list) = tauri_bridge::lx_sources_list().await {
+                        state.lx_sources.set(list);
+                    }
+                    state.enable_lx_source(id);
+                    toast_with(format!("已导入音源：{name}"), Tone::Success, None);
                 }
                 Err(e) => { toast_with(format!("导入失败：{e}"), Tone::Danger, None); }
             }
@@ -156,10 +162,13 @@ pub fn SourcesPage() -> impl IntoView {
                         match tauri_bridge::lx_source_import_text(&script, Some(&fname)).await {
                             Ok(meta) => {
                                 let id = meta.id.clone();
-                                reload_sources();
-                                state.activate_lx_source(Some(id));
+                                let name = meta.name.clone();
+                                if let Ok(list) = tauri_bridge::lx_sources_list().await {
+                                    state.lx_sources.set(list);
+                                }
+                                state.enable_lx_source(id);
                                 toast_with(
-                                    format!("已从文件导入：{}", meta.name),
+                                    format!("已从文件导入：{name}"),
                                     Tone::Success,
                                     None,
                                 );
@@ -174,8 +183,17 @@ pub fn SourcesPage() -> impl IntoView {
         });
     };
 
-    let test_active_source = move || {
-        let supported = state.lx_supported_sources.get_untracked();
+    let test_source_by_id = move |sid: String| {
+        let rt_opt = state.lx_runtimes.with_untracked(|m| m.get(&sid).cloned());
+        let Some(rt) = rt_opt else {
+            toast_with("该音源尚未就绪，请先启用或重试加载", Tone::Warning, None);
+            return;
+        };
+        if !rt.ok {
+            toast_with("该音源未初始化成功，请先重试加载", Tone::Warning, None);
+            return;
+        }
+        let supported: Vec<String> = rt.sources.keys().cloned().collect();
         let mut targets: Vec<String> = ["wy", "tx", "kw", "kg"]
             .into_iter()
             .filter(|p| supported.iter().any(|s| s == p))
@@ -185,14 +203,23 @@ pub fn SourcesPage() -> impl IntoView {
             targets.push(supported.first().cloned().unwrap_or_else(|| "wy".into()));
         }
         testing.set(true);
-        test_result.set(None);
+        test_results.update(|m| {
+            m.remove(&sid);
+        });
         spawn_local(async move {
             let mut ok_count = 0usize;
             let mut parts = Vec::with_capacity(targets.len());
             for src in &targets {
                 let probe = build_probe_track(src);
                 let label = format!("{}({})", source_label(src), src);
-                match tauri_bridge::lx_runtime_request_music_url(src, &probe, "320k").await {
+                match tauri_bridge::lx_runtime_request_music_url_with(
+                    Some(&sid),
+                    src,
+                    &probe,
+                    "320k",
+                )
+                .await
+                {
                     Ok(resolved) => match tauri_bridge::audio_probe_url(&resolved.url, None).await {
                         Ok(p) if p.ok => {
                             ok_count += 1;
@@ -223,15 +250,19 @@ pub fn SourcesPage() -> impl IntoView {
                 } else {
                     Tone::Info
                 };
-                test_result.set(Some((tone, summary)));
+                test_results.update(|m| {
+                    m.insert(sid.clone(), (tone, summary));
+                });
                 toast_with(
                     format!("自定义音源探测完成：{ok_count}/{} 个平台可播放", targets.len()),
                     Tone::Success,
                     None,
                 );
             } else {
-                test_result.set(Some((Tone::Warning, summary)));
-                toast_with("自定义音源全部平台探测失败（将自动回退内置音源）", Tone::Warning, None);
+                test_results.update(|m| {
+                    m.insert(sid.clone(), (Tone::Warning, summary));
+                });
+                toast_with("该自定义音源全部平台探测失败（将自动顺延下一音源）", Tone::Warning, None);
             }
             testing.set(false);
         });
@@ -252,89 +283,201 @@ pub fn SourcesPage() -> impl IntoView {
                     </Row>
                 </Card>
 
-                <SectionTitle>"LX Music 自定义音源 (.js 沙箱)"</SectionTitle>
+                <SectionTitle>"LX Music 自定义音源 (多源独立沙箱)"</SectionTitle>
                 <Card>
                     <Pad>
                         <Stack>
-                            {move || match state.lx_active_info.get() {
-                                Some(info) if info.ok => {
-                                    let keys: Vec<String> = info.sources.keys().cloned().collect();
+                            {move || {
+                                let active_ids = state.settings.get().effective_lx_source_ids();
+                                let runtimes = state.lx_runtimes.get();
+                                let meta_list = state.lx_sources.get();
+                                let results_map = test_results.get();
+
+                                if active_ids.is_empty() {
+                                    view! {
+                                        <InlineMessage
+                                            tone=Tone::Info
+                                            title="当前未启用自定义音源"
+                                            description="支持同时启用多个标准 LX Music v2 自定义音源（独立沙箱隔离），播放时按优先级顺序依次解析，全部失败后自动回退内置音源引擎。"
+                                        />
+                                    }.into_any()
+                                } else {
+                                    let active_count = active_ids.len();
+                                    let active_summary = if active_count == 1 {
+                                        "当前已启用 1 个自定义音源（主音源）".to_string()
+                                    } else {
+                                        format!("已启用 {active_count} 个自定义音源：优先使用「主音源」，失败时按备用 #2 → #{active_count} 顺延")
+                                    };
                                     view! {
                                         <Stack>
                                             <Cluster between=true>
-                                                <Cluster>
-                                                    <Badge label="运行中" variant=BadgeVariant::Accent />
-                                                    <strong>{info.info.name}</strong>
-                                                    <span class="aria-muted">{format!("v{}", info.info.version)}</span>
-                                                </Cluster>
-                                                <Cluster>
-                                                    {move || view! {
-                                                        <Button
-                                                            label=if testing.get() { "测试中..." } else { "测试音源" }
-                                                            icon=IconName::SPARKLES
-                                                            variant=ButtonVariant::Tonal
-                                                            size=Size::Sm
-                                                            disabled=Signal::derive(move || testing.get())
-                                                            on_click=Callback::new(move |_| test_active_source())
-                                                        />
-                                                    }}
-                                                    <Button
-                                                        label="停用"
-                                                        variant=ButtonVariant::Plain
-                                                        size=Size::Sm
-                                                        on_click=Callback::new(move |_| {
-                                                            test_result.set(None);
-                                                            state.activate_lx_source(None);
-                                                        })
-                                                    />
-                                                </Cluster>
+                                                <span class="aria-muted">
+                                                    {active_summary}
+                                                </span>
+                                                <Button
+                                                    label="全部停用"
+                                                    variant=ButtonVariant::Plain
+                                                    size=Size::Sm
+                                                    on_click=Callback::new(move |_| {
+                                                        test_results.update(|m| m.clear());
+                                                        state.deactivate_all_lx_sources();
+                                                    })
+                                                />
                                             </Cluster>
-                                            <div class="aria-chips">
-                                                <span class="aria-muted">"支持平台："</span>
-                                                {keys.into_iter().map(|k| view! {
-                                                    <Badge label=format!("{} ({k})", source_label(&k)) variant=BadgeVariant::Neutral />
-                                                }).collect_view()}
-                                            </div>
-                                            {info.update_alert.filter(|a| !a.log.trim().is_empty()).map(|alert| {
-                                                let desc = if alert.update_url.trim().is_empty() {
-                                                    alert.log
-                                                } else {
-                                                    format!("{}（更新地址：{}）", alert.log, alert.update_url)
-                                                };
-                                                view! {
-                                                    <InlineMessage tone=Tone::Warning title="音源脚本更新提示" description=desc />
+                                            <Divider />
+                                            {active_ids.into_iter().enumerate().map(|(idx, sid)| {
+                                                let meta_opt = meta_list.iter().find(|s| s.id == sid).cloned();
+                                                let rt_opt = runtimes.get(&sid).cloned();
+                                                let sid_test = sid.clone();
+                                                let sid_retry = sid.clone();
+                                                let sid_primary = sid.clone();
+                                                let sid_disable = sid.clone();
+                                                let is_primary = idx == 0;
+                                                let probe_msg = results_map.get(&sid).cloned();
+
+                                                let display_name = meta_opt
+                                                    .as_ref()
+                                                    .map(|m| m.name.clone())
+                                                    .or_else(|| rt_opt.as_ref().map(|r| r.info.name.clone()))
+                                                    .filter(|n| !n.is_empty())
+                                                    .unwrap_or_else(|| "自定义音源".to_string());
+                                                let display_ver = meta_opt
+                                                    .as_ref()
+                                                    .map(|m| m.version.clone())
+                                                    .or_else(|| rt_opt.as_ref().map(|r| r.info.version.clone()))
+                                                    .unwrap_or_default();
+
+                                                match rt_opt {
+                                                    Some(info) if info.ok => {
+                                                        let keys: Vec<String> = info.sources.keys().cloned().collect();
+                                                        view! {
+                                                            <Stack>
+                                                                <Cluster between=true>
+                                                                    <Cluster>
+                                                                        {if is_primary {
+                                                                            view! { <Badge label="主音源" variant=BadgeVariant::Accent /> }.into_any()
+                                                                        } else {
+                                                                            view! { <Badge label=format!("备用 #{}", idx + 1) variant=BadgeVariant::Neutral /> }.into_any()
+                                                                        }}
+                                                                        <Badge label="运行中" variant=BadgeVariant::Neutral />
+                                                                        <strong>{display_name}</strong>
+                                                                        {(!display_ver.is_empty()).then(|| view! {
+                                                                            <span class="aria-muted">{format!("v{display_ver}")}</span>
+                                                                        })}
+                                                                    </Cluster>
+                                                                    <Cluster>
+                                                                        {(!is_primary).then(|| view! {
+                                                                            <Button
+                                                                                label="设为主音源"
+                                                                                icon=IconName::STAR
+                                                                                variant=ButtonVariant::Secondary
+                                                                                size=Size::Sm
+                                                                                on_click=Callback::new(move |_| state.set_primary_lx_source(sid_primary.clone()))
+                                                                            />
+                                                                        })}
+                                                                        <Button
+                                                                            label=if testing.get() { "测试中..." } else { "测试" }
+                                                                            icon=IconName::SPARKLES
+                                                                            variant=ButtonVariant::Tonal
+                                                                            size=Size::Sm
+                                                                            disabled=Signal::derive(move || testing.get())
+                                                                            on_click=Callback::new(move |_| test_source_by_id(sid_test.clone()))
+                                                                        />
+                                                                        <Button
+                                                                            label="停用"
+                                                                            variant=ButtonVariant::Plain
+                                                                            size=Size::Sm
+                                                                            on_click=Callback::new(move |_| {
+                                                                                test_results.update(|m| { m.remove(&sid_disable); });
+                                                                                state.toggle_lx_source_enabled(sid_disable.clone(), false);
+                                                                            })
+                                                                        />
+                                                                    </Cluster>
+                                                                </Cluster>
+                                                                <div class="aria-chips">
+                                                                    <span class="aria-muted">"支持平台："</span>
+                                                                    {keys.into_iter().map(|k| view! {
+                                                                        <Badge label=format!("{} ({k})", source_label(&k)) variant=BadgeVariant::Neutral />
+                                                                    }).collect_view()}
+                                                                </div>
+                                                                {info.update_alert.filter(|a| !a.log.trim().is_empty()).map(|alert| {
+                                                                    let desc = if alert.update_url.trim().is_empty() {
+                                                                        alert.log
+                                                                    } else {
+                                                                        format!("{}（更新地址：{}）", alert.log, alert.update_url)
+                                                                    };
+                                                                    view! {
+                                                                        <InlineMessage tone=Tone::Warning title="音源脚本更新提示" description=desc />
+                                                                    }
+                                                                })}
+                                                                {probe_msg.map(|(tone, msg)| view! {
+                                                                    <InlineMessage tone=tone title="探测结果" description=msg />
+                                                                })}
+                                                            </Stack>
+                                                        }.into_any()
+                                                    }
+                                                    Some(info) => {
+                                                        let mut desc = info
+                                                            .error
+                                                            .unwrap_or_else(|| "脚本初始化失败或未声明可用平台".to_string());
+                                                        if let Some(alert) = info.update_alert {
+                                                            if !alert.update_url.trim().is_empty() {
+                                                                desc.push_str(&format!("（更新地址：{}）", alert.update_url));
+                                                            }
+                                                        }
+                                                        let fail_title = format!("音源「{display_name}」暂未就绪（配置已保留）");
+                                                        view! {
+                                                            <Stack>
+                                                                <Cluster between=true>
+                                                                    <Cluster>
+                                                                        <Badge label=format!("#{}", idx + 1) variant=BadgeVariant::Neutral />
+                                                                        <strong>{display_name}</strong>
+                                                                    </Cluster>
+                                                                    <Cluster>
+                                                                        <Button
+                                                                            label="重试加载"
+                                                                            icon=IconName::REFRESH_CW
+                                                                            variant=ButtonVariant::Tonal
+                                                                            size=Size::Sm
+                                                                            on_click=Callback::new(move |_| state.retry_lx_source(sid_retry.clone()))
+                                                                        />
+                                                                        <Button
+                                                                            label="停用"
+                                                                            variant=ButtonVariant::Plain
+                                                                            size=Size::Sm
+                                                                            on_click=Callback::new(move |_| state.toggle_lx_source_enabled(sid_disable.clone(), false))
+                                                                        />
+                                                                    </Cluster>
+                                                                </Cluster>
+                                                                <InlineMessage
+                                                                    tone=Tone::Warning
+                                                                    title=fail_title
+                                                                    description=desc
+                                                                />
+                                                            </Stack>
+                                                        }.into_any()
+                                                    }
+                                                    None => view! {
+                                                        <Cluster between=true>
+                                                            <Cluster>
+                                                                <Badge label=format!("#{}", idx + 1) variant=BadgeVariant::Neutral />
+                                                                <Spinner label="正在初始化" />
+                                                                <strong>{display_name}</strong>
+                                                                <span class="aria-muted">"正在沙箱初始化..."</span>
+                                                            </Cluster>
+                                                            <Button
+                                                                label="停用"
+                                                                variant=ButtonVariant::Plain
+                                                                size=Size::Sm
+                                                                on_click=Callback::new(move |_| state.toggle_lx_source_enabled(sid_disable.clone(), false))
+                                                            />
+                                                        </Cluster>
+                                                    }.into_any(),
                                                 }
-                                            })}
-                                            {test_result.get().map(|(tone, msg)| view! {
-                                                <InlineMessage tone=tone title="多平台音源探测结果" description=msg />
-                                            })}
+                                            }).collect_view()}
                                         </Stack>
                                     }.into_any()
                                 }
-                                Some(info) => {
-                                    let mut desc = info
-                                        .error
-                                        .unwrap_or_else(|| "脚本初始化失败或未声明可用平台".to_string());
-                                    if let Some(alert) = info.update_alert {
-                                        if !alert.update_url.trim().is_empty() {
-                                            desc.push_str(&format!("（更新地址：{}）", alert.update_url));
-                                        }
-                                    }
-                                    view! {
-                                        <InlineMessage
-                                            tone=Tone::Warning
-                                            title=format!("音源「{}」未能启用", info.info.name)
-                                            description=desc
-                                        />
-                                    }.into_any()
-                                }
-                                None => view! {
-                                    <InlineMessage
-                                        tone=Tone::Info
-                                        title="当前未激活自定义音源"
-                                        description="导入标准 LX Music v2 自定义音源 .js 脚本后，将优先由自定义音源解析并校验播放链接，失败时自动回退至内置音源引擎。"
-                                    />
-                                }.into_any(),
                             }}
                         </Stack>
                     </Pad>
@@ -405,12 +548,13 @@ pub fn SourcesPage() -> impl IntoView {
                     </Pad>
                 </Card>
 
-                <SectionTitle>"已保存的自定义音源"</SectionTitle>
+                <SectionTitle>"已保存的自定义音源 (支持多选并存与优先级排序)"</SectionTitle>
                 <Card>
                     <Pad>
                         {move || {
                             let list = state.lx_sources.get();
-                            let active_id = state.settings.get().active_lx_source_id;
+                            let active_ids = state.settings.get().effective_lx_source_ids();
+                            let runtimes = state.lx_runtimes.get();
                             if list.is_empty() {
                                 view! {
                                     <Empty
@@ -420,23 +564,49 @@ pub fn SourcesPage() -> impl IntoView {
                                     />
                                 }.into_any()
                             } else {
+                                let total_len = list.len();
+                                let all_ids: Vec<String> = list.iter().map(|s| s.id.clone()).collect();
                                 view! {
                                     <Stack>
-                                        {list.into_iter().map(|src| {
+                                        {list.into_iter().enumerate().map(|(pos, src)| {
                                             let id_use = src.id.clone();
+                                            let id_dis = src.id.clone();
+                                            let id_pri = src.id.clone();
                                             let id_del = src.id.clone();
-                                            let is_active = active_id.as_deref() == Some(src.id.as_str());
+                                            let id_up = src.id.clone();
+                                            let id_down = src.id.clone();
+                                            let ids_up = all_ids.clone();
+                                            let ids_down = all_ids.clone();
+                                            let prio_idx = active_ids.iter().position(|id| id == &src.id);
+                                            let is_active = prio_idx.is_some();
+                                            let is_primary = prio_idx == Some(0);
+                                            let rt_status = runtimes.get(&src.id);
+                                            let is_ok = rt_status.is_some_and(|r| r.ok);
+                                            let is_failed = rt_status.is_some_and(|r| !r.ok);
+                                            let is_first = pos == 0;
+                                            let is_last = pos + 1 >= total_len;
                                             view! {
                                                 <Cluster between=true>
                                                     <Stack>
                                                         <Cluster>
+                                                            {match prio_idx {
+                                                                Some(0) => Some(view! { <Badge label="主音源" variant=BadgeVariant::Accent /> }.into_any()),
+                                                                Some(i) => Some(view! { <Badge label=format!("备用 #{}", i + 1) variant=BadgeVariant::Neutral /> }.into_any()),
+                                                                None => None,
+                                                            }}
                                                             <strong>{src.name.clone()}</strong>
                                                             {(!src.version.is_empty()).then(|| view! {
                                                                 <Badge label=format!("v{}", src.version) variant=BadgeVariant::Neutral />
                                                             })}
-                                                            {is_active.then(|| view! {
-                                                                <Badge label="已激活" variant=BadgeVariant::Accent />
-                                                            })}
+                                                            {if is_active && is_ok {
+                                                                Some(view! { <Badge label="运行中" variant=BadgeVariant::Neutral /> }.into_any())
+                                                            } else if is_active && is_failed {
+                                                                Some(view! { <Badge label="加载失败" variant=BadgeVariant::Neutral /> }.into_any())
+                                                            } else if is_active {
+                                                                Some(view! { <Badge label="加载中" variant=BadgeVariant::Neutral /> }.into_any())
+                                                            } else {
+                                                                None
+                                                            }}
                                                         </Cluster>
                                                         <span class="aria-muted">
                                                             {if src.description.is_empty() {
@@ -447,6 +617,48 @@ pub fn SourcesPage() -> impl IntoView {
                                                         </span>
                                                     </Stack>
                                                     <Cluster>
+                                                        <IconButton
+                                                            icon=IconName::CHEVRON_UP
+                                                            label="提高优先级"
+                                                            size=Size::Sm
+                                                            disabled=is_first
+                                                            on_click=Callback::new(move |_| {
+                                                                if pos > 0 {
+                                                                    let mut next_ids = ids_up.clone();
+                                                                    if next_ids.get(pos) == Some(&id_up) {
+                                                                        next_ids.swap(pos - 1, pos);
+                                                                        state.reorder_lx_sources_list(next_ids);
+                                                                    }
+                                                                }
+                                                            })
+                                                        />
+                                                        <IconButton
+                                                            icon=IconName::CHEVRON_DOWN
+                                                            label="降低优先级"
+                                                            size=Size::Sm
+                                                            disabled=is_last
+                                                            on_click=Callback::new(move |_| {
+                                                                if pos + 1 < total_len {
+                                                                    let mut next_ids = ids_down.clone();
+                                                                    if next_ids.get(pos) == Some(&id_down) {
+                                                                        next_ids.swap(pos, pos + 1);
+                                                                        state.reorder_lx_sources_list(next_ids);
+                                                                    }
+                                                                }
+                                                            })
+                                                        />
+                                                        {(!is_primary).then(|| view! {
+                                                            <Button
+                                                                label="设为主音源"
+                                                                icon=IconName::STAR
+                                                                variant=ButtonVariant::Tonal
+                                                                size=Size::Sm
+                                                                on_click=Callback::new(move |_| {
+                                                                    test_results.update(|m| { m.remove(&id_pri); });
+                                                                    state.set_primary_lx_source(id_pri.clone());
+                                                                })
+                                                            />
+                                                        })}
                                                         {if is_active {
                                                             view! {
                                                                 <Button
@@ -454,8 +666,8 @@ pub fn SourcesPage() -> impl IntoView {
                                                                     variant=ButtonVariant::Secondary
                                                                     size=Size::Sm
                                                                     on_click=Callback::new(move |_| {
-                                                                        test_result.set(None);
-                                                                        state.activate_lx_source(None);
+                                                                        test_results.update(|m| { m.remove(&id_dis); });
+                                                                        state.toggle_lx_source_enabled(id_dis.clone(), false);
                                                                     })
                                                                 />
                                                             }.into_any()
@@ -466,8 +678,8 @@ pub fn SourcesPage() -> impl IntoView {
                                                                     variant=ButtonVariant::Primary
                                                                     size=Size::Sm
                                                                     on_click=Callback::new(move |_| {
-                                                                        test_result.set(None);
-                                                                        state.activate_lx_source(Some(id_use.clone()));
+                                                                        test_results.update(|m| { m.remove(&id_use); });
+                                                                        state.toggle_lx_source_enabled(id_use.clone(), true);
                                                                     })
                                                                 />
                                                             }.into_any()
@@ -479,10 +691,17 @@ pub fn SourcesPage() -> impl IntoView {
                                                             on_click=Callback::new(move |_| {
                                                                 let id_del = id_del.clone();
                                                                 spawn_local(async move {
-                                                                    if state.settings.get_untracked().active_lx_source_id.as_deref() == Some(id_del.as_str()) {
-                                                                        state.activate_lx_source(None);
-                                                                    }
+                                                                    tauri_bridge::lx_runtime_unload_source(&id_del);
+                                                                    state.lx_runtimes.update(|m| { m.remove(&id_del); });
                                                                     if let Ok(true) = tauri_bridge::lx_source_remove(&id_del).await {
+                                                                        state.settings.update(|s| {
+                                                                            if let Some(ref mut ids) = s.active_lx_source_ids {
+                                                                                ids.retain(|x| x != &id_del);
+                                                                                s.active_lx_source_id = ids.first().cloned();
+                                                                            } else if s.active_lx_source_id.as_deref() == Some(id_del.as_str()) {
+                                                                                s.active_lx_source_id = None;
+                                                                            }
+                                                                        });
                                                                         reload_sources();
                                                                         toast("已删除音源");
                                                                     }

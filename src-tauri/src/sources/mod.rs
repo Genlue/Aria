@@ -428,6 +428,15 @@ impl MusicEngine {
         if let Some(p) = self.provider(&track.source) {
             if let Ok(lyric) = p.get_lyric(track).await {
                 if !lyric.lyric.trim().is_empty() {
+                    let has_trans = lyric
+                        .tlyric
+                        .as_deref()
+                        .is_some_and(|t| !t.trim().is_empty());
+                    if !has_trans && needs_translation_enrichment(&lyric.lyric) {
+                        if let Some(enriched) = self.enrich_lyric_translation(track, lyric.clone()).await {
+                            return Ok(enriched);
+                        }
+                    }
                     return Ok(lyric);
                 }
             }
@@ -436,8 +445,62 @@ impl MusicEngine {
         self.search_lyric_fallback(track).await
     }
 
+    async fn enrich_lyric_translation(
+        &self,
+        track: &Track,
+        primary: LyricData,
+    ) -> Option<LyricData> {
+        let mut candidates = self.find_fallback_candidates(track).await;
+        if candidates.is_empty() {
+            return None;
+        }
+        // Prioritize platforms with highest translation coverage (NetEase, QQ, Kugou)
+        candidates.sort_by_key(|c| match c.source.as_str() {
+            "wy" => 0,
+            "tx" => 1,
+            "kg" => 2,
+            _ => 3,
+        });
+
+        let futs = candidates.into_iter().take(4).map(|cand| {
+            let p_opt = self.provider(&cand.source);
+            async move {
+                let p = p_opt?;
+                let lyric = tokio::time::timeout(Duration::from_secs(5), p.get_lyric(&cand))
+                    .await
+                    .ok()?
+                    .ok()?;
+                let has_trans = lyric
+                    .tlyric
+                    .as_deref()
+                    .is_some_and(|t| !t.trim().is_empty());
+                if !lyric.lyric.trim().is_empty() && has_trans {
+                    Some(lyric)
+                } else {
+                    None
+                }
+            }
+        });
+
+        for maybe_lyric in futures_util::future::join_all(futs).await {
+            if let Some(fallback) = maybe_lyric {
+                if let Some(ref tl) = fallback.tlyric {
+                    if timestamps_align(&primary.lyric, tl) {
+                        return Some(LyricData {
+                            lyric: primary.lyric,
+                            tlyric: Some(tl.clone()),
+                            rlyric: primary.rlyric.or(fallback.rlyric),
+                        });
+                    }
+                }
+                return Some(fallback);
+            }
+        }
+        None
+    }
+
     async fn search_lyric_fallback(&self, track: &Track) -> Result<LyricData, String> {
-        let candidates = self.find_fallback_candidates(track).await;
+        let mut candidates = self.find_fallback_candidates(track).await;
         if candidates.is_empty() {
             return Ok(LyricData {
                 lyric: String::new(),
@@ -445,6 +508,12 @@ impl MusicEngine {
                 rlyric: None,
             });
         }
+        candidates.sort_by_key(|c| match c.source.as_str() {
+            "wy" => 0,
+            "tx" => 1,
+            "kg" => 2,
+            _ => 3,
+        });
 
         let futs = candidates.into_iter().take(4).map(|cand| {
             let p_opt = self.provider(&cand.source);
@@ -462,10 +531,22 @@ impl MusicEngine {
             }
         });
 
-        for maybe_lyric in futures_util::future::join_all(futs).await {
-            if let Some(lyric) = maybe_lyric {
-                return Ok(lyric);
-            }
+        let results: Vec<LyricData> = futures_util::future::join_all(futs)
+            .await
+            .into_iter()
+            .flatten()
+            .collect();
+
+        if let Some(with_trans) = results.iter().find(|l| {
+            l.tlyric
+                .as_deref()
+                .is_some_and(|t| !t.trim().is_empty())
+        }) {
+            return Ok(with_trans.clone());
+        }
+
+        if let Some(first) = results.into_iter().next() {
+            return Ok(first);
         }
 
         Ok(LyricData {
@@ -474,6 +555,88 @@ impl MusicEngine {
             rlyric: None,
         })
     }
+}
+
+fn extract_lrc_timestamps_ms(raw: &str) -> Vec<u64> {
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let mut rest = line.trim();
+        while rest.starts_with('[') {
+            if let Some(end) = rest.find(']') {
+                let tag = &rest[1..end];
+                if let Some((m, s)) = tag.split_once(':') {
+                    if let (Ok(mins), Ok(secs)) = (
+                        m.trim().parse::<u64>(),
+                        s.trim().replace(':', ".").parse::<f64>(),
+                    ) {
+                        out.push(mins * 60_000 + (secs * 1000.0).round() as u64);
+                        rest = rest[end + 1..].trim_start();
+                        continue;
+                    }
+                }
+            }
+            break;
+        }
+    }
+    out
+}
+
+fn timestamps_align(primary_lrc: &str, tlyric: &str) -> bool {
+    let p_ts = extract_lrc_timestamps_ms(primary_lrc);
+    let t_ts = extract_lrc_timestamps_ms(tlyric);
+    if p_ts.is_empty() || t_ts.is_empty() {
+        return false;
+    }
+    let matched = t_ts
+        .iter()
+        .filter(|&&tt| p_ts.iter().any(|&pt| pt.abs_diff(tt) <= 800))
+        .count();
+    matched * 10 >= t_ts.len() * 3
+}
+
+fn needs_translation_enrichment(lrc: &str) -> bool {
+    let mut hanzi = 0usize;
+    let mut kana_or_hangul = 0usize;
+    let mut latin = 0usize;
+    for raw in lrc.lines() {
+        let mut rest = raw.trim();
+        let mut had_ts = false;
+        while rest.starts_with('[') {
+            if let Some(end) = rest.find(']') {
+                let tag = &rest[1..end];
+                if tag.split_once(':').is_some_and(|(m, _)| m.trim().chars().all(|c| c.is_ascii_digit())) {
+                    had_ts = true;
+                    rest = rest[end + 1..].trim_start();
+                    continue;
+                }
+            }
+            break;
+        }
+        if !had_ts || rest.is_empty() {
+            continue;
+        }
+        if rest.starts_with("作词")
+            || rest.starts_with("作曲")
+            || rest.starts_with("编曲")
+            || rest.starts_with("制作人")
+        {
+            continue;
+        }
+        for ch in rest.chars() {
+            if ('\u{3040}'..='\u{30FF}').contains(&ch) || ('\u{AC00}'..='\u{D7AF}').contains(&ch) {
+                kana_or_hangul += 1;
+            } else if ('\u{4E00}'..='\u{9FFF}').contains(&ch) {
+                hanzi += 1;
+            } else if ch.is_ascii_alphabetic() {
+                latin += 1;
+            }
+        }
+    }
+    if kana_or_hangul >= 4 {
+        return true;
+    }
+    let total = hanzi + latin;
+    total >= 16 && latin * 10 >= total * 4
 }
 
 /* ---- HTML Entity & Highlight Tag Cleaner ---- */

@@ -82,6 +82,10 @@ pub fn track_from_file(path: &Path) -> Track {
     let mut artist = fallback_artist;
     let mut album = String::from("Local Music");
     let mut duration_ms = 0u64;
+    let mut genre: Option<String> = None;
+    let mut year: Option<u32> = None;
+    let mut track_number: Option<u32> = None;
+    let mut comment: Option<String> = None;
 
     if let Ok(tagged) = lofty::read_from_path(path) {
         duration_ms = tagged.properties().duration().as_millis() as u64;
@@ -95,6 +99,16 @@ pub fn track_from_file(path: &Path) -> Track {
             if let Some(al) = tag.album().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
                 album = al;
             }
+            genre = tag
+                .genre()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            year = tag.year();
+            track_number = tag.track();
+            comment = tag
+                .comment()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
         }
     }
 
@@ -110,6 +124,25 @@ pub fn track_from_file(path: &Path) -> Track {
         "320k".to_string()
     };
 
+    let mut extra = serde_json::json!({
+        "filePath": full_path,
+        "ext": ext,
+    });
+    if let Some(obj) = extra.as_object_mut() {
+        if let Some(g) = genre {
+            obj.insert("genre".to_string(), serde_json::Value::String(g));
+        }
+        if let Some(y) = year {
+            obj.insert("year".to_string(), serde_json::Value::from(y));
+        }
+        if let Some(tn) = track_number {
+            obj.insert("trackNumber".to_string(), serde_json::Value::from(tn));
+        }
+        if let Some(c) = comment {
+            obj.insert("comment".to_string(), serde_json::Value::String(c));
+        }
+    }
+
     Track {
         id: full_path.clone(),
         source: "local".to_string(),
@@ -119,10 +152,7 @@ pub fn track_from_file(path: &Path) -> Track {
         duration_ms,
         cover_url: None,
         qualities: vec![quality],
-        extra: serde_json::json!({
-            "filePath": full_path,
-            "ext": ext,
-        }),
+        extra,
     }
 }
 

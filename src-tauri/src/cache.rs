@@ -101,6 +101,7 @@ pub struct CacheManager {
     index: Arc<RwLock<CacheIndex>>,
     in_flight: Arc<Mutex<HashSet<String>>>,
     protected_track_key: Arc<RwLock<Option<String>>>,
+    protected_library_keys: Arc<RwLock<HashSet<String>>>,
     download_sem: Arc<Semaphore>,
     client: reqwest::Client,
     api_cache: Arc<RwLock<ApiMemoryCache>>,
@@ -138,6 +139,7 @@ impl CacheManager {
             index: Arc::new(RwLock::new(index)),
             in_flight: Arc::new(Mutex::new(HashSet::new())),
             protected_track_key: Arc::new(RwLock::new(None)),
+            protected_library_keys: Arc::new(RwLock::new(HashSet::new())),
             download_sem: Arc::new(Semaphore::new(2)),
             client,
             api_cache: Arc::new(RwLock::new(ApiMemoryCache::default())),
@@ -157,6 +159,12 @@ impl CacheManager {
     pub fn set_protected_track(&self, track_key: Option<String>) {
         if let Ok(mut guard) = self.protected_track_key.write() {
             *guard = track_key;
+        }
+    }
+
+    pub fn set_protected_library_keys(&self, keys: HashSet<String>) {
+        if let Ok(mut guard) = self.protected_library_keys.write() {
+            *guard = keys;
         }
     }
 
@@ -561,6 +569,11 @@ impl CacheManager {
             .read()
             .ok()
             .and_then(|g| g.clone());
+        let lib_protected = self
+            .protected_library_keys
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_default();
 
         let mut removed_files = Vec::new();
         {
@@ -572,23 +585,49 @@ impl CacheManager {
                 return;
             }
 
-            let mut candidates: Vec<(String, u64, u64, String)> = guard
+            // Phase 1: Evict non-library entries first (least-recently-used)
+            let mut non_lib: Vec<(String, u64, u64, String)> = guard
                 .audio
                 .iter()
-                .filter(|(_, e)| protected.as_deref() != Some(e.track_key.as_str()))
+                .filter(|(_, e)| {
+                    protected.as_deref() != Some(e.track_key.as_str())
+                        && !lib_protected.contains(&e.track_key)
+                })
                 .map(|(k, e)| (k.clone(), e.last_accessed_at, e.size_bytes, e.file_name.clone()))
                 .collect();
+            non_lib.sort_by_key(|(_, ts, _, _)| *ts);
 
-            // Evict least-recently-used first
-            candidates.sort_by_key(|(_, ts, _, _)| *ts);
-
-            for (key, _, size, fname) in candidates {
+            for (key, _, size, fname) in non_lib {
                 if total <= max_bytes {
                     break;
                 }
                 if guard.audio.remove(&key).is_some() {
                     total = total.saturating_sub(size);
                     removed_files.push(fname);
+                }
+            }
+
+            // Phase 2: Only if library tracks alone still exceed limit, evict them by LRU
+            if total > max_bytes && !lib_protected.is_empty() {
+                let mut lib_candidates: Vec<(String, u64, u64, String)> = guard
+                    .audio
+                    .iter()
+                    .filter(|(_, e)| {
+                        protected.as_deref() != Some(e.track_key.as_str())
+                            && lib_protected.contains(&e.track_key)
+                    })
+                    .map(|(k, e)| (k.clone(), e.last_accessed_at, e.size_bytes, e.file_name.clone()))
+                    .collect();
+                lib_candidates.sort_by_key(|(_, ts, _, _)| *ts);
+
+                for (key, _, size, fname) in lib_candidates {
+                    if total <= max_bytes {
+                        break;
+                    }
+                    if guard.audio.remove(&key).is_some() {
+                        total = total.saturating_sub(size);
+                        removed_files.push(fname);
+                    }
                 }
             }
         }
@@ -815,11 +854,37 @@ impl CacheManager {
     }
 
     pub fn clear(&self, scope: &str) -> Result<(), String> {
+        self.clear_with_protected(scope, None)
+    }
+
+    pub fn clear_with_protected(
+        &self,
+        scope: &str,
+        keep_library_keys: Option<&HashSet<String>>,
+    ) -> Result<(), String> {
+        let keep = keep_library_keys.filter(|s| !s.is_empty());
         match scope.trim().to_ascii_lowercase().as_str() {
             "audio" => {
-                clear_directory(&self.audio_dir);
-                if let Ok(mut guard) = self.index.write() {
-                    guard.audio.clear();
+                if let Some(keep_set) = keep {
+                    let mut to_delete = Vec::new();
+                    if let Ok(mut guard) = self.index.write() {
+                        guard.audio.retain(|_, entry| {
+                            if keep_set.contains(&entry.track_key) {
+                                true
+                            } else {
+                                to_delete.push(entry.file_name.clone());
+                                false
+                            }
+                        });
+                    }
+                    for fname in to_delete {
+                        let _ = fs::remove_file(self.audio_dir.join(fname));
+                    }
+                } else {
+                    clear_directory(&self.audio_dir);
+                    if let Ok(mut guard) = self.index.write() {
+                        guard.audio.clear();
+                    }
                 }
                 self.persist_index()?;
             }
@@ -836,11 +901,40 @@ impl CacheManager {
                 }
             }
             _ => {
-                clear_directory(&self.audio_dir);
-                clear_directory(&self.lyrics_dir);
-                if let Ok(mut guard) = self.index.write() {
-                    guard.audio.clear();
-                    guard.lyrics.clear();
+                if let Some(keep_set) = keep {
+                    let mut audio_del = Vec::new();
+                    let mut lyric_del = Vec::new();
+                    if let Ok(mut guard) = self.index.write() {
+                        guard.audio.retain(|_, entry| {
+                            if keep_set.contains(&entry.track_key) {
+                                true
+                            } else {
+                                audio_del.push(entry.file_name.clone());
+                                false
+                            }
+                        });
+                        guard.lyrics.retain(|_, entry| {
+                            if keep_set.contains(&entry.track_key) {
+                                true
+                            } else {
+                                lyric_del.push(entry.file_name.clone());
+                                false
+                            }
+                        });
+                    }
+                    for fname in audio_del {
+                        let _ = fs::remove_file(self.audio_dir.join(fname));
+                    }
+                    for fname in lyric_del {
+                        let _ = fs::remove_file(self.lyrics_dir.join(fname));
+                    }
+                } else {
+                    clear_directory(&self.audio_dir);
+                    clear_directory(&self.lyrics_dir);
+                    if let Ok(mut guard) = self.index.write() {
+                        guard.audio.clear();
+                        guard.lyrics.clear();
+                    }
                 }
                 if let Ok(mut guard) = self.api_cache.write() {
                     guard.clear();
@@ -878,7 +972,8 @@ pub fn make_audio_cache_key(source: &str, track_id: &str, quality: &str) -> Stri
 
 pub fn make_lyric_cache_key(source: &str, track_id: &str) -> String {
     let mut hasher = Md5::new();
-    hasher.update(b"lyric|");
+    // Bump prefix version so stale pre-fix cached lyrics lacking `tlyric` are refreshed.
+    hasher.update(b"lyric_v2|");
     hasher.update(source.trim().to_ascii_lowercase().as_bytes());
     hasher.update(b"|");
     hasher.update(track_id.trim().as_bytes());

@@ -495,28 +495,101 @@ impl MusicProvider for KuwoProvider {
                 .and_then(|v| v.as_array())
                 .ok_or_else(|| "Kuwo lyric missing lrclist".to_string())?;
 
-            let mut lrc = String::new();
-            for item in lines {
-                let sec: f64 = item
-                    .get("time")
-                    .and_then(|v| v.as_str().and_then(|s| s.parse().ok()).or_else(|| v.as_f64()))
-                    .unwrap_or(0.0);
-                let text = item
-                    .get("lineLyric")
-                    .and_then(|v| v.as_str())
-                    .map(clean_music_text)
-                    .unwrap_or_default();
-                let mins = (sec / 60.0).floor() as u64;
-                let rem = sec - (mins as f64 * 60.0);
-                lrc.push_str(&format!("[{:02}:{:05.2}]{}\n", mins, rem, text));
-            }
+            let entries: Vec<(f64, String)> = lines
+                .iter()
+                .map(|item| {
+                    let sec: f64 = item
+                        .get("time")
+                        .and_then(|v| v.as_str().and_then(|s| s.parse().ok()).or_else(|| v.as_f64()))
+                        .unwrap_or(0.0)
+                        .max(0.0);
+                    let text = item
+                        .get("lineLyric")
+                        .and_then(|v| v.as_str())
+                        .map(clean_music_text)
+                        .unwrap_or_default();
+                    (sec, text)
+                })
+                .collect();
 
-            Ok(LyricData {
-                lyric: lrc,
-                tlyric: None,
-                rlyric: None,
-            })
+            Ok(parse_kuwo_lrclist(&entries))
         })
+    }
+}
+
+fn format_lrc_time(sec: f64) -> String {
+    let sec = sec.max(0.0);
+    let total_cs = (sec * 100.0).round() as u64;
+    let mins = total_cs / 6000;
+    let rem_cs = total_cs % 6000;
+    let secs = rem_cs / 100;
+    let cs = rem_cs % 100;
+    format!("[{mins:02}:{secs:02}.{cs:02}]")
+}
+
+/// Split Kuwo `lrclist` into `lyric` and optional `tlyric`.
+/// Kuwo bilingual lyrics interleave `[t_k] orig_k`, `[t_{k+1}] trans_k`, `[t_{k+1}] orig_{k+1}`
+/// (or consecutive pairs sharing the same timestamp).
+pub(crate) fn parse_kuwo_lrclist(entries: &[(f64, String)]) -> LyricData {
+    let mut even_pair_same = 0usize;
+    let mut odd_pair_same = 0usize;
+    for k in 0..(entries.len() / 2) {
+        let i = k * 2;
+        if (entries[i].0 - entries[i + 1].0).abs() <= 0.02 {
+            even_pair_same += 1;
+        }
+        if i + 2 < entries.len() && (entries[i + 1].0 - entries[i + 2].0).abs() <= 0.02 {
+            odd_pair_same += 1;
+        }
+    }
+
+    let is_bilingual = entries.len() >= 6 && (odd_pair_same >= 3 || even_pair_same >= 3);
+
+    if is_bilingual {
+        let mut lrc = String::new();
+        let mut tlrc = String::new();
+        let mut has_trans = false;
+        let mut i = 0;
+        while i + 1 < entries.len() {
+            let (orig_t, ref orig_text) = entries[i];
+            let (_trans_t, ref trans_text) = entries[i + 1];
+            let ts = format_lrc_time(orig_t);
+            let orig_trimmed = orig_text.trim();
+            let trans_trimmed = trans_text.trim();
+            if !orig_trimmed.is_empty() {
+                lrc.push_str(&format!("{ts}{orig_trimmed}\n"));
+            }
+            if !trans_trimmed.is_empty() {
+                tlrc.push_str(&format!("{ts}{trans_trimmed}\n"));
+                has_trans = true;
+            }
+            i += 2;
+        }
+        if i < entries.len() {
+            let (t, ref text) = entries[i];
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                lrc.push_str(&format!("{}{trimmed}\n", format_lrc_time(t)));
+            }
+        }
+        return LyricData {
+            lyric: lrc,
+            tlyric: if has_trans { Some(tlrc) } else { None },
+            rlyric: None,
+        };
+    }
+
+    let mut lrc = String::new();
+    for (sec, text) in entries {
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            lrc.push_str(&format!("{}{trimmed}\n", format_lrc_time(*sec)));
+        }
+    }
+    LyricData {
+        lyric: lrc,
+        tlyric: None,
+        rlyric: None,
     }
 }
 

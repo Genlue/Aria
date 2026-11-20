@@ -10,8 +10,20 @@
   const te = new TextEncoder();
   const td = new TextDecoder('utf-8', { fatal: false });
 
+  function isByteArray(val) {
+    if (!val || typeof val !== 'object') return false;
+    if (val instanceof Uint8Array) return true;
+    return ArrayBuffer.isView(val) && Object.prototype.toString.call(val) === '[object Uint8Array]';
+  }
+
+  function toUint8Array(val) {
+    if (val instanceof Uint8Array) return val;
+    if (isByteArray(val)) return new Uint8Array(val.buffer, val.byteOffset, val.byteLength);
+    return new Uint8Array(val);
+  }
+
   function wrapBuf(uint8) {
-    const out = uint8 instanceof Uint8Array ? uint8 : new Uint8Array(uint8);
+    const out = toUint8Array(uint8);
     if (!Object.prototype.hasOwnProperty.call(out, 'toString') || out.toString === Uint8Array.prototype.toString) {
       Object.defineProperty(out, 'toString', {
         value: function (fmt) {
@@ -24,7 +36,7 @@
   }
 
   function bufFrom(data, encoding = 'utf8') {
-    if (data instanceof Uint8Array) return wrapBuf(new Uint8Array(data));
+    if (isByteArray(data)) return wrapBuf(new Uint8Array(toUint8Array(data)));
     if (Array.isArray(data)) return wrapBuf(new Uint8Array(data));
     if (typeof data !== 'string') return wrapBuf(te.encode(String(data ?? '')));
     const enc = String(encoding || 'utf8').toLowerCase();
@@ -51,7 +63,7 @@
   }
 
   function bufToString(buf, format = 'utf8') {
-    const bytes = buf instanceof Uint8Array ? buf : bufFrom(buf);
+    const bytes = isByteArray(buf) ? toUint8Array(buf) : bufFrom(buf);
     const fmt = String(format || 'utf8').toLowerCase();
     if (fmt === 'hex') {
       let s = '';
@@ -75,7 +87,7 @@
 
   /* ---- Pure JS RFC 1321 MD5 ---- */
   function md5(input) {
-    const bytes = input instanceof Uint8Array ? input : te.encode(String(input ?? ''));
+    const bytes = isByteArray(input) ? toUint8Array(input) : te.encode(String(input ?? ''));
     const len = bytes.length;
     const wordsLen = (((len + 8) >>> 6) + 1) << 4;
     const words = new Uint32Array(wordsLen);
@@ -405,7 +417,44 @@
     return info;
   }
 
-  let activeRuntime = null;
+  const runtimes = new Map();
+
+  function createSandboxIframe(sourceId) {
+    const container = document.body || document.documentElement;
+    if (!container) return { iframe: null, win: window };
+    try {
+      const iframe = document.createElement('iframe');
+      iframe.style.display = 'none';
+      iframe.setAttribute('aria-hidden', 'true');
+      iframe.dataset.lxSandbox = String(sourceId || '');
+      iframe.src = 'about:blank';
+      container.appendChild(iframe);
+      if (iframe.contentWindow) {
+        return { iframe, win: iframe.contentWindow };
+      }
+      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+    } catch (e) {
+      console.warn('[LX sandbox] iframe creation failed, falling back to main realm:', e);
+    }
+    return { iframe: null, win: window };
+  }
+
+  function destroySandbox(rt) {
+    if (rt && rt.iframe && rt.iframe.parentNode) {
+      try { rt.iframe.parentNode.removeChild(rt.iframe); } catch (_) {}
+    }
+  }
+
+  function getTargetRuntime(sourceId) {
+    if (sourceId) {
+      const rt = runtimes.get(sourceId);
+      return rt && rt.ok ? rt : null;
+    }
+    for (const rt of runtimes.values()) {
+      if (rt && rt.ok) return rt;
+    }
+    return null;
+  }
 
   async function invokeHttpProxy(url, options) {
     const opts = options || {};
@@ -427,7 +476,7 @@
     } else if (opts.body !== undefined && opts.body !== null) {
       if (typeof opts.body === 'string') {
         bodyStr = opts.body;
-      } else if (opts.body instanceof Uint8Array) {
+      } else if (isByteArray(opts.body)) {
         bodyStr = bufToString(opts.body, 'utf8');
       } else {
         bodyStr = JSON.stringify(opts.body);
@@ -496,13 +545,30 @@
 
   window.AriaLxRuntime = {
     async loadScript(id, scriptText) {
-      this.unload();
+      this.unloadAll();
+      return await this.loadSource(id, scriptText);
+    },
+
+    async loadSource(id, scriptText) {
+      this.unloadSource(id);
       const meta = parseMeta(scriptText);
       const handlers = {};
       let resolveInit;
       let initResolved = false;
       let updateAlert = null;
-      let runtimeRef = null;
+      const sandbox = createSandboxIframe(id);
+      const sandboxWin = sandbox.win;
+
+      const runtimeEntry = {
+        id,
+        info: meta,
+        sources: {},
+        handlers,
+        ok: false,
+        updateAlert: null,
+        iframe: sandbox.iframe,
+        disposed: false,
+      };
 
       const initPromise = new Promise((resolve) => {
         resolveInit = (payload) => {
@@ -543,11 +609,12 @@
           return Promise.resolve();
         },
         send(eventName, data) {
+          if (runtimeEntry.disposed) return Promise.resolve();
           if (eventName === EVENT_NAMES.inited) {
             const payload = data || {};
-            if (runtimeRef && activeRuntime === runtimeRef && payload.sources) {
-              runtimeRef.sources = payload.sources;
-              runtimeRef.ok = Boolean(
+            if (payload.sources) {
+              runtimeEntry.sources = payload.sources;
+              runtimeEntry.ok = Boolean(
                 typeof handlers[EVENT_NAMES.request] === 'function' &&
                 Object.keys(payload.sources).length > 0
               );
@@ -559,10 +626,8 @@
               updateUrl: String((data && data.updateUrl) || ''),
             };
             updateAlert = alertObj;
-            if (runtimeRef && activeRuntime === runtimeRef) {
-              runtimeRef.updateAlert = alertObj;
-            }
-            console.info('[LX updateAlert]', alertObj);
+            runtimeEntry.updateAlert = alertObj;
+            console.info(`[LX updateAlert:${id}]`, alertObj);
           }
           return Promise.resolve();
         },
@@ -576,12 +641,12 @@
           let cancelled = false;
           invokeHttpProxy(url, opts)
             .then((resp) => {
-              if (!cancelled && typeof cb === 'function') {
+              if (!cancelled && !runtimeEntry.disposed && typeof cb === 'function') {
                 try { cb(null, resp, resp.body); } catch (cbErr) { console.warn('[LX request cb error]', cbErr); }
               }
             })
             .catch((err) => {
-              if (!cancelled && typeof cb === 'function') {
+              if (!cancelled && !runtimeEntry.disposed && typeof cb === 'function') {
                 try { cb(err instanceof Error ? err : new Error(String(err)), null, null); } catch (cbErr) { console.warn('[LX request err cb error]', cbErr); }
               }
             });
@@ -589,16 +654,22 @@
         },
       };
 
-      const prevLx = window.lx;
-      window.lx = lx;
+      const isMainWindow = sandboxWin === window;
+      const prevLx = isMainWindow ? window.lx : undefined;
+      sandboxWin.lx = lx;
       try {
         // Do NOT force "use strict": real LX Music runs scripts in a non-strict VM context,
         // and many third-party scripts assign undeclared variables (e.g. `checksum = 0`).
-        const runner = new Function('lx', 'globalThis', scriptText);
-        runner(lx, window);
+        const FnCtor = sandboxWin.Function || Function;
+        const runner = new FnCtor('lx', 'globalThis', scriptText);
+        runner(lx, sandboxWin);
       } catch (err) {
-        if (prevLx === undefined) delete window.lx;
-        else window.lx = prevLx;
+        if (isMainWindow) {
+          if (prevLx === undefined) delete window.lx;
+          else window.lx = prevLx;
+        }
+        runtimeEntry.disposed = true;
+        destroySandbox(runtimeEntry);
         return {
           id,
           info: meta,
@@ -631,18 +702,19 @@
         }
       }
 
-      runtimeRef = {
-        id,
-        info: meta,
-        sources,
-        handlers,
-        ok,
-        updateAlert,
-      };
-      activeRuntime = ok ? runtimeRef : null;
-      if (!ok) {
-        if (prevLx === undefined) delete window.lx;
-        else window.lx = prevLx;
+      runtimeEntry.sources = sources;
+      runtimeEntry.ok = ok;
+      runtimeEntry.updateAlert = updateAlert;
+
+      if (ok) {
+        runtimes.set(id, runtimeEntry);
+      } else {
+        if (isMainWindow) {
+          if (prevLx === undefined) delete window.lx;
+          else window.lx = prevLx;
+        }
+        runtimeEntry.disposed = true;
+        destroySandbox(runtimeEntry);
       }
 
       return {
@@ -655,19 +727,26 @@
       };
     },
 
-    getSources() {
-      return activeRuntime ? activeRuntime.sources : {};
+    getSources(sourceId) {
+      const rt = getTargetRuntime(sourceId);
+      return rt ? rt.sources : {};
     },
 
-    getInfo() {
-      return activeRuntime ? activeRuntime.info : null;
+    getInfo(sourceId) {
+      const rt = getTargetRuntime(sourceId);
+      return rt ? rt.info : null;
     },
 
-    async requestMusicUrl(source, track, quality = '320k') {
-      if (!activeRuntime || !activeRuntime.handlers[EVENT_NAMES.request]) {
-        throw new Error('No active LX custom source loaded');
+    getLoadedIds() {
+      return Array.from(runtimes.keys());
+    },
+
+    async requestMusicUrl(source, track, quality = '320k', sourceId = null) {
+      const rt = getTargetRuntime(sourceId);
+      if (!rt || !rt.handlers[EVENT_NAMES.request]) {
+        throw new Error(sourceId ? `LX custom source '${sourceId}' is not loaded` : 'No active LX custom source loaded');
       }
-      const handler = activeRuntime.handlers[EVENT_NAMES.request];
+      const handler = rt.handlers[EVENT_NAMES.request];
 
       // Determine ordered candidate quality tiers (auto-downgrade if higher quality fails or isn't supported)
       const qLower = String(quality || '320k').toLowerCase();
@@ -680,7 +759,7 @@
         candidateQualities = ['128k'];
       }
 
-      const srcConfig = activeRuntime.sources && activeRuntime.sources[source];
+      const srcConfig = rt.sources && rt.sources[source];
       const declaredQualities = srcConfig && Array.isArray(srcConfig.qualitys) && srcConfig.qualitys.length > 0
         ? srcConfig.qualitys
         : null;
@@ -724,11 +803,12 @@
       throw lastErr || new Error('LX source returned invalid musicUrl');
     },
 
-    async requestLyric(source, track) {
-      if (!activeRuntime || !activeRuntime.handlers[EVENT_NAMES.request]) {
-        throw new Error('No active LX custom source loaded');
+    async requestLyric(source, track, sourceId = null) {
+      const rt = getTargetRuntime(sourceId);
+      if (!rt || !rt.handlers[EVENT_NAMES.request]) {
+        throw new Error(sourceId ? `LX custom source '${sourceId}' is not loaded` : 'No active LX custom source loaded');
       }
-      const handler = activeRuntime.handlers[EVENT_NAMES.request];
+      const handler = rt.handlers[EVENT_NAMES.request];
       const musicInfo = buildLxMusicInfo(source, track, '128k');
       const res = await Promise.race([
         Promise.resolve(
@@ -743,14 +823,45 @@
         ),
         new Promise((_, reject) => setTimeout(() => reject(new Error('LX lyric timeout')), 8000)),
       ]);
-      return res || null;
+      if (!res || typeof res !== 'object') return null;
+      const lyric = typeof res.lyric === 'string'
+        ? res.lyric
+        : (typeof res.lrc === 'string' ? res.lrc : '');
+      const rawT = typeof res.tlyric === 'string'
+        ? res.tlyric
+        : (typeof res.tlrc === 'string' ? res.tlrc : '');
+      const rawR = typeof res.rlyric === 'string'
+        ? res.rlyric
+        : (typeof res.rlrc === 'string' ? res.rlrc : '');
+      return {
+        lyric,
+        tlyric: rawT.trim() ? rawT : null,
+        rlyric: rawR.trim() ? rawR : null,
+      };
     },
 
-    unload() {
-      activeRuntime = null;
+    unloadSource(id) {
+      const existing = runtimes.get(id);
+      if (existing) {
+        existing.disposed = true;
+        destroySandbox(existing);
+        runtimes.delete(id);
+      }
+    },
+
+    unloadAll() {
+      for (const rt of runtimes.values()) {
+        rt.disposed = true;
+        destroySandbox(rt);
+      }
+      runtimes.clear();
       if (typeof window !== 'undefined' && 'lx' in window) {
         try { delete window.lx; } catch (_) { window.lx = undefined; }
       }
+    },
+
+    unload() {
+      this.unloadAll();
     },
   };
 })();

@@ -1,28 +1,24 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod audio_proxy;
-mod cache;
+pub use aria_core::{
+    audio_proxy, backup, cache, http_utils, ipc, local_music, models, sources, storage, updater,
+};
 mod commands;
-mod local_music;
-mod models;
-mod sources;
-mod storage;
-mod updater;
 
-#[cfg(test)]
-mod tests;
-
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 use crate::audio_proxy::AudioProxy;
 use crate::cache::CacheManager;
 use crate::commands::AppState;
+use crate::ipc::{EventEmitter, IpcServer};
+use crate::models::PlayerRuntimeStatus;
 use crate::sources::MusicEngine;
 use crate::storage::Storage;
 
 fn main() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             glass_design_host::capture_backdrop,
             commands::window_minimize,
@@ -45,13 +41,27 @@ fn main() {
             commands::lx_source_import_url,
             commands::lx_source_remove,
             commands::lx_source_set_active,
+            commands::lx_sources_set_active_list,
+            commands::lx_sources_reorder,
+            commands::lx_source_set_primary,
             commands::lx_source_get_script,
             commands::library_load,
             commands::library_toggle_favorite,
             commands::library_create_playlist,
+            commands::library_rename_playlist,
+            commands::library_update_playlist,
+            commands::library_duplicate_playlist,
+            commands::library_reorder_playlists,
             commands::library_delete_playlist,
             commands::library_add_to_playlist,
+            commands::library_add_tracks_to_playlist,
             commands::library_remove_from_playlist,
+            commands::library_remove_tracks_from_playlist,
+            commands::library_clear_playlist,
+            commands::library_dedup_playlist,
+            commands::library_sort_playlist,
+            commands::library_move_playlist_track,
+            commands::library_replace_track,
             commands::library_record_history,
             commands::library_clear_history,
             commands::settings_save,
@@ -75,6 +85,18 @@ fn main() {
             commands::update_check,
             commands::update_download_and_install,
             commands::update_open_url,
+            commands::backup_default_export_path,
+            commands::backup_export_json,
+            commands::backup_export_to_file,
+            commands::backup_inspect_json,
+            commands::backup_inspect_file,
+            commands::backup_import_json,
+            commands::backup_import_file,
+            commands::webdav_test,
+            commands::webdav_upload,
+            commands::webdav_inspect,
+            commands::webdav_download,
+            commands::player_report_status,
         ])
         .setup(|app| {
             // Disable WDA_EXCLUDEFROMCAPTURE so the window is visible (not blacked out)
@@ -90,6 +112,7 @@ fn main() {
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
             let cache = CacheManager::new(storage.base_dir())
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            cache.set_protected_library_keys(storage.protected_library_track_keys());
             let audio_proxy = tauri::async_runtime::block_on(AudioProxy::start())
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
             let music_engine = MusicEngine::new()
@@ -101,6 +124,21 @@ fn main() {
                 .timeout(Duration::from_secs(20))
                 .build()
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            let player_status = Arc::new(RwLock::new(PlayerRuntimeStatus::default()));
+
+            let app_handle = app.handle().clone();
+            let emitter: EventEmitter = Arc::new(move |event_name: &str, payload: serde_json::Value| {
+                let _ = app_handle.emit(event_name, payload);
+            });
+            if let Ok(ipc_server) = tauri::async_runtime::block_on(IpcServer::start(
+                storage.clone(),
+                cache.clone(),
+                music_engine.clone(),
+                player_status.clone(),
+                emitter,
+            )) {
+                app.manage(ipc_server);
+            }
 
             app.manage(AppState {
                 storage,
@@ -108,9 +146,18 @@ fn main() {
                 audio_proxy,
                 music_engine,
                 http_client,
+                player_status,
             });
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("Failed to launch Aria");
+        .build(tauri::generate_context!())
+        .expect("Failed to build Aria");
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            if let Some(ipc_server) = app_handle.try_state::<IpcServer>() {
+                ipc_server.cleanup();
+            }
+        }
+    });
 }

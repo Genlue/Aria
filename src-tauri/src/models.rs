@@ -98,6 +98,14 @@ pub struct UserPlaylist {
     pub name: String,
     pub created_at: u64,
     #[serde(default)]
+    pub updated_at: u64,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub cover_url: Option<String>,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
     pub tracks: Vec<Track>,
 }
 
@@ -120,6 +128,10 @@ pub struct AppSettings {
     pub local_folders: Vec<String>,
     #[serde(default)]
     pub active_lx_source_id: Option<String>,
+    #[serde(default)]
+    pub active_lx_source_ids: Option<Vec<String>>,
+    #[serde(default = "default_true")]
+    pub protect_favorite_cache: bool,
     #[serde(default = "default_true")]
     pub cache_enabled: bool,
     #[serde(default = "default_cache_max_mb")]
@@ -142,6 +154,32 @@ pub struct AppSettings {
     pub lyric_blur_strength: f64,
     #[serde(default = "default_lyric_align")]
     pub lyric_align: String,
+    #[serde(default)]
+    pub lyric_anchor_offset: f64,
+    #[serde(default = "default_lyric_active_scale")]
+    pub lyric_active_scale: f64,
+    #[serde(default = "default_lyric_dim_strength")]
+    pub lyric_dim_strength: f64,
+    #[serde(default = "default_nav_bg_style")]
+    pub nav_bg_style: String,
+    #[serde(default = "default_true")]
+    pub np_bg_flow: bool,
+    #[serde(default = "default_np_bg_effect")]
+    pub np_bg_effect: String,
+    #[serde(default = "default_np_bg_intensity")]
+    pub np_bg_intensity: f64,
+    #[serde(default = "default_np_bg_speed")]
+    pub np_bg_speed: f64,
+    #[serde(default = "default_webdav_url")]
+    pub webdav_url: String,
+    #[serde(default)]
+    pub webdav_username: String,
+    #[serde(default)]
+    pub webdav_password: String,
+    #[serde(default = "default_webdav_remote_path")]
+    pub webdav_remote_path: String,
+    #[serde(default)]
+    pub webdav_last_sync_at: Option<u64>,
 }
 
 fn default_source() -> String {
@@ -200,6 +238,38 @@ fn default_lyric_align() -> String {
     "left".to_string()
 }
 
+fn default_lyric_active_scale() -> f64 {
+    1.08
+}
+
+fn default_lyric_dim_strength() -> f64 {
+    1.0
+}
+
+fn default_nav_bg_style() -> String {
+    "accent".to_string()
+}
+
+fn default_np_bg_effect() -> String {
+    "fluid".to_string()
+}
+
+fn default_np_bg_intensity() -> f64 {
+    1.0
+}
+
+fn default_np_bg_speed() -> f64 {
+    1.0
+}
+
+fn default_webdav_url() -> String {
+    "https://dav.jianguoyun.com/dav/".to_string()
+}
+
+fn default_webdav_remote_path() -> String {
+    "Aria/aria-backup.json".to_string()
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -211,6 +281,8 @@ impl Default for AppSettings {
             download_dir: String::new(),
             local_folders: Vec::new(),
             active_lx_source_id: None,
+            active_lx_source_ids: None,
+            protect_favorite_cache: true,
             cache_enabled: true,
             cache_max_mb: default_cache_max_mb(),
             prefetch_next: true,
@@ -222,6 +294,31 @@ impl Default for AppSettings {
             lyric_line_gap: default_lyric_line_gap(),
             lyric_blur_strength: default_lyric_blur_strength(),
             lyric_align: default_lyric_align(),
+            lyric_anchor_offset: 0.0,
+            lyric_active_scale: default_lyric_active_scale(),
+            lyric_dim_strength: default_lyric_dim_strength(),
+            nav_bg_style: default_nav_bg_style(),
+            np_bg_flow: true,
+            np_bg_effect: default_np_bg_effect(),
+            np_bg_intensity: default_np_bg_intensity(),
+            np_bg_speed: default_np_bg_speed(),
+            webdav_url: default_webdav_url(),
+            webdav_username: String::new(),
+            webdav_password: String::new(),
+            webdav_remote_path: default_webdav_remote_path(),
+            webdav_last_sync_at: None,
+        }
+    }
+}
+
+impl AppSettings {
+    /// Returns the effective ordered list of active LX custom source IDs,
+    /// preserving backwards compatibility with legacy `active_lx_source_id`.
+    pub fn effective_lx_source_ids(&self) -> Vec<String> {
+        if let Some(ref ids) = self.active_lx_source_ids {
+            ids.clone()
+        } else {
+            self.active_lx_source_id.iter().cloned().collect()
         }
     }
 }
@@ -359,4 +456,216 @@ pub struct UpdateInfo {
     pub download_url: Option<String>,
     #[serde(default)]
     pub asset_size: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupScopeSelection {
+    #[serde(default = "default_true")]
+    pub sources: bool,
+    #[serde(default = "default_true")]
+    pub settings: bool,
+    #[serde(default = "default_true")]
+    pub playlists: bool,
+    #[serde(default = "default_true")]
+    pub favorites: bool,
+}
+
+impl Default for BackupScopeSelection {
+    fn default() -> Self {
+        Self {
+            sources: true,
+            settings: true,
+            playlists: true,
+            favorites: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum BackupImportMode {
+    #[default]
+    Merge,
+    Replace,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupLxSourceItem {
+    pub meta: LxSourceMeta,
+    pub script: String,
+    #[serde(default)]
+    pub is_primary: bool,
+    #[serde(default)]
+    pub active_order: Option<usize>,
+}
+
+fn default_backup_format() -> String {
+    "aria-backup".to_string()
+}
+
+fn default_backup_version() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupBundle {
+    #[serde(default = "default_backup_format")]
+    pub format: String,
+    #[serde(default = "default_backup_version")]
+    pub version: u32,
+    #[serde(default)]
+    pub exported_at: u64,
+    #[serde(default)]
+    pub app_version: String,
+    #[serde(default)]
+    pub scopes: Vec<String>,
+    #[serde(default)]
+    pub lx_sources: Option<Vec<BackupLxSourceItem>>,
+    #[serde(default)]
+    pub active_lx_source_ids: Option<Vec<String>>,
+    #[serde(default)]
+    pub settings: Option<AppSettings>,
+    #[serde(default)]
+    pub playlists: Option<Vec<UserPlaylist>>,
+    #[serde(default)]
+    pub favorites: Option<Vec<Track>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupInspectResult {
+    pub format: String,
+    pub version: u32,
+    pub exported_at: u64,
+    pub app_version: String,
+    pub has_sources: bool,
+    pub sources_count: usize,
+    pub has_settings: bool,
+    pub has_playlists: bool,
+    pub playlists_count: usize,
+    pub playlist_tracks_count: usize,
+    pub has_favorites: bool,
+    pub favorites_count: usize,
+    pub has_webdav_credentials: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupApplySummary {
+    pub imported_sources: usize,
+    pub total_sources: usize,
+    pub applied_settings: bool,
+    pub imported_playlists: usize,
+    pub total_playlists: usize,
+    pub imported_favorites: usize,
+    pub total_favorites: usize,
+    pub library: LibraryState,
+    pub lx_sources: Vec<LxSourceMeta>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WebDavConfig {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default)]
+    pub remote_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WebDavTestResult {
+    pub ok: bool,
+    pub message: String,
+    pub remote_exists: bool,
+    #[serde(default)]
+    pub remote_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WebDavUploadResult {
+    pub synced_at: u64,
+    pub bytes_uploaded: usize,
+    pub inspect: BackupInspectResult,
+    pub settings: AppSettings,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WebDavDownloadResult {
+    pub synced_at: u64,
+    pub summary: BackupApplySummary,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistOverview {
+    pub id: String,
+    pub name: String,
+    pub created_at: u64,
+    pub track_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LibrarySummary {
+    pub favorites_count: usize,
+    pub playlists: Vec<PlaylistOverview>,
+    pub history_count: usize,
+    pub local_folders: Vec<String>,
+    pub active_lx_source_ids: Vec<String>,
+    pub lx_sources_count: usize,
+    pub data_dir: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyMoveResult {
+    pub from: String,
+    pub to: String,
+    pub moved: bool,
+    pub copied: usize,
+    pub skipped: usize,
+    pub removed_from_source: usize,
+    pub to_total: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryTrackMatch {
+    pub location: String,
+    #[serde(default)]
+    pub playlist_id: Option<String>,
+    #[serde(default)]
+    pub playlist_name: Option<String>,
+    pub track: Track,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerRuntimeStatus {
+    #[serde(default)]
+    pub playing: bool,
+    #[serde(default)]
+    pub current_track: Option<Track>,
+    #[serde(default)]
+    pub position_ms: u64,
+    #[serde(default)]
+    pub duration_ms: u64,
+    #[serde(default)]
+    pub queue_length: usize,
+    #[serde(default)]
+    pub queue_index: Option<usize>,
+    #[serde(default)]
+    pub play_mode: String,
+    #[serde(default)]
+    pub updated_at: u64,
 }

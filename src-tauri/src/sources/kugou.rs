@@ -1,7 +1,9 @@
 use std::collections::HashMap;
+use std::io::Read;
 use std::time::Duration;
 
 use base64::Engine as _;
+use flate2::read::ZlibDecoder;
 use md5::{Digest, Md5};
 use serde_json::Value;
 
@@ -488,6 +490,32 @@ impl MusicProvider for KugouProvider {
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| "Missing lyric accesskey".to_string())?;
 
+            // 1. Prefer KRC format (contains synced translations + romanization in `[language:...]`)
+            let krc_url = format!(
+                "http://lyrics.kugou.com/download?ver=1&client=pc&id={}&accesskey={}&fmt=krc&charset=utf8",
+                urlencoding::encode(&cid),
+                urlencoding::encode(accesskey)
+            );
+            if let Ok(resp) = self
+                .client
+                .get(&krc_url)
+                .header("User-Agent", "Mozilla/5.0")
+                .timeout(Duration::from_secs(6))
+                .send()
+                .await
+            {
+                if let Ok(dl_data) = resp.json::<Value>().await {
+                    if let Some(b64) = dl_data.get("content").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+                        if let Ok(parsed) = decode_krc_to_lyric(b64) {
+                            if !parsed.lyric.trim().is_empty() {
+                                return Ok(parsed);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Fallback to plain LRC
             let dl_url = format!(
                 "http://lyrics.kugou.com/download?ver=1&client=pc&id={}&accesskey={}&fmt=lrc&charset=utf8",
                 urlencoding::encode(&cid),
@@ -512,7 +540,7 @@ impl MusicProvider for KugouProvider {
             let decoded_bytes = base64::engine::general_purpose::STANDARD
                 .decode(b64)
                 .map_err(|e| format!("Kugou lyric base64 decode failed: {e}"))?;
-            let lyric = String::from_utf8_lossy(&decoded_bytes).to_string();
+            let lyric = clean_music_text(&String::from_utf8_lossy(&decoded_bytes));
 
             Ok(LyricData {
                 lyric,
@@ -521,6 +549,154 @@ impl MusicProvider for KugouProvider {
             })
         })
     }
+}
+
+const KRC_KEY: [u8; 16] = [
+    0x40, 0x47, 0x61, 0x77, 0x5e, 0x32, 0x74, 0x47,
+    0x51, 0x36, 0x31, 0x2d, 0xce, 0xd2, 0x6e, 0x69,
+];
+
+fn format_ms_tag(ms: u64) -> String {
+    let total_cs = ms / 10;
+    let mins = total_cs / 6000;
+    let rem_cs = total_cs % 6000;
+    let secs = rem_cs / 100;
+    let cs = rem_cs % 100;
+    format!("[{mins:02}:{secs:02}.{cs:02}]")
+}
+
+fn strip_krc_word_tags(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut in_tag = false;
+    for ch in raw.chars() {
+        if ch == '<' {
+            in_tag = true;
+        } else if ch == '>' {
+            in_tag = false;
+        } else if !in_tag {
+            out.push(ch);
+        }
+    }
+    clean_music_text(out.trim())
+}
+
+pub(crate) fn decode_krc_to_lyric(raw_b64: &str) -> Result<LyricData, String> {
+    let encrypted = base64::engine::general_purpose::STANDARD
+        .decode(raw_b64.trim())
+        .map_err(|e| format!("KRC base64 decode failed: {e}"))?;
+    if encrypted.len() <= 4 || &encrypted[..4] != b"krc1" {
+        return Err("Invalid KRC magic header".to_string());
+    }
+
+    let xored: Vec<u8> = encrypted[4..]
+        .iter()
+        .enumerate()
+        .map(|(i, b)| b ^ KRC_KEY[i % KRC_KEY.len()])
+        .collect();
+
+    let mut decoder = ZlibDecoder::new(xored.as_slice());
+    let mut krc_text = String::new();
+    decoder
+        .read_to_string(&mut krc_text)
+        .map_err(|e| format!("KRC zlib decompress failed: {e}"))?;
+
+    parse_krc_text(&krc_text)
+}
+
+pub(crate) fn parse_krc_text(krc_text: &str) -> Result<LyricData, String> {
+    let mut trans_lines: Vec<String> = Vec::new();
+    let mut roma_lines: Vec<String> = Vec::new();
+    let mut lyric_lines: Vec<(u64, String)> = Vec::new();
+
+    for raw_line in krc_text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("[language:") {
+            if let Some(b64) = rest.strip_suffix(']') {
+                if let Ok(lang_bytes) = base64::engine::general_purpose::STANDARD.decode(b64.trim()) {
+                    if let Ok(lang_val) = serde_json::from_slice::<Value>(&lang_bytes) {
+                        if let Some(arr) = lang_val.get("content").and_then(|v| v.as_array()) {
+                            for item in arr {
+                                let kind = item.get("type").and_then(|v| v.as_i64()).unwrap_or(-1);
+                                let rows = item
+                                    .get("lyricContent")
+                                    .and_then(|v| v.as_array())
+                                    .map(|entries| {
+                                        entries
+                                            .iter()
+                                            .map(|row| {
+                                                row.as_array()
+                                                    .map(|parts| {
+                                                        parts
+                                                            .iter()
+                                                            .filter_map(|p| p.as_str())
+                                                            .collect::<Vec<_>>()
+                                                            .join("")
+                                                    })
+                                                    .unwrap_or_default()
+                                            })
+                                            .collect::<Vec<_>>()
+                                    })
+                                    .unwrap_or_default();
+                                if kind == 1 && trans_lines.is_empty() {
+                                    trans_lines = rows;
+                                } else if kind == 0 && roma_lines.is_empty() {
+                                    roma_lines = rows;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+
+        if let Some(inner) = line.strip_prefix('[') {
+            if let Some((tag, content)) = inner.split_once(']') {
+                if let Some((start_str, _dur_str)) = tag.split_once(',') {
+                    if let Ok(start_ms) = start_str.trim().parse::<u64>() {
+                        let text = strip_krc_word_tags(content);
+                        lyric_lines.push((start_ms, text));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut lrc = String::new();
+    let mut tlrc = String::new();
+    let mut rlrc = String::new();
+    let mut has_trans = false;
+    let mut has_roma = false;
+
+    for (idx, (ms, text)) in lyric_lines.iter().enumerate() {
+        let ts = format_ms_tag(*ms);
+        if !text.trim().is_empty() {
+            lrc.push_str(&format!("{ts}{}\n", text.trim()));
+        }
+        if let Some(t) = trans_lines.get(idx) {
+            let cleaned = clean_music_text(t.trim());
+            if !cleaned.is_empty() && cleaned != "//" {
+                tlrc.push_str(&format!("{ts}{cleaned}\n"));
+                has_trans = true;
+            }
+        }
+        if let Some(r) = roma_lines.get(idx) {
+            let cleaned = clean_music_text(r.trim());
+            if !cleaned.is_empty() && cleaned != "//" {
+                rlrc.push_str(&format!("{ts}{cleaned}\n"));
+                has_roma = true;
+            }
+        }
+    }
+
+    Ok(LyricData {
+        lyric: lrc,
+        tlyric: if has_trans { Some(tlrc) } else { None },
+        rlyric: if has_roma { Some(rlrc) } else { None },
+    })
 }
 
 fn md5_hex(input: &str) -> String {

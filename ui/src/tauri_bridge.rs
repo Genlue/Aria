@@ -7,9 +7,11 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
 use crate::types::{
-    AppSettings, AudioProbeResult, CacheStats, CachedAudioEntry, ChartInfo, DownloadRecord,
-    LibraryState, LxInitResult, LxResolvedUrl, LxSourceMeta, LyricData, PlaylistDetail,
-    PlaylistSummary, SearchResult, StreamInfo, Track, UpdateInfo, UserPlaylist,
+    AppSettings, AudioProbeResult, BackupApplySummary, BackupImportMode, BackupInspectResult,
+    BackupScopeSelection, CacheStats, CachedAudioEntry, ChartInfo, DownloadRecord, LibraryState,
+    LxInitResult, LxResolvedUrl, LxSourceMeta, LyricData, PlayerRuntimeStatus, PlaylistDetail,
+    PlaylistSummary, SearchResult, StreamInfo, Track, UpdateInfo, UserPlaylist, WebDavConfig,
+    WebDavDownloadResult, WebDavTestResult, WebDavUploadResult,
 };
 
 fn global_window() -> Option<web_sys::Window> {
@@ -256,6 +258,7 @@ pub async fn music_get_playlist_tracks(
 struct GetUrlArgs<'a> {
     track: &'a Track,
     quality: Option<&'a str>,
+    skip_cache: Option<bool>,
 }
 
 pub async fn music_find_fallback_candidates(track: &Track) -> Result<Vec<Track>, String> {
@@ -266,7 +269,30 @@ pub async fn music_find_fallback_candidates(track: &Track) -> Result<Vec<Track>,
 }
 
 pub async fn music_get_url(track: &Track, quality: Option<&str>) -> Result<StreamInfo, String> {
-    invoke("music_get_url", &GetUrlArgs { track, quality }).await
+    invoke(
+        "music_get_url",
+        &GetUrlArgs {
+            track,
+            quality,
+            skip_cache: None,
+        },
+    )
+    .await
+}
+
+pub async fn music_get_url_uncached(
+    track: &Track,
+    quality: Option<&str>,
+) -> Result<StreamInfo, String> {
+    invoke(
+        "music_get_url",
+        &GetUrlArgs {
+            track,
+            quality,
+            skip_cache: Some(true),
+        },
+    )
+    .await
 }
 
 #[derive(Serialize)]
@@ -351,7 +377,15 @@ pub async fn cache_lookup_audio(
     if !has_tauri() {
         return Ok(None);
     }
-    invoke("cache_lookup_audio", &GetUrlArgs { track, quality }).await
+    invoke(
+        "cache_lookup_audio",
+        &GetUrlArgs {
+            track,
+            quality,
+            skip_cache: None,
+        },
+    )
+    .await
 }
 
 pub async fn cache_lookup_lyric(track: &Track) -> Result<Option<LyricData>, String> {
@@ -449,13 +483,21 @@ pub async fn cache_remove_entry(cache_key: &str) -> Result<CacheStats, String> {
 #[serde(rename_all = "camelCase")]
 struct ClearCacheArgs<'a> {
     scope: &'a str,
+    preserve_library: Option<bool>,
 }
 
-pub async fn cache_clear(scope: &str) -> Result<CacheStats, String> {
+pub async fn cache_clear(scope: &str, preserve_library: Option<bool>) -> Result<CacheStats, String> {
     if !has_tauri() {
         return Ok(CacheStats::default());
     }
-    invoke("cache_clear", &ClearCacheArgs { scope }).await
+    invoke(
+        "cache_clear",
+        &ClearCacheArgs {
+            scope,
+            preserve_library,
+        },
+    )
+    .await
 }
 
 pub async fn cache_open_dir() -> Result<(), String> {
@@ -549,10 +591,126 @@ pub async fn library_toggle_favorite(track: &Track) -> Result<bool, String> {
 #[serde(rename_all = "camelCase")]
 struct CreatePlaylistArgs<'a> {
     name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cover_url: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pinned: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tracks: Option<&'a [Track]>,
 }
 
+#[allow(dead_code)]
 pub async fn library_create_playlist(name: &str) -> Result<UserPlaylist, String> {
-    invoke("library_create_playlist", &CreatePlaylistArgs { name }).await
+    library_create_playlist_with_meta(name, None, None, false, None).await
+}
+
+pub async fn library_create_playlist_with_meta(
+    name: &str,
+    description: Option<&str>,
+    cover_url: Option<&str>,
+    pinned: bool,
+    tracks: Option<&[Track]>,
+) -> Result<UserPlaylist, String> {
+    invoke(
+        "library_create_playlist",
+        &CreatePlaylistArgs {
+            name,
+            description,
+            cover_url,
+            pinned: Some(pinned),
+            tracks,
+        },
+    )
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RenamePlaylistArgs<'a> {
+    playlist_id: &'a str,
+    new_name: &'a str,
+}
+
+#[allow(dead_code)]
+pub async fn library_rename_playlist(
+    playlist_id: &str,
+    new_name: &str,
+) -> Result<UserPlaylist, String> {
+    invoke(
+        "library_rename_playlist",
+        &RenamePlaylistArgs {
+            playlist_id,
+            new_name,
+        },
+    )
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdatePlaylistArgs<'a> {
+    playlist_id: &'a str,
+    name: &'a str,
+    description: Option<&'a str>,
+    cover_url: Option<&'a str>,
+    pinned: Option<bool>,
+}
+
+pub async fn library_update_playlist(
+    playlist_id: &str,
+    name: &str,
+    description: Option<&str>,
+    cover_url: Option<&str>,
+    pinned: Option<bool>,
+) -> Result<UserPlaylist, String> {
+    invoke(
+        "library_update_playlist",
+        &UpdatePlaylistArgs {
+            playlist_id,
+            name,
+            description,
+            cover_url,
+            pinned,
+        },
+    )
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DuplicatePlaylistArgs<'a> {
+    playlist_id: &'a str,
+    new_name: Option<&'a str>,
+}
+
+pub async fn library_duplicate_playlist(
+    playlist_id: &str,
+    new_name: Option<&str>,
+) -> Result<UserPlaylist, String> {
+    invoke(
+        "library_duplicate_playlist",
+        &DuplicatePlaylistArgs {
+            playlist_id,
+            new_name,
+        },
+    )
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReorderPlaylistsArgs<'a> {
+    ordered_ids: &'a [String],
+}
+
+pub async fn library_reorder_playlists(ordered_ids: &[String]) -> Result<Vec<UserPlaylist>, String> {
+    invoke(
+        "library_reorder_playlists",
+        &ReorderPlaylistsArgs { ordered_ids },
+    )
+    .await
 }
 
 #[derive(Serialize)]
@@ -585,6 +743,27 @@ pub async fn library_add_to_playlist(
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct AddTracksToPlaylistArgs<'a> {
+    playlist_id: &'a str,
+    tracks: &'a [Track],
+}
+
+pub async fn library_add_tracks_to_playlist(
+    playlist_id: &str,
+    tracks: &[Track],
+) -> Result<UserPlaylist, String> {
+    invoke(
+        "library_add_tracks_to_playlist",
+        &AddTracksToPlaylistArgs {
+            playlist_id,
+            tracks,
+        },
+    )
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct RemoveFromPlaylistArgs<'a> {
     playlist_id: &'a str,
     track_id: &'a str,
@@ -602,6 +781,107 @@ pub async fn library_remove_from_playlist(
             playlist_id,
             track_id,
             source: Some(source),
+        },
+    )
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoveTracksFromPlaylistArgs<'a> {
+    playlist_id: &'a str,
+    keys: &'a [String],
+}
+
+pub async fn library_remove_tracks_from_playlist(
+    playlist_id: &str,
+    keys: &[String],
+) -> Result<UserPlaylist, String> {
+    invoke(
+        "library_remove_tracks_from_playlist",
+        &RemoveTracksFromPlaylistArgs { playlist_id, keys },
+    )
+    .await
+}
+
+pub async fn library_clear_playlist(playlist_id: &str) -> Result<UserPlaylist, String> {
+    invoke("library_clear_playlist", &PlaylistIdArgs { playlist_id }).await
+}
+
+pub async fn library_dedup_playlist(playlist_id: &str) -> Result<UserPlaylist, String> {
+    invoke("library_dedup_playlist", &PlaylistIdArgs { playlist_id }).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SortPlaylistArgs<'a> {
+    playlist_id: &'a str,
+    sort_by: &'a str,
+    descending: bool,
+}
+
+pub async fn library_sort_playlist(
+    playlist_id: &str,
+    sort_by: &str,
+    descending: bool,
+) -> Result<UserPlaylist, String> {
+    invoke(
+        "library_sort_playlist",
+        &SortPlaylistArgs {
+            playlist_id,
+            sort_by,
+            descending,
+        },
+    )
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MovePlaylistTrackArgs<'a> {
+    playlist_id: &'a str,
+    track_key: &'a str,
+    direction: &'a str,
+}
+
+pub async fn library_move_playlist_track(
+    playlist_id: &str,
+    track_key: &str,
+    direction: &str,
+) -> Result<UserPlaylist, String> {
+    invoke(
+        "library_move_playlist_track",
+        &MovePlaylistTrackArgs {
+            playlist_id,
+            track_key,
+            direction,
+        },
+    )
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReplaceTrackArgs<'a> {
+    old_id: &'a str,
+    old_source: &'a str,
+    new_track: &'a Track,
+}
+
+pub async fn library_replace_track(
+    old_id: &str,
+    old_source: &str,
+    new_track: &Track,
+) -> Result<LibraryState, String> {
+    if !has_tauri() {
+        return Ok(LibraryState::default());
+    }
+    invoke(
+        "library_replace_track",
+        &ReplaceTrackArgs {
+            old_id,
+            old_source,
+            new_track,
         },
     )
     .await
@@ -741,12 +1021,14 @@ pub async fn lx_source_remove(id: &str) -> Result<bool, String> {
     invoke("lx_source_remove", &IdArgs { id }).await
 }
 
+#[allow(dead_code)]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct OptIdArgs<'a> {
     id: Option<&'a str>,
 }
 
+#[allow(dead_code)]
 pub async fn lx_source_set_active(id: Option<&str>) -> Result<Option<String>, String> {
     if !has_tauri() {
         return Ok(id.map(|s| s.to_string()));
@@ -754,8 +1036,309 @@ pub async fn lx_source_set_active(id: Option<&str>) -> Result<Option<String>, St
     invoke("lx_source_set_active", &OptIdArgs { id }).await
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct IdsArgs<'a> {
+    ids: &'a [String],
+}
+
+pub async fn lx_sources_set_active_list(ids: &[String]) -> Result<Vec<String>, String> {
+    if !has_tauri() {
+        return Ok(ids.to_vec());
+    }
+    invoke("lx_sources_set_active_list", &IdsArgs { ids }).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OrderedIdsArgs<'a> {
+    ordered_ids: &'a [String],
+}
+
+pub async fn lx_sources_reorder(ordered_ids: &[String]) -> Result<Vec<LxSourceMeta>, String> {
+    if !has_tauri() {
+        return Ok(Vec::new());
+    }
+    invoke("lx_sources_reorder", &OrderedIdsArgs { ordered_ids }).await
+}
+
+pub async fn lx_source_set_primary(id: &str) -> Result<Vec<LxSourceMeta>, String> {
+    if !has_tauri() {
+        return Ok(Vec::new());
+    }
+    invoke("lx_source_set_primary", &IdArgs { id }).await
+}
+
 pub async fn lx_source_get_script(id: &str) -> Result<String, String> {
     invoke("lx_source_get_script", &IdArgs { id }).await
+}
+
+/* ---- Backup, Import/Export & WebDAV Sync ---- */
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupExportJsonArgs<'a> {
+    scopes: &'a BackupScopeSelection,
+    include_credentials: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupExportFileArgs<'a> {
+    path: &'a str,
+    scopes: &'a BackupScopeSelection,
+    include_credentials: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupJsonArgs<'a> {
+    json_text: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupPathArgs<'a> {
+    path: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupImportJsonArgs<'a> {
+    json_text: &'a str,
+    scopes: &'a BackupScopeSelection,
+    mode: BackupImportMode,
+    preserve_credentials: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupImportFileArgs<'a> {
+    path: &'a str,
+    scopes: &'a BackupScopeSelection,
+    mode: BackupImportMode,
+    preserve_credentials: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WebDavConfigArgs<'a> {
+    config: &'a WebDavConfig,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WebDavUploadArgs<'a> {
+    config: &'a WebDavConfig,
+    scopes: &'a BackupScopeSelection,
+    include_credentials: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WebDavDownloadArgs<'a> {
+    config: &'a WebDavConfig,
+    scopes: &'a BackupScopeSelection,
+    mode: BackupImportMode,
+    preserve_credentials: bool,
+}
+
+pub async fn backup_default_export_path() -> Result<String, String> {
+    if !has_tauri() {
+        return Ok("aria-backup.json".to_string());
+    }
+    invoke_empty("backup_default_export_path").await
+}
+
+pub async fn backup_export_json(
+    scopes: &BackupScopeSelection,
+    include_credentials: bool,
+) -> Result<String, String> {
+    invoke(
+        "backup_export_json",
+        &BackupExportJsonArgs {
+            scopes,
+            include_credentials,
+        },
+    )
+    .await
+}
+
+pub async fn backup_export_to_file(
+    path: &str,
+    scopes: &BackupScopeSelection,
+    include_credentials: bool,
+) -> Result<BackupInspectResult, String> {
+    invoke(
+        "backup_export_to_file",
+        &BackupExportFileArgs {
+            path,
+            scopes,
+            include_credentials,
+        },
+    )
+    .await
+}
+
+pub async fn backup_inspect_json(json_text: &str) -> Result<BackupInspectResult, String> {
+    invoke("backup_inspect_json", &BackupJsonArgs { json_text }).await
+}
+
+pub async fn backup_inspect_file(path: &str) -> Result<BackupInspectResult, String> {
+    invoke("backup_inspect_file", &BackupPathArgs { path }).await
+}
+
+pub async fn backup_import_json(
+    json_text: &str,
+    scopes: &BackupScopeSelection,
+    mode: BackupImportMode,
+    preserve_credentials: bool,
+) -> Result<BackupApplySummary, String> {
+    invoke(
+        "backup_import_json",
+        &BackupImportJsonArgs {
+            json_text,
+            scopes,
+            mode,
+            preserve_credentials,
+        },
+    )
+    .await
+}
+
+pub async fn backup_import_file(
+    path: &str,
+    scopes: &BackupScopeSelection,
+    mode: BackupImportMode,
+    preserve_credentials: bool,
+) -> Result<BackupApplySummary, String> {
+    invoke(
+        "backup_import_file",
+        &BackupImportFileArgs {
+            path,
+            scopes,
+            mode,
+            preserve_credentials,
+        },
+    )
+    .await
+}
+
+pub async fn webdav_test(config: &WebDavConfig) -> Result<WebDavTestResult, String> {
+    invoke("webdav_test", &WebDavConfigArgs { config }).await
+}
+
+pub async fn webdav_upload(
+    config: &WebDavConfig,
+    scopes: &BackupScopeSelection,
+    include_credentials: bool,
+) -> Result<WebDavUploadResult, String> {
+    invoke(
+        "webdav_upload",
+        &WebDavUploadArgs {
+            config,
+            scopes,
+            include_credentials,
+        },
+    )
+    .await
+}
+
+pub async fn webdav_inspect(config: &WebDavConfig) -> Result<BackupInspectResult, String> {
+    invoke("webdav_inspect", &WebDavConfigArgs { config }).await
+}
+
+pub async fn webdav_download(
+    config: &WebDavConfig,
+    scopes: &BackupScopeSelection,
+    mode: BackupImportMode,
+    preserve_credentials: bool,
+) -> Result<WebDavDownloadResult, String> {
+    invoke(
+        "webdav_download",
+        &WebDavDownloadArgs {
+            config,
+            scopes,
+            mode,
+            preserve_credentials,
+        },
+    )
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PlayerReportStatusArgs<'a> {
+    status: &'a PlayerRuntimeStatus,
+}
+
+pub async fn player_report_status(status: &PlayerRuntimeStatus) -> Result<(), String> {
+    if !has_tauri() {
+        return Ok(());
+    }
+    let _: serde_json::Value = invoke(
+        "player_report_status",
+        &PlayerReportStatusArgs { status },
+    )
+    .await?;
+    Ok(())
+}
+
+pub fn listen_tauri_event<F>(event_name: &str, on_payload: F)
+where
+    F: Fn(JsValue) + 'static,
+{
+    let Some(win) = global_window() else {
+        return;
+    };
+    let Ok(tauri) = Reflect::get(&win, &JsValue::from_str("__TAURI__")) else {
+        return;
+    };
+    if tauri.is_undefined() || tauri.is_null() {
+        return;
+    }
+    let Ok(event_ns) = Reflect::get(&tauri, &JsValue::from_str("event")) else {
+        return;
+    };
+    let Ok(listen_val) = Reflect::get(&event_ns, &JsValue::from_str("listen")) else {
+        return;
+    };
+    let Ok(listen_fn) = listen_val.dyn_into::<Function>() else {
+        return;
+    };
+    let cb = Closure::<dyn FnMut(JsValue)>::new(move |ev: JsValue| {
+        let payload = Reflect::get(&ev, &JsValue::from_str("payload")).unwrap_or(JsValue::NULL);
+        on_payload(payload);
+    });
+    let _ = listen_fn.call2(&event_ns, &JsValue::from_str(event_name), cb.as_ref());
+    cb.forget();
+}
+
+pub fn trigger_json_download(filename: &str, json_text: &str) -> Result<(), String> {
+    let win = global_window().ok_or_else(|| "浏览器窗口不可用".to_string())?;
+    let doc = win.document().ok_or_else(|| "文档对象不可用".to_string())?;
+    let parts = Array::new();
+    parts.push(&JsValue::from_str(json_text));
+    let bag = web_sys::BlobPropertyBag::new();
+    bag.set_type("application/json;charset=utf-8");
+    let blob = web_sys::Blob::new_with_str_sequence_and_options(&parts, &bag)
+        .map_err(js_err_to_string)?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(js_err_to_string)?;
+    let el = doc.create_element("a").map_err(js_err_to_string)?;
+    let anchor: web_sys::HtmlAnchorElement = el
+        .dyn_into()
+        .map_err(|_| "无法创建下载链接元素".to_string())?;
+    anchor.set_href(&url);
+    anchor.set_download(filename);
+    if let Some(body) = doc.body() {
+        let _ = body.append_child(&anchor);
+        anchor.click();
+        let _ = body.remove_child(&anchor);
+    } else {
+        anchor.click();
+    }
+    let _ = web_sys::Url::revoke_object_url(&url);
+    Ok(())
 }
 
 /* ---- window.AriaAudio Bridge ---- */
@@ -931,6 +1514,7 @@ fn lx_obj() -> Option<JsValue> {
     }
 }
 
+#[allow(dead_code)]
 pub async fn lx_runtime_load_script(id: &str, script_text: &str) -> Result<LxInitResult, String> {
     let obj = lx_obj().ok_or_else(|| "AriaLxRuntime unavailable".to_string())?;
     let fn_val = Reflect::get(&obj, &JsValue::from_str("loadScript")).map_err(js_err_to_string)?;
@@ -943,6 +1527,29 @@ pub async fn lx_runtime_load_script(id: &str, script_text: &str) -> Result<LxIni
     serde_wasm_bindgen::from_value(out).map_err(|e| e.to_string())
 }
 
+pub async fn lx_runtime_load_source(id: &str, script_text: &str) -> Result<LxInitResult, String> {
+    let obj = lx_obj().ok_or_else(|| "AriaLxRuntime unavailable".to_string())?;
+    let fn_val = Reflect::get(&obj, &JsValue::from_str("loadSource")).map_err(js_err_to_string)?;
+    let func: Function = fn_val.dyn_into().map_err(js_err_to_string)?;
+    let res = func
+        .call2(&obj, &JsValue::from_str(id), &JsValue::from_str(script_text))
+        .map_err(js_err_to_string)?;
+    let promise: Promise = res.dyn_into().map_err(js_err_to_string)?;
+    let out = JsFuture::from(promise).await.map_err(js_err_to_string)?;
+    serde_wasm_bindgen::from_value(out).map_err(|e| e.to_string())
+}
+
+pub fn lx_runtime_unload_source(id: &str) {
+    if let Some(obj) = lx_obj() {
+        if let Ok(fn_val) = Reflect::get(&obj, &JsValue::from_str("unloadSource")) {
+            if let Ok(func) = fn_val.dyn_into::<Function>() {
+                let _ = func.call1(&obj, &JsValue::from_str(id));
+            }
+        }
+    }
+}
+
+#[allow(dead_code)]
 pub fn lx_runtime_unload() {
     if let Some(obj) = lx_obj() {
         if let Ok(fn_val) = Reflect::get(&obj, &JsValue::from_str("unload")) {
@@ -953,7 +1560,17 @@ pub fn lx_runtime_unload() {
     }
 }
 
+#[allow(dead_code)]
 pub async fn lx_runtime_request_music_url(
+    source: &str,
+    track: &Track,
+    quality: &str,
+) -> Result<LxResolvedUrl, String> {
+    lx_runtime_request_music_url_with(None, source, track, quality).await
+}
+
+pub async fn lx_runtime_request_music_url_with(
+    source_id: Option<&str>,
     source: &str,
     track: &Track,
     quality: &str,
@@ -963,14 +1580,15 @@ pub async fn lx_runtime_request_music_url(
         Reflect::get(&obj, &JsValue::from_str("requestMusicUrl")).map_err(js_err_to_string)?;
     let func: Function = fn_val.dyn_into().map_err(js_err_to_string)?;
     let track_js = to_js_value(track)?;
-    let res = func
-        .call3(
-            &obj,
-            &JsValue::from_str(source),
-            &track_js,
-            &JsValue::from_str(quality),
-        )
-        .map_err(js_err_to_string)?;
+    let args = Array::new();
+    args.push(&JsValue::from_str(source));
+    args.push(&track_js);
+    args.push(&JsValue::from_str(quality));
+    match source_id {
+        Some(sid) => args.push(&JsValue::from_str(sid)),
+        None => args.push(&JsValue::NULL),
+    };
+    let res = func.apply(&obj, &args).map_err(js_err_to_string)?;
     let promise: Promise = res.dyn_into().map_err(js_err_to_string)?;
     let out = JsFuture::from(promise).await.map_err(js_err_to_string)?;
     if let Some(s) = out.as_string() {
@@ -994,15 +1612,29 @@ pub async fn lx_runtime_request_music_url(
     })
 }
 
+#[allow(dead_code)]
 pub async fn lx_runtime_request_lyric(source: &str, track: &Track) -> Result<LyricData, String> {
+    lx_runtime_request_lyric_with(None, source, track).await
+}
+
+pub async fn lx_runtime_request_lyric_with(
+    source_id: Option<&str>,
+    source: &str,
+    track: &Track,
+) -> Result<LyricData, String> {
     let obj = lx_obj().ok_or_else(|| "AriaLxRuntime unavailable".to_string())?;
     let fn_val =
         Reflect::get(&obj, &JsValue::from_str("requestLyric")).map_err(js_err_to_string)?;
     let func: Function = fn_val.dyn_into().map_err(js_err_to_string)?;
     let track_js = to_js_value(track)?;
-    let res = func
-        .call2(&obj, &JsValue::from_str(source), &track_js)
-        .map_err(js_err_to_string)?;
+    let args = Array::new();
+    args.push(&JsValue::from_str(source));
+    args.push(&track_js);
+    match source_id {
+        Some(sid) => args.push(&JsValue::from_str(sid)),
+        None => args.push(&JsValue::NULL),
+    };
+    let res = func.apply(&obj, &args).map_err(js_err_to_string)?;
     let promise: Promise = res.dyn_into().map_err(js_err_to_string)?;
     let out = JsFuture::from(promise).await.map_err(js_err_to_string)?;
     serde_wasm_bindgen::from_value(out).map_err(|e| e.to_string())
