@@ -140,6 +140,14 @@ pub struct AppSettings {
     pub eq_preset: String,
     #[serde(default = "default_eq_bands")]
     pub eq_bands: Vec<f64>,
+    #[serde(default = "default_lyric_font_size")]
+    pub lyric_font_size: f64,
+    #[serde(default = "default_lyric_line_gap")]
+    pub lyric_line_gap: f64,
+    #[serde(default = "default_lyric_blur_strength")]
+    pub lyric_blur_strength: f64,
+    #[serde(default = "default_lyric_align")]
+    pub lyric_align: String,
 }
 
 fn default_source() -> String {
@@ -182,6 +190,22 @@ fn default_eq_bands() -> Vec<f64> {
     vec![0.0; 10]
 }
 
+pub fn default_lyric_font_size() -> f64 {
+    26.0
+}
+
+pub fn default_lyric_line_gap() -> f64 {
+    22.0
+}
+
+pub fn default_lyric_blur_strength() -> f64 {
+    0.85
+}
+
+pub fn default_lyric_align() -> String {
+    "left".to_string()
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -200,6 +224,10 @@ impl Default for AppSettings {
             play_mode: default_play_mode(),
             eq_preset: default_eq_preset(),
             eq_bands: default_eq_bands(),
+            lyric_font_size: default_lyric_font_size(),
+            lyric_line_gap: default_lyric_line_gap(),
+            lyric_blur_strength: default_lyric_blur_strength(),
+            lyric_align: default_lyric_align(),
         }
     }
 }
@@ -323,6 +351,15 @@ pub struct LxInitInfo {
     pub homepage: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LxUpdateAlert {
+    #[serde(default)]
+    pub log: String,
+    #[serde(default)]
+    pub update_url: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct LxInitResult {
@@ -332,6 +369,29 @@ pub struct LxInitResult {
     #[serde(default)]
     pub sources: HashMap<String, serde_json::Value>,
     pub ok: bool,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub update_alert: Option<LxUpdateAlert>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LxResolvedUrl {
+    pub url: String,
+    #[serde(default)]
+    pub quality: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioProbeResult {
+    pub ok: bool,
+    pub status_code: u16,
+    #[serde(default)]
+    pub content_type: String,
+    #[serde(default)]
+    pub total_bytes: u64,
     #[serde(default)]
     pub error: Option<String>,
 }

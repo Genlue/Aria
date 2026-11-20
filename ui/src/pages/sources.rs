@@ -6,7 +6,75 @@ use wasm_bindgen_futures::JsFuture;
 
 use crate::state::PlayerState;
 use crate::tauri_bridge;
-use crate::types::{source_label, Track};
+use crate::types::{format_bytes, source_label, Track};
+
+fn build_probe_track(src: &str) -> Track {
+    match src {
+        "tx" => Track {
+            id: "0039MnYb0qxYhV".to_string(),
+            source: "tx".to_string(),
+            name: "晴天".to_string(),
+            artist: "周杰伦".to_string(),
+            album: "叶惠美".to_string(),
+            duration_ms: 269_000,
+            cover_url: None,
+            qualities: vec!["128k".into(), "320k".into(), "flac".into()],
+            extra: serde_json::json!({
+                "songId": "97773",
+                "songmid": "0039MnYb0qxYhV",
+                "mediaMid": "003Qui1q2u1Zho",
+                "strMediaMid": "003Qui1q2u1Zho",
+                "albumMid": "000MkMni19ClKG",
+            }),
+        },
+        "kg" => Track {
+            id: "b3a52a7a958bf0aed0ebfba2e9a818b7".to_string(),
+            source: "kg".to_string(),
+            name: "晴天".to_string(),
+            artist: "周杰伦".to_string(),
+            album: "叶惠美".to_string(),
+            duration_ms: 269_000,
+            cover_url: None,
+            qualities: vec!["128k".into(), "320k".into(), "flac".into()],
+            extra: serde_json::json!({
+                "hash": "b3a52a7a958bf0aed0ebfba2e9a818b7",
+                "320hash": "1b56126a8a03924f1dd066259c095cbc",
+                "sqhash": "0a69169202de95aaf24a9944ccf0730d",
+                "albumId": "979871",
+                "audioId": "20505418",
+                "albumAudioId": "32100650",
+            }),
+        },
+        "kw" => Track {
+            id: "228908".to_string(),
+            source: "kw".to_string(),
+            name: "晴天".to_string(),
+            artist: "周杰伦".to_string(),
+            album: "叶惠美".to_string(),
+            duration_ms: 269_000,
+            cover_url: None,
+            qualities: vec!["128k".into(), "320k".into(), "flac".into()],
+            extra: serde_json::json!({
+                "songId": "228908",
+                "songmid": "228908",
+            }),
+        },
+        _ => Track {
+            id: "108914".to_string(),
+            source: src.to_string(),
+            name: "江南".to_string(),
+            artist: "林俊杰".to_string(),
+            album: "第二天堂".to_string(),
+            duration_ms: 267_946,
+            cover_url: None,
+            qualities: vec!["128k".into(), "320k".into(), "flac".into()],
+            extra: serde_json::json!({
+                "songId": "108914",
+                "songmid": "108914",
+            }),
+        },
+    }
+}
 
 #[component]
 pub fn SourcesPage() -> impl IntoView {
@@ -15,7 +83,7 @@ pub fn SourcesPage() -> impl IntoView {
     let script_input = RwSignal::new(String::new());
     let importing = RwSignal::new(false);
     let testing = RwSignal::new(false);
-    let test_result = RwSignal::new(Option::<String>::None);
+    let test_result = RwSignal::new(Option::<(Tone, String)>::None);
 
     let reload_sources = move || {
         spawn_local(async move {
@@ -108,88 +176,62 @@ pub fn SourcesPage() -> impl IntoView {
 
     let test_active_source = move || {
         let supported = state.lx_supported_sources.get_untracked();
-        let src = if supported.iter().any(|s| s == "wy") {
-            "wy".to_string()
-        } else {
-            supported.first().cloned().unwrap_or_else(|| "wy".into())
-        };
+        let mut targets: Vec<String> = ["wy", "tx", "kw", "kg"]
+            .into_iter()
+            .filter(|p| supported.iter().any(|s| s == p))
+            .map(str::to_string)
+            .collect();
+        if targets.is_empty() {
+            targets.push(supported.first().cloned().unwrap_or_else(|| "wy".into()));
+        }
         testing.set(true);
         test_result.set(None);
         spawn_local(async move {
-            let probe = match src.as_str() {
-                "tx" => Track {
-                    id: "0039MnYb0qxYhV".to_string(),
-                    source: "tx".to_string(),
-                    name: "晴天".to_string(),
-                    artist: "周杰伦".to_string(),
-                    album: "叶惠美".to_string(),
-                    duration_ms: 269_000,
-                    cover_url: None,
-                    qualities: vec!["128k".into(), "320k".into()],
-                    extra: serde_json::json!({
-                        "songId": "97773",
-                        "songmid": "0039MnYb0qxYhV",
-                        "mediaMid": "003Qui1q2u1Zho",
-                        "strMediaMid": "003Qui1q2u1Zho",
-                        "albumMid": "000MkMni19ClKG",
-                    }),
-                },
-                "kg" => Track {
-                    id: "b3a52a7a958bf0aed0ebfba2e9a818b7".to_string(),
-                    source: "kg".to_string(),
-                    name: "晴天".to_string(),
-                    artist: "周杰伦".to_string(),
-                    album: "叶惠美".to_string(),
-                    duration_ms: 269_000,
-                    cover_url: None,
-                    qualities: vec!["128k".into(), "320k".into()],
-                    extra: serde_json::json!({
-                        "hash": "b3a52a7a958bf0aed0ebfba2e9a818b7",
-                        "320hash": "1b56126a8a03924f1dd066259c095cbc",
-                        "sqhash": "0a69169202de95aaf24a9944ccf0730d",
-                        "albumId": "979871",
-                        "audioId": "20505418",
-                        "albumAudioId": "32100650",
-                    }),
-                },
-                "kw" => Track {
-                    id: "228908".to_string(),
-                    source: "kw".to_string(),
-                    name: "晴天".to_string(),
-                    artist: "周杰伦".to_string(),
-                    album: "叶惠美".to_string(),
-                    duration_ms: 269_000,
-                    cover_url: None,
-                    qualities: vec!["128k".into(), "320k".into()],
-                    extra: serde_json::json!({
-                        "songId": "228908",
-                        "songmid": "228908",
-                    }),
-                },
-                _ => Track {
-                    id: "108914".to_string(),
-                    source: src.clone(),
-                    name: "江南".to_string(),
-                    artist: "林俊杰".to_string(),
-                    album: "第二天堂".to_string(),
-                    duration_ms: 267_946,
-                    cover_url: None,
-                    qualities: vec!["128k".into(), "320k".into()],
-                    extra: serde_json::json!({
-                        "songId": "108914",
-                        "songmid": "108914",
-                    }),
-                },
-            };
-            match tauri_bridge::lx_runtime_request_music_url(&src, &probe, "128k").await {
-                Ok(url) => {
-                    test_result.set(Some(format!("测试成功 ({src})：{url}")));
-                    toast_with("自定义音源测试通过", Tone::Success, None);
+            let mut ok_count = 0usize;
+            let mut parts = Vec::with_capacity(targets.len());
+            for src in &targets {
+                let probe = build_probe_track(src);
+                let label = format!("{}({})", source_label(src), src);
+                match tauri_bridge::lx_runtime_request_music_url(src, &probe, "320k").await {
+                    Ok(resolved) => match tauri_bridge::audio_probe_url(&resolved.url, None).await {
+                        Ok(p) if p.ok => {
+                            ok_count += 1;
+                            let size_str = if p.total_bytes > 0 {
+                                format!(" · {}", format_bytes(p.total_bytes))
+                            } else {
+                                String::new()
+                            };
+                            parts.push(format!("{label}: 可用 ({}{})", resolved.quality, size_str));
+                        }
+                        Ok(p) => {
+                            let reason = p.error.unwrap_or_else(|| format!("HTTP {}", p.status_code));
+                            parts.push(format!("{label}: 链接不可播 ({reason})"));
+                        }
+                        Err(e) => {
+                            parts.push(format!("{label}: 校验失败 ({e})"));
+                        }
+                    },
+                    Err(e) => {
+                        parts.push(format!("{label}: 解析失败 ({e})"));
+                    }
                 }
-                Err(e) => {
-                    test_result.set(Some(format!("测试失败 ({src})：{e}")));
-                    toast_with(format!("测试失败：{e}"), Tone::Warning, None);
-                }
+            }
+            let summary = parts.join(" ｜ ");
+            if ok_count > 0 {
+                let tone = if ok_count == targets.len() {
+                    Tone::Success
+                } else {
+                    Tone::Info
+                };
+                test_result.set(Some((tone, summary)));
+                toast_with(
+                    format!("自定义音源探测完成：{ok_count}/{} 个平台可播放", targets.len()),
+                    Tone::Success,
+                    None,
+                );
+            } else {
+                test_result.set(Some((Tone::Warning, summary)));
+                toast_with("自定义音源全部平台探测失败（将自动回退内置音源）", Tone::Warning, None);
             }
             testing.set(false);
         });
@@ -240,7 +282,10 @@ pub fn SourcesPage() -> impl IntoView {
                                                         label="停用"
                                                         variant=ButtonVariant::Plain
                                                         size=Size::Sm
-                                                        on_click=Callback::new(move |_| state.activate_lx_source(None))
+                                                        on_click=Callback::new(move |_| {
+                                                            test_result.set(None);
+                                                            state.activate_lx_source(None);
+                                                        })
                                                     />
                                                 </Cluster>
                                             </Cluster>
@@ -250,17 +295,44 @@ pub fn SourcesPage() -> impl IntoView {
                                                     <Badge label=format!("{} ({k})", source_label(&k)) variant=BadgeVariant::Neutral />
                                                 }).collect_view()}
                                             </div>
-                                            {test_result.get().map(|msg| view! {
-                                                <InlineMessage tone=Tone::Info title="音源探测结果" description=msg />
+                                            {info.update_alert.filter(|a| !a.log.trim().is_empty()).map(|alert| {
+                                                let desc = if alert.update_url.trim().is_empty() {
+                                                    alert.log
+                                                } else {
+                                                    format!("{}（更新地址：{}）", alert.log, alert.update_url)
+                                                };
+                                                view! {
+                                                    <InlineMessage tone=Tone::Warning title="音源脚本更新提示" description=desc />
+                                                }
+                                            })}
+                                            {test_result.get().map(|(tone, msg)| view! {
+                                                <InlineMessage tone=tone title="多平台音源探测结果" description=msg />
                                             })}
                                         </Stack>
                                     }.into_any()
                                 }
-                                _ => view! {
+                                Some(info) => {
+                                    let mut desc = info
+                                        .error
+                                        .unwrap_or_else(|| "脚本初始化失败或未声明可用平台".to_string());
+                                    if let Some(alert) = info.update_alert {
+                                        if !alert.update_url.trim().is_empty() {
+                                            desc.push_str(&format!("（更新地址：{}）", alert.update_url));
+                                        }
+                                    }
+                                    view! {
+                                        <InlineMessage
+                                            tone=Tone::Warning
+                                            title=format!("音源「{}」未能启用", info.info.name)
+                                            description=desc
+                                        />
+                                    }.into_any()
+                                }
+                                None => view! {
                                     <InlineMessage
                                         tone=Tone::Info
                                         title="当前未激活自定义音源"
-                                        description="导入标准 LX Music v2 自定义音源 .js 脚本后，将优先由自定义音源解析播放链接，失败时自动回退至内置音源引擎。"
+                                        description="导入标准 LX Music v2 自定义音源 .js 脚本后，将优先由自定义音源解析并校验播放链接，失败时自动回退至内置音源引擎。"
                                     />
                                 }.into_any(),
                             }}
@@ -381,7 +453,10 @@ pub fn SourcesPage() -> impl IntoView {
                                                                     label="停用"
                                                                     variant=ButtonVariant::Secondary
                                                                     size=Size::Sm
-                                                                    on_click=Callback::new(move |_| state.activate_lx_source(None))
+                                                                    on_click=Callback::new(move |_| {
+                                                                        test_result.set(None);
+                                                                        state.activate_lx_source(None);
+                                                                    })
                                                                 />
                                                             }.into_any()
                                                         } else {
@@ -390,7 +465,10 @@ pub fn SourcesPage() -> impl IntoView {
                                                                     label="启用"
                                                                     variant=ButtonVariant::Primary
                                                                     size=Size::Sm
-                                                                    on_click=Callback::new(move |_| state.activate_lx_source(Some(id_use.clone())))
+                                                                    on_click=Callback::new(move |_| {
+                                                                        test_result.set(None);
+                                                                        state.activate_lx_source(Some(id_use.clone()));
+                                                                    })
                                                                 />
                                                             }.into_any()
                                                         }}

@@ -7,9 +7,9 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
 use crate::types::{
-    AppSettings, CacheStats, CachedAudioEntry, ChartInfo, DownloadRecord, LibraryState,
-    LxInitResult, LxSourceMeta, LyricData, PlaylistDetail, PlaylistSummary, SearchResult,
-    StreamInfo, Track, UpdateInfo, UserPlaylist,
+    AppSettings, AudioProbeResult, CacheStats, CachedAudioEntry, ChartInfo, DownloadRecord,
+    LibraryState, LxInitResult, LxResolvedUrl, LxSourceMeta, LyricData, PlaylistDetail,
+    PlaylistSummary, SearchResult, StreamInfo, Track, UpdateInfo, UserPlaylist,
 };
 
 fn global_window() -> Option<web_sys::Window> {
@@ -59,8 +59,13 @@ async fn tauri_invoke_raw(cmd: &str, args: JsValue) -> Result<JsValue, String> {
     JsFuture::from(promise).await.map_err(js_err_to_string)
 }
 
+fn to_js_value<T: Serialize + ?Sized>(val: &T) -> Result<JsValue, String> {
+    let serializer = serde_wasm_bindgen::Serializer::new().serialize_maps_as_objects(true);
+    val.serialize(&serializer).map_err(|e| e.to_string())
+}
+
 pub async fn invoke<A: Serialize, R: DeserializeOwned>(cmd: &str, args: &A) -> Result<R, String> {
-    let js_args = serde_wasm_bindgen::to_value(args).map_err(|e| e.to_string())?;
+    let js_args = to_js_value(args)?;
     let res = tauri_invoke_raw(cmd, js_args).await?;
     serde_wasm_bindgen::from_value(res).map_err(|e| format!("Decode '{cmd}' failed: {e}"))
 }
@@ -312,6 +317,29 @@ pub async fn audio_proxy_register(
         },
     )
     .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProbeUrlArgs<'a> {
+    url: &'a str,
+    headers: Option<&'a HashMap<String, String>>,
+}
+
+pub async fn audio_probe_url(
+    url: &str,
+    headers: Option<&HashMap<String, String>>,
+) -> Result<AudioProbeResult, String> {
+    if !has_tauri() {
+        return Ok(AudioProbeResult {
+            ok: url.starts_with("http://") || url.starts_with("https://"),
+            status_code: 200,
+            content_type: "audio/mpeg".to_string(),
+            total_bytes: 0,
+            error: None,
+        });
+    }
+    invoke("audio_probe_url", &ProbeUrlArgs { url, headers }).await
 }
 
 /* ---- Cache & Cleanup Commands ---- */
@@ -768,7 +796,7 @@ pub async fn audio_load_and_play(url: &str, track: &Track) -> Result<(), String>
         album: &track.album,
         cover: track.cover_url.as_deref().unwrap_or(""),
     };
-    let meta_js = serde_wasm_bindgen::to_value(&meta).map_err(|e| e.to_string())?;
+    let meta_js = to_js_value(&meta)?;
     let res = call_audio_method("loadAndPlay", &[JsValue::from_str(url), meta_js])?;
     if let Ok(p) = res.dyn_into::<Promise>() {
         JsFuture::from(p).await.map_err(js_err_to_string)?;
@@ -786,6 +814,10 @@ pub async fn audio_play() -> Result<(), String> {
 
 pub fn audio_pause() {
     let _ = call_audio_method("pause", &[]);
+}
+
+pub fn audio_stop() {
+    let _ = call_audio_method("stop", &[]);
 }
 
 pub fn audio_seek(ms: u64) {
@@ -925,12 +957,12 @@ pub async fn lx_runtime_request_music_url(
     source: &str,
     track: &Track,
     quality: &str,
-) -> Result<String, String> {
+) -> Result<LxResolvedUrl, String> {
     let obj = lx_obj().ok_or_else(|| "AriaLxRuntime unavailable".to_string())?;
     let fn_val =
         Reflect::get(&obj, &JsValue::from_str("requestMusicUrl")).map_err(js_err_to_string)?;
     let func: Function = fn_val.dyn_into().map_err(js_err_to_string)?;
-    let track_js = serde_wasm_bindgen::to_value(track).map_err(|e| e.to_string())?;
+    let track_js = to_js_value(track)?;
     let res = func
         .call3(
             &obj,
@@ -941,8 +973,25 @@ pub async fn lx_runtime_request_music_url(
         .map_err(js_err_to_string)?;
     let promise: Promise = res.dyn_into().map_err(js_err_to_string)?;
     let out = JsFuture::from(promise).await.map_err(js_err_to_string)?;
-    out.as_string()
-        .ok_or_else(|| "LX runtime returned non-string URL".to_string())
+    if let Some(s) = out.as_string() {
+        return Ok(LxResolvedUrl {
+            url: s,
+            quality: quality.to_string(),
+        });
+    }
+    let resolved: LxResolvedUrl = serde_wasm_bindgen::from_value(out)
+        .map_err(|_| "LX runtime returned invalid musicUrl payload".to_string())?;
+    if resolved.url.trim().is_empty() {
+        return Err("LX runtime returned empty URL".to_string());
+    }
+    Ok(LxResolvedUrl {
+        url: resolved.url,
+        quality: if resolved.quality.trim().is_empty() {
+            quality.to_string()
+        } else {
+            resolved.quality
+        },
+    })
 }
 
 pub async fn lx_runtime_request_lyric(source: &str, track: &Track) -> Result<LyricData, String> {
@@ -950,7 +999,7 @@ pub async fn lx_runtime_request_lyric(source: &str, track: &Track) -> Result<Lyr
     let fn_val =
         Reflect::get(&obj, &JsValue::from_str("requestLyric")).map_err(js_err_to_string)?;
     let func: Function = fn_val.dyn_into().map_err(js_err_to_string)?;
-    let track_js = serde_wasm_bindgen::to_value(track).map_err(|e| e.to_string())?;
+    let track_js = to_js_value(track)?;
     let res = func
         .call2(&obj, &JsValue::from_str(source), &track_js)
         .map_err(js_err_to_string)?;

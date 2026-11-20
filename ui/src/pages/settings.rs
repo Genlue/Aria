@@ -4,7 +4,10 @@ use leptos::task::spawn_local;
 
 use crate::state::{normalize_accent_static, PlayerState, ACCENT_PRESETS};
 use crate::tauri_bridge;
-use crate::types::{format_bytes, source_label, CachedAudioEntry};
+use crate::types::{
+    default_lyric_align, default_lyric_blur_strength, default_lyric_font_size,
+    default_lyric_line_gap, format_bytes, source_label, CachedAudioEntry,
+};
 
 #[component]
 pub fn SettingsPage() -> impl IntoView {
@@ -465,6 +468,123 @@ pub fn SettingsPage() -> impl IntoView {
                                 state.apply_settings(next);
                             })
                         />
+                    </Row>
+                    <Row label="歌词字号" hint="调节沉浸播放页歌词主体字号（翻译按比例缩放）">
+                        <div class="aria-settings-slider">
+                            <Slider
+                                value=Signal::derive(move || state.settings.get().lyric_font_size)
+                                min=18.0
+                                max=40.0
+                                step=1.0
+                                label="歌词字号"
+                                on_input=Callback::new(move |v: f64| {
+                                    let clamped = v.clamp(18.0, 40.0).round();
+                                    state.settings.update(|s| s.lyric_font_size = clamped);
+                                })
+                                on_change=Callback::new(move |v: f64| {
+                                    let mut next = state.settings.get_untracked();
+                                    next.lyric_font_size = v.clamp(18.0, 40.0).round();
+                                    state.apply_settings(next);
+                                })
+                            />
+                            <span class="aria-settings-slider__val">
+                                {move || format!("{:.0} px", state.settings.get().lyric_font_size)}
+                            </span>
+                        </div>
+                    </Row>
+                    <Row label="歌词行间距" hint="调节逐行歌词之间的纵向留白">
+                        <div class="aria-settings-slider">
+                            <Slider
+                                value=Signal::derive(move || state.settings.get().lyric_line_gap)
+                                min=8.0
+                                max=44.0
+                                step=2.0
+                                label="歌词行间距"
+                                on_input=Callback::new(move |v: f64| {
+                                    let clamped = v.clamp(8.0, 44.0).round();
+                                    state.settings.update(|s| s.lyric_line_gap = clamped);
+                                })
+                                on_change=Callback::new(move |v: f64| {
+                                    let mut next = state.settings.get_untracked();
+                                    next.lyric_line_gap = v.clamp(8.0, 44.0).round();
+                                    state.apply_settings(next);
+                                })
+                            />
+                            <span class="aria-settings-slider__val">
+                                {move || format!("{:.0} px", state.settings.get().lyric_line_gap)}
+                            </span>
+                        </div>
+                    </Row>
+                    <Row label="远景渐进柔焦" hint="邻近行保持清晰，远离当前句的歌词渐进柔焦（0% 为关闭）">
+                        <div class="aria-settings-slider">
+                            <Slider
+                                value=Signal::derive(move || state.settings.get().lyric_blur_strength)
+                                min=0.0
+                                max=1.5
+                                step=0.05
+                                label="远景渐进柔焦"
+                                on_input=Callback::new(move |v: f64| {
+                                    let clamped = (v.clamp(0.0, 1.5) * 20.0).round() / 20.0;
+                                    state.settings.update(|s| s.lyric_blur_strength = clamped);
+                                })
+                                on_change=Callback::new(move |v: f64| {
+                                    let mut next = state.settings.get_untracked();
+                                    next.lyric_blur_strength = (v.clamp(0.0, 1.5) * 20.0).round() / 20.0;
+                                    state.apply_settings(next);
+                                })
+                            />
+                            <span class="aria-settings-slider__val">
+                                {move || {
+                                    let b = state.settings.get().lyric_blur_strength;
+                                    if b <= 0.01 {
+                                        "关闭".to_string()
+                                    } else {
+                                        format!("{:.0}%", b * 100.0)
+                                    }
+                                }}
+                            </span>
+                        </div>
+                    </Row>
+                    <Row label="歌词对齐方式" hint="沉浸播放页歌词排版对齐与一键重置">
+                        <Cluster>
+                            <Segmented
+                                options=vec![
+                                    SegmentedOption::new("left", "左对齐"),
+                                    SegmentedOption::new("center", "居中"),
+                                ]
+                                value=Signal::derive(move || {
+                                    if state.settings.get().lyric_align == "center" {
+                                        "center".to_string()
+                                    } else {
+                                        "left".to_string()
+                                    }
+                                })
+                                label="歌词对齐方式"
+                                on_change=Callback::new(move |align: String| {
+                                    let mut next = state.settings.get_untracked();
+                                    next.lyric_align = if align == "center" {
+                                        "center".to_string()
+                                    } else {
+                                        "left".to_string()
+                                    };
+                                    state.apply_settings(next);
+                                })
+                            />
+                            <Button
+                                label="恢复默认"
+                                variant=ButtonVariant::Plain
+                                size=Size::Sm
+                                on_click=Callback::new(move |_| {
+                                    let mut next = state.settings.get_untracked();
+                                    next.lyric_font_size = default_lyric_font_size();
+                                    next.lyric_line_gap = default_lyric_line_gap();
+                                    next.lyric_blur_strength = default_lyric_blur_strength();
+                                    next.lyric_align = default_lyric_align();
+                                    state.apply_settings(next);
+                                    toast("已恢复默认歌词样式");
+                                })
+                            />
+                        </Cluster>
                     </Row>
                 </Card>
 

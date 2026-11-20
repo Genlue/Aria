@@ -44,6 +44,8 @@
     if (window.__TAURI__) {
       document.documentElement.dataset.shell = 'host';
     }
+    // 首帧即拦截浏览器/WebView2 默认右键菜单，交由 GlassDesign ContextMenuHost 接管
+    document.addEventListener('contextmenu', (e) => e.preventDefault());
   </script>
   <script src="audio-engine.js"></script>
   <script src="lx-runtime.js"></script>

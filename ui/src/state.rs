@@ -169,8 +169,10 @@ impl PlayerState {
     fn init_audio_listeners(self) {
         tauri_bridge::audio_subscribe(AudioCallbacks {
             on_time_update: Box::new(move |cur, dur| {
-                self.current_ms.set(cur);
-                if dur > 0 {
+                if self.current_ms.get_untracked() != cur {
+                    self.current_ms.set(cur);
+                }
+                if dur > 0 && self.duration_ms.get_untracked() != dur {
                     self.duration_ms.set(dur);
                 }
                 // Zero-allocation binary search directly on Vec<LyricLine>
@@ -526,6 +528,10 @@ impl PlayerState {
         let gen = self.play_generation.get_untracked() + 1;
         self.play_generation.set(gen);
 
+        // Stop previous track synchronously before async URL resolution so old timeupdate
+        // events cannot overwrite current_ms / duration_ms of the newly selected track.
+        tauri_bridge::audio_stop();
+
         self.queue_index.set(Some(idx));
         self.current_track.set(Some(track.clone()));
         self.current_ms.set(0);
@@ -608,6 +614,7 @@ impl PlayerState {
             let mut resolved_quality = quality.clone();
             let mut resolved_source = track.source.clone();
             let mut from_cache = false;
+            let mut from_lx = false;
 
             if track.source != "local" {
                 if let Ok(Some(cached_info)) =
@@ -621,30 +628,38 @@ impl PlayerState {
             }
 
             if resolved_url.is_none() && has_lx && track.source != "local" {
-                // 2a. Try active LX custom source on native track platform
+                // 2a. Try active LX custom source on native track platform and verify stream playability
                 if lx_supports {
-                    if let Ok(raw_url) =
+                    if let Ok(lx_res) =
                         tauri_bridge::lx_runtime_request_music_url(&track.source, &track, &quality)
                             .await
                     {
-                        if let Ok(proxied) = tauri_bridge::audio_proxy_register(
-                            &raw_url,
-                            None,
-                            Some(&track),
-                            Some(&quality),
-                            Some(&track.source),
-                        )
-                        .await
-                        {
-                            resolved_url = Some(proxied);
-                        } else {
-                            resolved_url = Some(raw_url);
+                        let probe_ok = tauri_bridge::audio_probe_url(&lx_res.url, None)
+                            .await
+                            .map(|p| p.ok)
+                            .unwrap_or(false);
+                        if probe_ok {
+                            if let Ok(proxied) = tauri_bridge::audio_proxy_register(
+                                &lx_res.url,
+                                None,
+                                Some(&track),
+                                Some(&lx_res.quality),
+                                Some(&track.source),
+                            )
+                            .await
+                            {
+                                resolved_url = Some(proxied);
+                            } else {
+                                resolved_url = Some(lx_res.url);
+                            }
+                            resolved_quality = lx_res.quality;
+                            resolved_source = track.source.clone();
+                            from_lx = true;
                         }
-                        resolved_source = track.source.clone();
                     }
                 }
 
-                // 2b. If native platform failed or isn't supported by active LX script, try strictly-verified
+                // 2b. If native platform failed or returned an unplayable link, try strictly-verified
                 //     cross-source candidates via the active LX custom source!
                 if resolved_url.is_none() && !supported_lx_list.is_empty() {
                     if let Ok(candidates) = tauri_bridge::music_find_fallback_candidates(&track).await {
@@ -652,27 +667,36 @@ impl PlayerState {
                             if !supported_lx_list.iter().any(|s| s == &cand.source) {
                                 continue;
                             }
-                            if let Ok(raw_url) = tauri_bridge::lx_runtime_request_music_url(
+                            if let Ok(lx_res) = tauri_bridge::lx_runtime_request_music_url(
                                 &cand.source,
                                 &cand,
                                 &quality,
                             )
                             .await
                             {
+                                let probe_ok = tauri_bridge::audio_probe_url(&lx_res.url, None)
+                                    .await
+                                    .map(|p| p.ok)
+                                    .unwrap_or(false);
+                                if !probe_ok {
+                                    continue;
+                                }
                                 if let Ok(proxied) = tauri_bridge::audio_proxy_register(
-                                    &raw_url,
+                                    &lx_res.url,
                                     None,
                                     Some(&track),
-                                    Some(&quality),
+                                    Some(&lx_res.quality),
                                     Some(&cand.source),
                                 )
                                 .await
                                 {
                                     resolved_url = Some(proxied);
                                 } else {
-                                    resolved_url = Some(raw_url);
+                                    resolved_url = Some(lx_res.url);
                                 }
+                                resolved_quality = lx_res.quality;
                                 resolved_source = cand.source.clone();
+                                from_lx = true;
                                 if track.cover_url.is_none() && cand.cover_url.is_some() {
                                     if self.play_generation.get_untracked() == gen {
                                         self.current_track.update(|cur| {
@@ -722,10 +746,13 @@ impl PlayerState {
                 self.active_source_id.set(Some(resolved_source));
                 self.current_is_cached.set(from_cache);
                 if let Err(err) = tauri_bridge::audio_load_and_play(&url, &track).await {
-                    // If a cached file was corrupted/unplayable, invalidate and retry online once
-                    if from_cache && self.play_generation.get_untracked() == gen {
-                        let _ = tauri_bridge::cache_invalidate_track(&track).await;
-                        self.current_is_cached.set(false);
+                    // If a cached file or custom LX source stream failed to decode/play,
+                    // automatically fall back to the built-in music engine once.
+                    if (from_cache || from_lx) && self.play_generation.get_untracked() == gen {
+                        if from_cache {
+                            let _ = tauri_bridge::cache_invalidate_track(&track).await;
+                            self.current_is_cached.set(false);
+                        }
                         if let Ok(info) = tauri_bridge::music_get_url(&track, Some(&quality)).await {
                             let retry_url = if info.proxy_url.is_empty() {
                                 info.url
@@ -733,6 +760,7 @@ impl PlayerState {
                                 info.proxy_url
                             };
                             self.active_quality_label.set(Some(info.quality));
+                            self.active_source_id.set(Some(info.source));
                             if tauri_bridge::audio_load_and_play(&retry_url, &track)
                                 .await
                                 .is_ok()
@@ -808,15 +836,29 @@ impl PlayerState {
             .with_untracked(|info| info.as_ref().is_some_and(|i| i.ok));
 
         spawn_local(async move {
-            let lx_url = if has_lx && lx_supports {
-                tauri_bridge::lx_runtime_request_music_url(&track.source, &track, &quality)
-                    .await
-                    .ok()
-            } else {
-                None
-            };
-            let _ = tauri_bridge::cache_prefetch_track(&track, Some(&quality), lx_url.as_deref())
-                .await;
+            let mut lx_url: Option<String> = None;
+            let mut target_quality = quality.clone();
+            if has_lx && lx_supports {
+                if let Ok(res) =
+                    tauri_bridge::lx_runtime_request_music_url(&track.source, &track, &quality)
+                        .await
+                {
+                    let probe_ok = tauri_bridge::audio_probe_url(&res.url, None)
+                        .await
+                        .map(|p| p.ok)
+                        .unwrap_or(false);
+                    if probe_ok {
+                        lx_url = Some(res.url);
+                        target_quality = res.quality;
+                    }
+                }
+            }
+            let _ = tauri_bridge::cache_prefetch_track(
+                &track,
+                Some(&target_quality),
+                lx_url.as_deref(),
+            )
+            .await;
         });
     }
 
@@ -1023,12 +1065,21 @@ impl PlayerState {
         toast(format!("开始下载：{}", track.name));
         spawn_local(async move {
             let mut lx_stream_url: Option<String> = None;
+            let mut download_quality = q.clone();
             if has_lx && track.source != "local" {
                 if supported_lx.iter().any(|s| s == &track.source) {
-                    lx_stream_url =
-                        tauri_bridge::lx_runtime_request_music_url(&track.source, &track, &q)
+                    if let Ok(res) =
+                        tauri_bridge::lx_runtime_request_music_url(&track.source, &track, &q).await
+                    {
+                        if tauri_bridge::audio_probe_url(&res.url, None)
                             .await
-                            .ok();
+                            .map(|p| p.ok)
+                            .unwrap_or(false)
+                        {
+                            lx_stream_url = Some(res.url);
+                            download_quality = res.quality;
+                        }
+                    }
                 }
                 if lx_stream_url.is_none() && !supported_lx.is_empty() {
                     if let Ok(candidates) = tauri_bridge::music_find_fallback_candidates(&track).await {
@@ -1036,16 +1087,23 @@ impl PlayerState {
                             if !supported_lx.iter().any(|s| s == &cand.source) {
                                 continue;
                             }
-                            if let Ok(u) = tauri_bridge::lx_runtime_request_music_url(&cand.source, &cand, &q).await {
-                                lx_stream_url = Some(u);
-                                break;
+                            if let Ok(res) = tauri_bridge::lx_runtime_request_music_url(&cand.source, &cand, &q).await {
+                                if tauri_bridge::audio_probe_url(&res.url, None)
+                                    .await
+                                    .map(|p| p.ok)
+                                    .unwrap_or(false)
+                                {
+                                    lx_stream_url = Some(res.url);
+                                    download_quality = res.quality;
+                                    break;
+                                }
                             }
                         }
                     }
                 }
             }
 
-            match tauri_bridge::track_download(&track, Some(&q), lx_stream_url.as_deref()).await {
+            match tauri_bridge::track_download(&track, Some(&download_quality), lx_stream_url.as_deref()).await {
                 Ok(rec) => {
                     toast_with(
                         format!("下载完成：{} ({})", rec.track.name, rec.quality),
@@ -1114,15 +1172,19 @@ impl PlayerState {
                                 let keys: Vec<String> = res.sources.keys().cloned().collect();
                                 let ok = res.ok;
                                 let err = res.error.clone();
-                                self.lx_supported_sources.set(keys);
-                                self.lx_active_info.set(Some(res));
                                 if ok {
+                                    self.lx_supported_sources.set(keys);
+                                    self.lx_active_info.set(Some(res));
                                     let _ = tauri_bridge::lx_source_set_active(Some(&source_id))
                                         .await;
                                     self.settings
                                         .update(|s| s.active_lx_source_id = Some(source_id));
                                     toast_with("自定义音源已激活", Tone::Success, None);
                                 } else {
+                                    self.lx_supported_sources.set(Vec::new());
+                                    self.lx_active_info.set(Some(res));
+                                    let _ = tauri_bridge::lx_source_set_active(None).await;
+                                    self.settings.update(|s| s.active_lx_source_id = None);
                                     toast_with(
                                         format!(
                                             "音源加载未就绪：{}",
@@ -1134,6 +1196,10 @@ impl PlayerState {
                                 }
                             }
                             Err(e) => {
+                                self.lx_supported_sources.set(Vec::new());
+                                self.lx_active_info.set(None);
+                                let _ = tauri_bridge::lx_source_set_active(None).await;
+                                self.settings.update(|s| s.active_lx_source_id = None);
                                 toast_with(format!("音源运行失败：{e}"), Tone::Danger, None);
                             }
                         }

@@ -28,6 +28,10 @@
   let currentMuted = false;
   let listeners = {};
   let lastTimeSent = 0;
+  let switching = false;
+  let loadSeq = 0;
+  let seekGuardUntil = 0;
+  let pendingSeekSec = null;
 
   audio.volume = currentVolume;
 
@@ -141,7 +145,9 @@
   installMediaSessionActions();
 
   audio.addEventListener('timeupdate', () => {
+    if (switching || audio.seeking) return;
     const now = performance.now();
+    if (now < seekGuardUntil) return;
     if (now - lastTimeSent < 180) return;
     lastTimeSent = now;
     const cur = Math.round((audio.currentTime || 0) * 1000);
@@ -151,6 +157,37 @@
   });
 
   audio.addEventListener('loadedmetadata', () => {
+    if (switching) return;
+    if (pendingSeekSec !== null) {
+      const target = Number.isFinite(audio.duration) && audio.duration > 0
+        ? Math.min(pendingSeekSec, audio.duration)
+        : pendingSeekSec;
+      pendingSeekSec = null;
+      try { audio.currentTime = target; } catch (_) {}
+    }
+    lastTimeSent = performance.now();
+    const cur = Math.round((audio.currentTime || 0) * 1000);
+    const dur = Number.isFinite(audio.duration) ? Math.round(audio.duration * 1000) : 0;
+    updateMediaSessionPosition();
+    if (listeners.onTimeUpdate) listeners.onTimeUpdate(cur, dur);
+  });
+
+  audio.addEventListener('durationchange', () => {
+    if (switching) return;
+    const dur = Number.isFinite(audio.duration) && audio.duration > 0
+      ? Math.round(audio.duration * 1000)
+      : 0;
+    if (dur > 0) {
+      const cur = Math.round((audio.currentTime || 0) * 1000);
+      updateMediaSessionPosition();
+      if (listeners.onTimeUpdate) listeners.onTimeUpdate(cur, dur);
+    }
+  });
+
+  audio.addEventListener('seeked', () => {
+    if (switching) return;
+    seekGuardUntil = 0;
+    lastTimeSent = performance.now();
     const cur = Math.round((audio.currentTime || 0) * 1000);
     const dur = Number.isFinite(audio.duration) ? Math.round(audio.duration * 1000) : 0;
     updateMediaSessionPosition();
@@ -158,6 +195,7 @@
   });
 
   audio.addEventListener('playing', () => {
+    if (switching) return;
     if ('mediaSession' in navigator) {
       try { navigator.mediaSession.playbackState = 'playing'; } catch (_) {}
     }
@@ -165,6 +203,7 @@
   });
 
   audio.addEventListener('pause', () => {
+    if (switching) return;
     if ('mediaSession' in navigator) {
       try { navigator.mediaSession.playbackState = 'paused'; } catch (_) {}
     }
@@ -172,14 +211,17 @@
   });
 
   audio.addEventListener('waiting', () => {
+    if (switching) return;
     if (listeners.onLoading) listeners.onLoading();
   });
 
   audio.addEventListener('ended', () => {
+    if (switching) return;
     if (listeners.onEnded) listeners.onEnded();
   });
 
   audio.addEventListener('error', () => {
+    if (switching || !audio.getAttribute('src')) return;
     const err = audio.error;
     const msg = err
       ? `Audio error (${err.code}): ${err.message || 'failed to load stream'}`
@@ -188,21 +230,49 @@
   });
 
   window.AriaAudio = {
+    stop() {
+      loadSeq += 1;
+      switching = true;
+      pendingSeekSec = null;
+      seekGuardUntil = 0;
+      lastTimeSent = 0;
+      try { audio.pause(); } catch (_) {}
+      audio.removeAttribute('src');
+      try { audio.load(); } catch (_) {}
+      if ('mediaSession' in navigator) {
+        try { navigator.mediaSession.playbackState = 'none'; } catch (_) {}
+      }
+    },
+
     async loadAndPlay(url, metadata) {
       if (!url) throw new Error('Empty audio URL');
+      const seq = ++loadSeq;
       ensureAudioGraph();
+      switching = true;
+      pendingSeekSec = null;
+      seekGuardUntil = 0;
+      lastTimeSent = 0;
+      try { audio.pause(); } catch (_) {}
       if (listeners.onLoading) listeners.onLoading();
       updateMediaSessionMetadata(metadata);
       audio.src = url;
       audio.volume = currentVolume;
       audio.muted = currentMuted;
       audio.load();
-      await audio.play();
+      switching = false;
+      try {
+        await audio.play();
+      } catch (err) {
+        if (seq !== loadSeq || (err && err.name === 'AbortError')) {
+          return;
+        }
+        throw err;
+      }
     },
 
     async play() {
       ensureAudioGraph();
-      if (audio.src) {
+      if (audio.getAttribute('src')) {
         await audio.play();
       }
     },
@@ -212,17 +282,22 @@
     },
 
     seek(ms) {
-      if (!Number.isFinite(ms)) return;
-      const targetSec = Math.max(0, ms / 1000);
-      if (Number.isFinite(audio.duration) && audio.duration > 0) {
-        audio.currentTime = Math.min(targetSec, audio.duration);
-      } else {
-        audio.currentTime = targetSec;
+      if (!Number.isFinite(ms) || switching || !audio.getAttribute('src')) return;
+      const rawSec = Math.max(0, ms / 1000);
+      const hasDur = Number.isFinite(audio.duration) && audio.duration > 0;
+      const targetSec = hasDur ? Math.min(rawSec, audio.duration) : rawSec;
+      const durMs = hasDur ? Math.round(audio.duration * 1000) : 0;
+      if (audio.readyState === 0) {
+        pendingSeekSec = targetSec;
+        if (listeners.onTimeUpdate) listeners.onTimeUpdate(Math.round(targetSec * 1000), durMs);
+        return;
       }
+      pendingSeekSec = null;
+      seekGuardUntil = performance.now() + 350;
+      lastTimeSent = performance.now();
+      audio.currentTime = targetSec;
       updateMediaSessionPosition();
-      const cur = Math.round((audio.currentTime || 0) * 1000);
-      const dur = Number.isFinite(audio.duration) ? Math.round(audio.duration * 1000) : 0;
-      if (listeners.onTimeUpdate) listeners.onTimeUpdate(cur, dur);
+      if (listeners.onTimeUpdate) listeners.onTimeUpdate(Math.round(targetSec * 1000), durMs);
     },
 
     setVolume(v) {

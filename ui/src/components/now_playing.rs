@@ -7,7 +7,10 @@ use wasm_bindgen::JsCast;
 
 use crate::state::PlayerState;
 use crate::tauri_bridge;
-use crate::types::format_duration;
+use crate::types::{
+    default_lyric_align, default_lyric_blur_strength, default_lyric_font_size,
+    default_lyric_line_gap, format_duration,
+};
 
 /// 抽屉收起动画持续时长（ms），略大于 CSS 的 340ms 退场过渡，确保完全落定后再隐藏。
 const DRAWER_EXIT_MS: i32 = 380;
@@ -55,6 +58,8 @@ pub fn NowPlayingView() -> impl IntoView {
 
     let section_ref = NodeRef::<html::Section>::new();
     let grabber_ref = NodeRef::<html::Button>::new();
+    let cover_wrap_ref = NodeRef::<html::Div>::new();
+    let lyrics_stage_ref = NodeRef::<html::Div>::new();
 
     // 默认采用 Apple Music 标志性的大封面模式，支持一键切换黑胶唱片模式
     let vinyl_mode = RwSignal::new(false);
@@ -64,8 +69,25 @@ pub fn NowPlayingView() -> impl IntoView {
     let show_spectrum = RwSignal::new(true);
     // 右侧时间戳默认展示 Apple Music 风格剩余时长（-mm:ss），点击可切换总时长
     let show_remaining = RwSignal::new(true);
+    // 歌词样式调节气泡开关
+    let lyric_style_open = RwSignal::new(false);
+    // 当前歌词相对歌词容器的垂直锚点比例与上下留白（实时对齐左侧专辑封面中心高度）
+    let lyric_anchor_ratio = RwSignal::new(0.36f64);
+    let lyric_pad_px = RwSignal::new((220.0f64, 380.0f64));
+    let lyric_recenter = RwSignal::new(0u64);
     // 拖拽进度条时的本地预览时间，避免与播放时间回推打架
     let scrubbing_ms = RwSignal::new(Option::<u64>::None);
+
+    // 切歌时立刻清除残留的拖拽预览，避免新歌初始进度条停留在旧歌位置
+    let track_key = Memo::new(move |_| {
+        state
+            .current_track
+            .with(|t| t.as_ref().map(|x| x.key()))
+    });
+    Effect::new(move |_| {
+        let _ = track_key.get();
+        scrubbing_ms.set(None);
+    });
 
     // 抽屉双状态机（完全展开 / 完全收起 + 退场过渡期 + 跟手拖拽态）
     let closing = RwSignal::new(false);
@@ -128,6 +150,74 @@ pub fn NowPlayingView() -> impl IntoView {
     let is_loading = Signal::derive(move || state.loading.get());
     let has_track = Signal::derive(move || state.current_track.with(|t| t.is_some()));
 
+    // 实时测量左侧封面中心与右侧歌词容器的相对高度，让当前歌词精准对齐封面中心线
+    let measure_lyric_anchor = move || {
+        let (Some(cover_el), Some(stage_el)) = (
+            cover_wrap_ref.get_untracked(),
+            lyrics_stage_ref.get_untracked(),
+        ) else {
+            return;
+        };
+        let c_rect = cover_el.get_bounding_client_rect();
+        let s_rect = stage_el.get_bounding_client_rect();
+        if c_rect.height() <= 0.0 || s_rect.height() <= 0.0 {
+            return;
+        }
+        // 窄屏上下堆叠布局时（歌词在封面下方），回落居中对齐（0.45）
+        let stacked = (s_rect.top() - c_rect.bottom()) > -20.0 && c_rect.left() < s_rect.left() + 40.0 && (c_rect.left() - s_rect.left()).abs() < 120.0;
+        let next = if stacked {
+            0.45
+        } else {
+            let cover_center_y = c_rect.top() + c_rect.height() * 0.5;
+            ((cover_center_y - s_rect.top()) / s_rect.height()).clamp(0.22, 0.56)
+        };
+        if (lyric_anchor_ratio.get_untracked() - next).abs() > 0.004 {
+            lyric_anchor_ratio.set(next);
+        }
+        let pad_top = (s_rect.height() * next - 28.0).max(72.0);
+        let pad_bottom = (s_rect.height() * (1.0 - next)).max(220.0);
+        let (prev_top, prev_bot) = lyric_pad_px.get_untracked();
+        if (prev_top - pad_top).abs() > 1.0 || (prev_bot - pad_bottom).abs() > 1.0 {
+            lyric_pad_px.set((pad_top, pad_bottom));
+        }
+    };
+
+    // 抽屉打开、歌词参数变化或布局变化时重测封面中心高度并平滑重新居中
+    Effect::new(move |_| {
+        let open_now = is_open.get();
+        let lyrics_on = show_lyrics.get();
+        let _spec = show_spectrum.get();
+        let _vinyl = vinyl_mode.get();
+        let s = state.settings.get();
+        let _ = (s.lyric_font_size, s.lyric_line_gap, s.lyric_align.len(), s.show_translation);
+        if !open_now {
+            lyric_style_open.set(false);
+            return;
+        }
+        if !lyrics_on {
+            return;
+        }
+        if let Some(win) = web_sys::window() {
+            let cb = Closure::once_into_js(move || {
+                measure_lyric_anchor();
+                lyric_recenter.update(|n| *n = n.wrapping_add(1));
+            });
+            let _ = win.request_animation_frame(cb.as_ref().unchecked_ref());
+        } else {
+            measure_lyric_anchor();
+            lyric_recenter.update(|n| *n = n.wrapping_add(1));
+        }
+    });
+
+    // 窗口缩放时重新测量封面中心高度
+    let resize_listener = window_event_listener(leptos::ev::resize, move |_| {
+        if is_open.get_untracked() && show_lyrics.get_untracked() {
+            measure_lyric_anchor();
+            lyric_recenter.update(|n| *n = n.wrapping_add(1));
+        }
+    });
+    on_cleanup(move || resize_listener.remove());
+
     let cover_src = Signal::derive(move || {
         state
             .current_track
@@ -138,11 +228,26 @@ pub fn NowPlayingView() -> impl IntoView {
     });
 
     let safe_duration = Signal::derive(move || state.duration_ms.get().max(1));
+    let seek_max_ms = Signal::derive(move || safe_duration.get() as f64);
+    let seek_disabled = Signal::derive(move || !has_track.get() || state.duration_ms.get() == 0);
     let shown_ms = Signal::derive(move || {
-        scrubbing_ms
-            .get()
-            .unwrap_or_else(|| state.current_ms.get())
-            .min(state.duration_ms.get().max(scrubbing_ms.get().unwrap_or(0)))
+        let dur = state.duration_ms.get();
+        match scrubbing_ms.get() {
+            Some(ms) => {
+                if dur > 0 {
+                    ms.min(dur)
+                } else {
+                    ms
+                }
+            }
+            None => {
+                if dur > 0 {
+                    state.current_ms.get().min(dur)
+                } else {
+                    0
+                }
+            }
+        }
     });
     let seek_slider_val = Signal::derive(move || shown_ms.get() as f64);
 
@@ -396,7 +501,7 @@ pub fn NowPlayingView() -> impl IntoView {
                 // 悬浮顶栏：保留窗口红绿灯与拖拽区，中央抓握条支持下拉拖拽收起，右侧收拢为一枚液态玻璃胶囊
                 <header
                     class="aria-np-topbar"
-                    data-tauri-drag-region=move || is_open.get().then_some("true")
+                    data-tauri-drag-region=move || is_open.get().then_some("deep")
                 >
                     <div class="aria-np-topbar__left" data-no-drag="true">
                         <TrafficLights
@@ -425,6 +530,7 @@ pub fn NowPlayingView() -> impl IntoView {
                         class="aria-np-grabber"
                         node_ref=grabber_ref
                         data-no-drag="true"
+                        data-tauri-drag-region="false"
                         aria-label="下拉或点击收起沉浸播放"
                         title="下拉或点击收起沉浸播放 (Esc)"
                         on:pointerdown=on_grabber_down
@@ -486,6 +592,169 @@ pub fn NowPlayingView() -> impl IntoView {
                                         />
                                     }
                                 }}
+                                <Popover
+                                    open=Signal::derive(move || lyric_style_open.get())
+                                    placement=PopoverPlacement::BottomEnd
+                                    width=292
+                                    label="歌词显示设置"
+                                    on_close=Callback::new(move |_| lyric_style_open.set(false))
+                                    trigger=Box::new(move || {
+                                        view! {
+                                            {move || {
+                                                let active = lyric_style_open.get();
+                                                view! {
+                                                    <Button
+                                                        label="Aa"
+                                                        variant=if active { ButtonVariant::Tonal } else { ButtonVariant::Plain }
+                                                        size=Size::Sm
+                                                        class="aria-np-trans-btn"
+                                                        on_click=Callback::new(move |_| {
+                                                            lyric_style_open.update(|v| *v = !*v);
+                                                        })
+                                                    />
+                                                }
+                                            }}
+                                        }.into_any()
+                                    })
+                                >
+                                    <div class="aria-np-lyric-popover">
+                                        <div class="aria-np-lyric-popover__head">
+                                            <span class="aria-np-lyric-popover__title">"歌词排版与景深"</span>
+                                            <Button
+                                                label="恢复默认"
+                                                variant=ButtonVariant::Plain
+                                                size=Size::Sm
+                                                on_click=Callback::new(move |_| {
+                                                    let mut next = state.settings.get_untracked();
+                                                    next.lyric_font_size = default_lyric_font_size();
+                                                    next.lyric_line_gap = default_lyric_line_gap();
+                                                    next.lyric_blur_strength = default_lyric_blur_strength();
+                                                    next.lyric_align = default_lyric_align();
+                                                    state.apply_settings(next);
+                                                })
+                                            />
+                                        </div>
+
+                                        <div class="aria-np-lyric-popover__row">
+                                            <div class="aria-np-lyric-popover__meta">
+                                                <span class="aria-np-lyric-popover__label">"歌词字号"</span>
+                                                <span class="aria-np-lyric-popover__val">
+                                                    {move || format!("{:.0} px", state.settings.get().lyric_font_size)}
+                                                </span>
+                                            </div>
+                                            <Slider
+                                                value=Signal::derive(move || state.settings.get().lyric_font_size)
+                                                min=18.0
+                                                max=40.0
+                                                step=1.0
+                                                label="歌词字号"
+                                                on_input=Callback::new(move |v: f64| {
+                                                    let clamped = v.clamp(18.0, 40.0).round();
+                                                    state.settings.update(|s| s.lyric_font_size = clamped);
+                                                })
+                                                on_change=Callback::new(move |v: f64| {
+                                                    let mut next = state.settings.get_untracked();
+                                                    next.lyric_font_size = v.clamp(18.0, 40.0).round();
+                                                    state.apply_settings(next);
+                                                })
+                                            />
+                                        </div>
+
+                                        <div class="aria-np-lyric-popover__row">
+                                            <div class="aria-np-lyric-popover__meta">
+                                                <span class="aria-np-lyric-popover__label">"行间距"</span>
+                                                <span class="aria-np-lyric-popover__val">
+                                                    {move || format!("{:.0} px", state.settings.get().lyric_line_gap)}
+                                                </span>
+                                            </div>
+                                            <Slider
+                                                value=Signal::derive(move || state.settings.get().lyric_line_gap)
+                                                min=8.0
+                                                max=44.0
+                                                step=2.0
+                                                label="歌词行间距"
+                                                on_input=Callback::new(move |v: f64| {
+                                                    let clamped = v.clamp(8.0, 44.0).round();
+                                                    state.settings.update(|s| s.lyric_line_gap = clamped);
+                                                })
+                                                on_change=Callback::new(move |v: f64| {
+                                                    let mut next = state.settings.get_untracked();
+                                                    next.lyric_line_gap = v.clamp(8.0, 44.0).round();
+                                                    state.apply_settings(next);
+                                                })
+                                            />
+                                        </div>
+
+                                        <div class="aria-np-lyric-popover__row">
+                                            <div class="aria-np-lyric-popover__meta">
+                                                <span class="aria-np-lyric-popover__label">"远景柔焦"</span>
+                                                <span class="aria-np-lyric-popover__val">
+                                                    {move || {
+                                                        let b = state.settings.get().lyric_blur_strength;
+                                                        if b <= 0.01 {
+                                                            "关闭".to_string()
+                                                        } else {
+                                                            format!("{:.0}%", b * 100.0)
+                                                        }
+                                                    }}
+                                                </span>
+                                            </div>
+                                            <Slider
+                                                value=Signal::derive(move || state.settings.get().lyric_blur_strength)
+                                                min=0.0
+                                                max=1.5
+                                                step=0.05
+                                                label="远景柔焦强度"
+                                                on_input=Callback::new(move |v: f64| {
+                                                    let clamped = (v.clamp(0.0, 1.5) * 20.0).round() / 20.0;
+                                                    state.settings.update(|s| s.lyric_blur_strength = clamped);
+                                                })
+                                                on_change=Callback::new(move |v: f64| {
+                                                    let mut next = state.settings.get_untracked();
+                                                    next.lyric_blur_strength = (v.clamp(0.0, 1.5) * 20.0).round() / 20.0;
+                                                    state.apply_settings(next);
+                                                })
+                                            />
+                                        </div>
+
+                                        <div class="aria-np-lyric-popover__inline">
+                                            <span class="aria-np-lyric-popover__label">"对齐方式"</span>
+                                            <Segmented
+                                                options=vec![
+                                                    SegmentedOption::new("left", "左对齐"),
+                                                    SegmentedOption::new("center", "居中"),
+                                                ]
+                                                value=Signal::derive(move || {
+                                                    let a = state.settings.get().lyric_align;
+                                                    if a == "center" { "center".to_string() } else { "left".to_string() }
+                                                })
+                                                label="歌词对齐方式"
+                                                on_change=Callback::new(move |align: String| {
+                                                    let mut next = state.settings.get_untracked();
+                                                    next.lyric_align = if align == "center" {
+                                                        "center".to_string()
+                                                    } else {
+                                                        "left".to_string()
+                                                    };
+                                                    state.apply_settings(next);
+                                                })
+                                            />
+                                        </div>
+
+                                        <div class="aria-np-lyric-popover__inline">
+                                            <span class="aria-np-lyric-popover__label">"显示双语翻译"</span>
+                                            <Switch
+                                                checked=Signal::derive(move || state.settings.get().show_translation)
+                                                label="显示双语翻译"
+                                                on_change=Callback::new(move |v: bool| {
+                                                    let mut next = state.settings.get_untracked();
+                                                    next.show_translation = v;
+                                                    state.apply_settings(next);
+                                                })
+                                            />
+                                        </div>
+                                    </div>
+                                </Popover>
                             </Show>
                             {move || {
                                 let spec_on = show_spectrum.get();
@@ -529,6 +798,7 @@ pub fn NowPlayingView() -> impl IntoView {
                         // 1. 英雄级封面舞台（播放微弹放大 / 暂停收敛微缩 + 环境光晕）
                         <div
                             class="aria-np-art-wrap"
+                            node_ref=cover_wrap_ref
                             data-playing=move || if is_playing.get() { "true" } else { "false" }
                             data-vinyl=move || if vinyl_mode.get() { "true" } else { "false" }
                         >
@@ -660,28 +930,25 @@ pub fn NowPlayingView() -> impl IntoView {
                         // 3. Apple Music 风格进度条（调用 GlassDesign Liquid Glass Slider）
                         <div class="aria-np-progress">
                             <div class="aria-np-progress__slider">
-                                {move || {
-                                    let max_ms = safe_duration.get() as f64;
-                                    let disabled = !has_track.get() || state.duration_ms.get() == 0;
-                                    view! {
-                                        <Slider
-                                            value=seek_slider_val
-                                            min=0.0
-                                            max=max_ms
-                                            step=500.0
-                                            label="播放进度"
-                                            disabled=disabled
-                                            on_input=Callback::new(move |val: f64| {
-                                                scrubbing_ms.set(Some(val.max(0.0).round() as u64));
-                                            })
-                                            on_change=Callback::new(move |val: f64| {
-                                                let target = val.max(0.0).round() as u64;
-                                                scrubbing_ms.set(None);
-                                                state.seek_ms(target);
-                                            })
-                                        />
-                                    }
-                                }}
+                                <Slider
+                                    value=seek_slider_val
+                                    min=0.0
+                                    max=seek_max_ms
+                                    step=100.0
+                                    label="播放进度"
+                                    disabled=seek_disabled
+                                    on_input=Callback::new(move |val: f64| {
+                                        scrubbing_ms.set(Some(val.max(0.0).round() as u64));
+                                    })
+                                    on_change=Callback::new(move |val: f64| {
+                                        let target = val.max(0.0).round() as u64;
+                                        scrubbing_ms.set(None);
+                                        state.seek_ms(target);
+                                    })
+                                    on_cancel=Callback::new(move |_| {
+                                        scrubbing_ms.set(None);
+                                    })
+                                />
                             </div>
                             <div class="aria-np-times">
                                 <span class="aria-np-time">{move || format_duration(shown_ms.get())}</span>
@@ -832,13 +1099,35 @@ pub fn NowPlayingView() -> impl IntoView {
                         </Show>
                     </div>
 
-                    // 右侧：Apple Music 风格大字景深滚动歌词（调用 GlassDesign LyricView）
+                    // 右侧：与封面中心齐平的渐进景深非线性滚动歌词（调用 GlassDesign LyricView）
                     <Show when=move || show_lyrics.get()>
-                        <div class="aria-np-lyrics-stage">
+                        <div
+                            class="aria-np-lyrics-stage"
+                            node_ref=lyrics_stage_ref
+                            data-lyric-align=move || {
+                                if state.settings.get().lyric_align == "center" {
+                                    "center"
+                                } else {
+                                    "left"
+                                }
+                            }
+                            style=move || {
+                                let s = state.settings.get();
+                                let fs = s.lyric_font_size.clamp(18.0, 40.0);
+                                let gap = s.lyric_line_gap.clamp(8.0, 44.0);
+                                let blur = s.lyric_blur_strength.clamp(0.0, 1.5);
+                                let (pad_top, pad_bot) = lyric_pad_px.get();
+                                format!(
+                                    "--lyric-fs:{fs:.1}px;--lyric-gap:{gap:.1}px;--lyric-blur-scale:{blur:.2};--lyric-pad-top:{pad_top:.1}px;--lyric-pad-bottom:{pad_bot:.1}px;"
+                                )
+                            }
+                        >
                             <LyricView
                                 lines=Signal::derive(move || state.lyrics.get())
                                 active_index=active_idx_prop
                                 show_translation=show_trans
+                                anchor_ratio=Signal::derive(move || lyric_anchor_ratio.get())
+                                recenter_trigger=Signal::derive(move || lyric_recenter.get())
                                 on_seek=Callback::new(move |ms| state.seek_ms(ms))
                                 empty_text="暂无歌词 · 纯享音乐时光"
                                 class="aria-np-lyrics"

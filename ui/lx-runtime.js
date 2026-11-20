@@ -284,11 +284,25 @@
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   }
 
+  function normalizePlainObject(val) {
+    if (!val || typeof val !== 'object') return {};
+    if (val instanceof Map || Object.prototype.toString.call(val) === '[object Map]') {
+      const out = {};
+      val.forEach((v, k) => {
+        out[String(k)] = (v && typeof v === 'object' && (v instanceof Map || Object.prototype.toString.call(v) === '[object Map]'))
+          ? normalizePlainObject(v)
+          : v;
+      });
+      return out;
+    }
+    return val;
+  }
+
   /**
    * Build an LX Music v2 spec-compliant `musicInfo` object for `wy`, `tx`, `kg`, `kw`, `mg`.
    */
   function buildLxMusicInfo(source, track, quality) {
-    const extra = (track && track.extra && typeof track.extra === 'object') ? track.extra : {};
+    const extra = normalizePlainObject(track && track.extra);
     const hash128 = String(extra.hash || (source === 'kg' ? track.id : '') || '').toLowerCase();
     const hash320 = String(extra['320hash'] || extra.hash320 || '').toLowerCase();
     const hashFlac = String(extra.sqhash || extra.hashFlac || '').toLowerCase();
@@ -296,7 +310,7 @@
 
     let targetHash = hash128;
     const qLower = String(quality || '320k').toLowerCase();
-    if (qLower === 'flac24bit') {
+    if (qLower === 'flac24bit' || qLower === 'hires') {
       targetHash = hashHires || hashFlac || hash320 || hash128;
     } else if (qLower === 'flac') {
       targetHash = hashFlac || hash320 || hash128;
@@ -326,7 +340,7 @@
       } else if (q === 'flac') {
         qHash = hashFlac || hash320 || hash128;
         qSize = sizeFlacStr;
-      } else if (q === 'flac24bit') {
+      } else if (q === 'flac24bit' || q === 'hires') {
         qHash = hashHires || hashFlac || hash320 || hash128;
       }
       const entry = qHash ? { size: qSize, hash: qHash } : { size: qSize };
@@ -342,15 +356,17 @@
     const albumId = String(extra.albumMid || extra.albumId || '');
     const audioId = String(extra.audioId || '');
     const albumAudioId = String(extra.albumAudioId || '');
+    // Only populate `hash` for Kugou (`kg`) or when an explicit hash exists in `extra`.
+    // Setting `hash = track.id` on wy/tx/kw confuses scripts that check `musicInfo.hash ?? musicInfo.songmid`.
+    const hashField = targetHash || (source === 'kg' ? String(track.id || '') : '');
 
-    return {
+    const info = {
       ...extra,
       id: track.id,
       songmid,
       songId,
       strMediaMid,
       media_mid: strMediaMid,
-      hash: targetHash || track.id,
       albumId,
       albummid: albumId,
       album_id: albumId,
@@ -374,13 +390,19 @@
         strMediaMid,
         albumName: track.album || '',
         picUrl: track.coverUrl || '',
-        hash: targetHash || track.id,
+        ...(hashField ? { hash: hashField } : {}),
         qualitys: types,
         _qualitys: _types,
         types,
         _types,
       },
     };
+    if (hashField) {
+      info.hash = hashField;
+    } else {
+      delete info.hash;
+    }
+    return info;
   }
 
   let activeRuntime = null;
@@ -432,7 +454,10 @@
       if (resp.isBase64 && typeof resp.body === 'string') {
         rawBytes = bufFrom(resp.body, 'base64');
       }
-      const respHeaders = resp.headers || {};
+      const respHeaders = { ...(resp.headers || {}) };
+      if (Array.isArray(resp.setCookies) && resp.setCookies.length > 0) {
+        respHeaders['set-cookie'] = resp.setCookies;
+      }
       const ct = respHeaders['content-type'] || respHeaders['Content-Type'] || '';
       if (
         !resp.isBase64 &&
@@ -476,6 +501,8 @@
       const handlers = {};
       let resolveInit;
       let initResolved = false;
+      let updateAlert = null;
+      let runtimeRef = null;
 
       const initPromise = new Promise((resolve) => {
         resolveInit = (payload) => {
@@ -517,9 +544,25 @@
         },
         send(eventName, data) {
           if (eventName === EVENT_NAMES.inited) {
-            resolveInit({ ok: true, data: data || {} });
+            const payload = data || {};
+            if (runtimeRef && activeRuntime === runtimeRef && payload.sources) {
+              runtimeRef.sources = payload.sources;
+              runtimeRef.ok = Boolean(
+                typeof handlers[EVENT_NAMES.request] === 'function' &&
+                Object.keys(payload.sources).length > 0
+              );
+            }
+            resolveInit({ ok: true, data: payload });
           } else if (eventName === EVENT_NAMES.updateAlert) {
-            console.info('[LX updateAlert]', data);
+            const alertObj = {
+              log: String((data && data.log) || ''),
+              updateUrl: String((data && data.updateUrl) || ''),
+            };
+            updateAlert = alertObj;
+            if (runtimeRef && activeRuntime === runtimeRef) {
+              runtimeRef.updateAlert = alertObj;
+            }
+            console.info('[LX updateAlert]', alertObj);
           }
           return Promise.resolve();
         },
@@ -533,10 +576,14 @@
           let cancelled = false;
           invokeHttpProxy(url, opts)
             .then((resp) => {
-              if (!cancelled && typeof cb === 'function') cb(null, resp, resp.body);
+              if (!cancelled && typeof cb === 'function') {
+                try { cb(null, resp, resp.body); } catch (cbErr) { console.warn('[LX request cb error]', cbErr); }
+              }
             })
             .catch((err) => {
-              if (!cancelled && typeof cb === 'function') cb(err instanceof Error ? err : new Error(String(err)), null, null);
+              if (!cancelled && typeof cb === 'function') {
+                try { cb(err instanceof Error ? err : new Error(String(err)), null, null); } catch (cbErr) { console.warn('[LX request err cb error]', cbErr); }
+              }
             });
           return () => { cancelled = true; };
         },
@@ -545,7 +592,9 @@
       const prevLx = window.lx;
       window.lx = lx;
       try {
-        const runner = new Function('lx', 'globalThis', `"use strict";\n${scriptText}`);
+        // Do NOT force "use strict": real LX Music runs scripts in a non-strict VM context,
+        // and many third-party scripts assign undeclared variables (e.g. `checksum = 0`).
+        const runner = new Function('lx', 'globalThis', scriptText);
         runner(lx, window);
       } catch (err) {
         if (prevLx === undefined) delete window.lx;
@@ -556,30 +605,53 @@
           sources: {},
           ok: false,
           error: err && err.message ? err.message : String(err),
+          updateAlert,
         };
       }
 
       const timeoutPromise = new Promise((resolve) =>
-        setTimeout(() => resolve({ ok: Boolean(handlers[EVENT_NAMES.request]), data: { sources: {} } }), 3500)
+        setTimeout(() => resolve({ ok: false, timedOut: true, data: { sources: {} } }), 8000)
       );
       const initResult = await Promise.race([initPromise, timeoutPromise]);
       const sources = (initResult.data && initResult.data.sources) || {};
-      const ok = Boolean(initResult.ok && typeof handlers[EVENT_NAMES.request] === 'function');
+      const hasRequestHandler = typeof handlers[EVENT_NAMES.request] === 'function';
+      const hasSources = Object.keys(sources).length > 0;
+      const ok = Boolean(initResult.ok && hasRequestHandler && hasSources);
 
-      activeRuntime = {
+      let error = null;
+      if (!ok) {
+        if (updateAlert && updateAlert.log) {
+          error = `音源脚本提示更新：${updateAlert.log}`;
+        } else if (!hasRequestHandler) {
+          error = '脚本未注册 lx.on("request", ...) 处理器（可能已停服或需要更新）';
+        } else if (initResult.timedOut) {
+          error = '脚本初始化超时，未返回支持平台列表（音源服务端可能不可达）';
+        } else {
+          error = '脚本未声明任何可用音乐平台';
+        }
+      }
+
+      runtimeRef = {
         id,
         info: meta,
         sources,
         handlers,
         ok,
+        updateAlert,
       };
+      activeRuntime = ok ? runtimeRef : null;
+      if (!ok) {
+        if (prevLx === undefined) delete window.lx;
+        else window.lx = prevLx;
+      }
 
       return {
         id,
         info: meta,
         sources,
         ok,
-        error: ok ? null : 'Script did not register lx.on("request", ...) handler',
+        error,
+        updateAlert,
       };
     },
 
@@ -599,11 +671,11 @@
 
       // Determine ordered candidate quality tiers (auto-downgrade if higher quality fails or isn't supported)
       const qLower = String(quality || '320k').toLowerCase();
-      let candidateQualities = ['320k', '128k'];
-      if (qLower === 'flac24bit') {
-        candidateQualities = ['flac24bit', 'flac', '320k', '128k'];
+      let candidateQualities = ['320k', '192k', '128k'];
+      if (qLower === 'flac24bit' || qLower === 'hires') {
+        candidateQualities = ['flac24bit', 'hires', 'flac', '320k', '192k', '128k'];
       } else if (qLower === 'flac') {
-        candidateQualities = ['flac', '320k', '128k'];
+        candidateQualities = ['flac', '320k', '192k', '128k'];
       } else if (qLower === '128k') {
         candidateQualities = ['128k'];
       }
@@ -617,6 +689,9 @@
         if (filtered.length > 0) {
           candidateQualities = filtered;
         }
+      } else {
+        // Without declared list, avoid requesting non-standard 'hires' or '192k' unless explicitly asked
+        candidateQualities = candidateQualities.filter((q) => q !== 'hires' && q !== '192k');
       }
 
       let lastErr = null;
@@ -634,8 +709,12 @@
             setTimeout(() => reject(new Error('LX source request timeout')), 10000)
           );
           const res = await Promise.race([callPromise, timeoutPromise]);
-          if (typeof res === 'string' && res.startsWith('http')) return res;
-          if (res && typeof res.url === 'string' && res.url.startsWith('http')) return res.url;
+          const url = typeof res === 'string'
+            ? res.trim()
+            : (res && typeof res.url === 'string' ? res.url.trim() : '');
+          if (url.startsWith('http://') || url.startsWith('https://')) {
+            return { url, quality: q };
+          }
           lastErr = new Error('LX source returned invalid musicUrl');
         } catch (err) {
           lastErr = err;
@@ -669,6 +748,9 @@
 
     unload() {
       activeRuntime = null;
+      if (typeof window !== 'undefined' && 'lx' in window) {
+        try { delete window.lx; } catch (_) { window.lx = undefined; }
+      }
     },
   };
 })();

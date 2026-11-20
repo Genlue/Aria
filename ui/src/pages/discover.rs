@@ -2,6 +2,7 @@ use glass_design::prelude::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
+use crate::components::context_menu::ContextMenuController;
 use crate::state::PlayerState;
 use crate::tauri_bridge;
 use crate::types::{ChartInfo, PlaylistDetail, PlaylistSummary, Track};
@@ -9,6 +10,7 @@ use crate::types::{ChartInfo, PlaylistDetail, PlaylistSummary, Track};
 #[component]
 pub fn DiscoverPage() -> impl IntoView {
     let state = PlayerState::use_state();
+    let ctx_menu = ContextMenuController::use_controller();
     let source = RwSignal::new("wy".to_string());
     let playlists = RwSignal::new(Vec::<PlaylistSummary>::new());
     let charts = RwSignal::new(Vec::<ChartInfo>::new());
@@ -335,6 +337,13 @@ pub fn DiscoverPage() -> impl IntoView {
                                 on_more=Callback::new(move |key: String| {
                                     if let Some(t) = find_track(&key) {
                                         state.playlist_picker_track.set(Some(t));
+                                    }
+                                })
+                                on_context_menu=Callback::new(move |(key, x, y): (String, f64, f64)| {
+                                    let list = visible_tracks.get_untracked();
+                                    if let Some(idx) = list.iter().position(|t| t.key() == key) {
+                                        let track = list[idx].clone();
+                                        ctx_menu.open_track(track, x, y, Some((list, idx)), None, None);
                                     }
                                 })
                                 empty_text="该榜单暂无曲目"

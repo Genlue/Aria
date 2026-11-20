@@ -9,9 +9,9 @@ use crate::audio_proxy::AudioProxy;
 use crate::cache::{make_track_key, CacheManager};
 use crate::local_music;
 use crate::models::{
-    AppSettings, CacheStats, CachedAudioEntry, ChartInfo, DownloadRecord, LibraryState,
-    LxSourceMeta, LyricData, PlaylistDetail, PlaylistSummary, ProxyHttpRequest, ProxyHttpResponse,
-    SearchResult, StreamInfo, Track, UpdateInfo, UserPlaylist,
+    AppSettings, AudioProbeResult, CacheStats, CachedAudioEntry, ChartInfo, DownloadRecord,
+    LibraryState, LxSourceMeta, LyricData, PlaylistDetail, PlaylistSummary, ProxyHttpRequest,
+    ProxyHttpResponse, SearchResult, StreamInfo, Track, UpdateInfo, UserPlaylist,
 };
 use crate::sources::MusicEngine;
 use crate::storage::Storage;
@@ -271,6 +271,279 @@ pub async fn audio_proxy_register(
 }
 
 #[tauri::command]
+pub async fn audio_probe_url(
+    state: State<'_, AppState>,
+    url: String,
+    headers: Option<HashMap<String, String>>,
+) -> Result<AudioProbeResult, String> {
+    Ok(probe_audio_stream(&state.http_client, &url, headers.as_ref()).await)
+}
+
+pub async fn probe_audio_stream(
+    client: &reqwest::Client,
+    url: &str,
+    headers: Option<&HashMap<String, String>>,
+) -> AudioProbeResult {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+        return AudioProbeResult {
+            ok: false,
+            status_code: 0,
+            content_type: String::new(),
+            total_bytes: 0,
+            error: Some("无效的音频链接协议".to_string()),
+        };
+    }
+
+    let build_req = |with_range: bool| {
+        let mut req = client.get(trimmed).timeout(Duration::from_secs(6));
+        let mut has_ua = false;
+        if let Some(hdrs) = headers {
+            for (k, v) in hdrs {
+                if k.eq_ignore_ascii_case("user-agent") {
+                    has_ua = true;
+                }
+                req = req.header(k.as_str(), v.as_str());
+            }
+        }
+        if !has_ua {
+            req = req.header(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            );
+        }
+        if with_range {
+            req = req.header("Range", "bytes=0-1023");
+        }
+        req
+    };
+
+    let mut resp = match build_req(true).send().await {
+        Ok(r) => r,
+        Err(e) => {
+            return AudioProbeResult {
+                ok: false,
+                status_code: 0,
+                content_type: String::new(),
+                total_bytes: 0,
+                error: Some(format!("连接失败: {e}")),
+            };
+        }
+    };
+
+    // Some servers reject Range requests with 416; retry once without Range and read only 1KB
+    if resp.status().as_u16() == 416 {
+        resp = match build_req(false).send().await {
+            Ok(r) => r,
+            Err(e) => {
+                return AudioProbeResult {
+                    ok: false,
+                    status_code: 0,
+                    content_type: String::new(),
+                    total_bytes: 0,
+                    error: Some(format!("连接失败: {e}")),
+                };
+            }
+        };
+    }
+
+    let status_code = resp.status().as_u16();
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let ct_lower = content_type.to_ascii_lowercase();
+
+    let total_bytes = resp
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(parse_total_bytes_from_content_range)
+        .or_else(|| {
+            if status_code == 200 {
+                resp.headers()
+                    .get(reqwest::header::CONTENT_LENGTH)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.trim().parse::<u64>().ok())
+            } else {
+                None
+            }
+        })
+        .unwrap_or(0);
+
+    if !resp.status().is_success() {
+        return AudioProbeResult {
+            ok: false,
+            status_code,
+            content_type,
+            total_bytes,
+            error: Some(format!("HTTP {status_code}")),
+        };
+    }
+
+    // Read only the first up to 1024 bytes so we never pull an entire track during probing
+    let mut head = Vec::with_capacity(1024);
+    while head.len() < 1024 {
+        match resp.chunk().await {
+            Ok(Some(chunk)) => {
+                let need = 1024 - head.len();
+                let take = chunk.len().min(need);
+                head.extend_from_slice(&chunk[..take]);
+            }
+            Ok(None) => break,
+            Err(e) => {
+                if head.is_empty() {
+                    return AudioProbeResult {
+                        ok: false,
+                        status_code,
+                        content_type,
+                        total_bytes,
+                        error: Some(format!("读取音频头失败: {e}")),
+                    };
+                }
+                break;
+            }
+        }
+    }
+
+    if head.is_empty() {
+        return AudioProbeResult {
+            ok: false,
+            status_code,
+            content_type,
+            total_bytes,
+            error: Some("上游返回空内容".to_string()),
+        };
+    }
+
+    let is_magic_audio = looks_like_audio_bytes(&head);
+    let is_text_or_html = ct_lower.starts_with("text/")
+        || ct_lower.contains("html")
+        || ct_lower.contains("json")
+        || ct_lower.contains("xml")
+        || looks_like_html_or_json(&head);
+
+    if is_text_or_html && !is_magic_audio {
+        let label = if content_type.is_empty() {
+            "非音频文本/网页响应".to_string()
+        } else {
+            format!("非音频响应 ({content_type})")
+        };
+        return AudioProbeResult {
+            ok: false,
+            status_code,
+            content_type,
+            total_bytes,
+            error: Some(label),
+        };
+    }
+
+    let ct_is_audio = ct_lower.starts_with("audio/")
+        || ct_lower.starts_with("video/")
+        || ct_lower.contains("octet-stream")
+        || ct_lower.contains("ogg")
+        || ct_lower.contains("flac");
+
+    if !is_magic_audio && !ct_is_audio {
+        return AudioProbeResult {
+            ok: false,
+            status_code,
+            content_type: content_type.clone(),
+            total_bytes,
+            error: Some(format!(
+                "无法识别为音频流 ({})",
+                if content_type.is_empty() {
+                    "unknown"
+                } else {
+                    &content_type
+                }
+            )),
+        };
+    }
+
+    AudioProbeResult {
+        ok: true,
+        status_code,
+        content_type,
+        total_bytes: if total_bytes > 0 {
+            total_bytes
+        } else {
+            head.len() as u64
+        },
+        error: None,
+    }
+}
+
+fn parse_total_bytes_from_content_range(header: &str) -> Option<u64> {
+    let (_, total_part) = header.rsplit_once('/')?;
+    let trimmed = total_part.trim();
+    if trimmed == "*" {
+        return None;
+    }
+    trimmed.parse::<u64>().ok()
+}
+
+pub fn looks_like_audio_bytes(buf: &[u8]) -> bool {
+    if buf.len() < 4 {
+        return false;
+    }
+    // ID3 tag (MP3/FLAC/AAC)
+    if &buf[0..3] == b"ID3" {
+        return true;
+    }
+    // MP3 / ADTS frame sync (11 set bits: 0xFF 0xE0..0xFF, excluding 0xFF 0xFF 0xFF)
+    if buf[0] == 0xff && (buf[1] & 0xe0) == 0xe0 && (buf[1] & 0x18) != 0x08 && (buf[1] & 0x06) != 0
+    {
+        return true;
+    }
+    // FLAC
+    if &buf[0..4] == b"fLaC" {
+        return true;
+    }
+    // Ogg / Opus / Vorbis
+    if &buf[0..4] == b"OggS" {
+        return true;
+    }
+    // WAV / RIFF
+    if &buf[0..4] == b"RIFF" {
+        return true;
+    }
+    // APE
+    if &buf[0..4] == b"MAC " {
+        return true;
+    }
+    // ADIF AAC
+    if &buf[0..4] == b"ADIF" {
+        return true;
+    }
+    // WebM / Matroska EBML
+    if &buf[0..4] == b"\x1a\x45\xdf\xa3" {
+        return true;
+    }
+    // MP4 / M4A (ISO BMFF: size + "ftyp")
+    if buf.len() >= 8 && &buf[4..8] == b"ftyp" {
+        return true;
+    }
+    false
+}
+
+fn looks_like_html_or_json(buf: &[u8]) -> bool {
+    let Ok(s) = std::str::from_utf8(&buf[..buf.len().min(256)]) else {
+        return false;
+    };
+    let t = s.trim_start().to_ascii_lowercase();
+    t.starts_with("<!doctype")
+        || t.starts_with("<html")
+        || t.starts_with("<head")
+        || t.starts_with("<script")
+        || t.starts_with("<?xml")
+        || t.starts_with("{\"")
+        || t.starts_with("[{\"")
+}
+
+#[tauri::command]
 pub async fn http_proxy_request(
     state: State<'_, AppState>,
     req: ProxyHttpRequest,
@@ -321,9 +594,14 @@ pub async fn execute_http_proxy(
 
     let status_code = resp.status().as_u16();
     let mut resp_headers = HashMap::new();
+    let mut set_cookies = Vec::new();
     for (k, v) in resp.headers() {
         if let Ok(val) = v.to_str() {
-            resp_headers.insert(k.as_str().to_ascii_lowercase(), val.to_string());
+            let key_lower = k.as_str().to_ascii_lowercase();
+            if key_lower == "set-cookie" {
+                set_cookies.push(val.to_string());
+            }
+            resp_headers.insert(key_lower, val.to_string());
         }
     }
 
@@ -347,6 +625,7 @@ pub async fn execute_http_proxy(
             return Ok(ProxyHttpResponse {
                 status_code,
                 headers: resp_headers,
+                set_cookies,
                 body: text.to_string(),
                 is_base64: false,
             });
@@ -357,6 +636,7 @@ pub async fn execute_http_proxy(
     Ok(ProxyHttpResponse {
         status_code,
         headers: resp_headers,
+        set_cookies,
         body: encoded,
         is_base64: true,
     })

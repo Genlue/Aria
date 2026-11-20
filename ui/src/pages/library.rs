@@ -2,6 +2,7 @@ use glass_design::prelude::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
+use crate::components::context_menu::ContextMenuController;
 use crate::state::PlayerState;
 use crate::tauri_bridge;
 use crate::types::Track;
@@ -9,6 +10,7 @@ use crate::types::Track;
 #[component]
 pub fn FavoritesPage() -> impl IntoView {
     let state = PlayerState::use_state();
+    let ctx_menu = ContextMenuController::use_controller();
     let tab = RwSignal::new("favorites".to_string());
 
     let displayed_tracks = Signal::derive(move || {
@@ -80,6 +82,13 @@ pub fn FavoritesPage() -> impl IntoView {
                                     state.playlist_picker_track.set(Some(t));
                                 }
                             })
+                            on_context_menu=Callback::new(move |(key, x, y): (String, f64, f64)| {
+                                let list = displayed_tracks.get_untracked();
+                                if let Some(idx) = list.iter().position(|t| t.key() == key) {
+                                    let track = list[idx].clone();
+                                    ctx_menu.open_track(track, x, y, Some((list, idx)), None, None);
+                                }
+                            })
                             empty_text="暂无曲目"
                         />
                     </Pad>
@@ -92,6 +101,7 @@ pub fn FavoritesPage() -> impl IntoView {
 #[component]
 pub fn PlaylistsPage() -> impl IntoView {
     let state = PlayerState::use_state();
+    let ctx_menu = ContextMenuController::use_controller();
     let new_name = RwSignal::new(String::new());
     let selected_id = RwSignal::new(Option::<String>::None);
 
@@ -191,6 +201,7 @@ pub fn PlaylistsPage() -> impl IntoView {
 
                                 {current_pl.map(|pl| {
                                     let pid = pl.id.clone();
+                                    let pid_ctx = pl.id.clone();
                                     let pid_del = pl.id.clone();
                                     let tracks = pl.tracks.clone();
                                     let tracks_play = pl.tracks.clone();
@@ -263,6 +274,13 @@ pub fn PlaylistsPage() -> impl IntoView {
                                                                         toast("已从歌单移除");
                                                                     }
                                                                 });
+                                                            }
+                                                        })
+                                                        on_context_menu=Callback::new(move |(key, x, y): (String, f64, f64)| {
+                                                            let list = selected_playlist.get_untracked().map(|p| p.tracks).unwrap_or_default();
+                                                            if let Some(idx) = list.iter().position(|t| t.key() == key) {
+                                                                let track = list[idx].clone();
+                                                                ctx_menu.open_track(track, x, y, Some((list, idx)), None, Some(pid_ctx.clone()));
                                                             }
                                                         })
                                                         empty_text="歌单中暂无曲目"

@@ -134,6 +134,14 @@ pub struct AppSettings {
     pub eq_preset: String,
     #[serde(default = "default_eq_bands")]
     pub eq_bands: Vec<f64>,
+    #[serde(default = "default_lyric_font_size")]
+    pub lyric_font_size: f64,
+    #[serde(default = "default_lyric_line_gap")]
+    pub lyric_line_gap: f64,
+    #[serde(default = "default_lyric_blur_strength")]
+    pub lyric_blur_strength: f64,
+    #[serde(default = "default_lyric_align")]
+    pub lyric_align: String,
 }
 
 fn default_source() -> String {
@@ -176,6 +184,22 @@ fn default_eq_bands() -> Vec<f64> {
     vec![0.0; 10]
 }
 
+fn default_lyric_font_size() -> f64 {
+    26.0
+}
+
+fn default_lyric_line_gap() -> f64 {
+    22.0
+}
+
+fn default_lyric_blur_strength() -> f64 {
+    0.85
+}
+
+fn default_lyric_align() -> String {
+    "left".to_string()
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -194,6 +218,10 @@ impl Default for AppSettings {
             play_mode: default_play_mode(),
             eq_preset: default_eq_preset(),
             eq_bands: default_eq_bands(),
+            lyric_font_size: default_lyric_font_size(),
+            lyric_line_gap: default_lyric_line_gap(),
+            lyric_blur_strength: default_lyric_blur_strength(),
+            lyric_align: default_lyric_align(),
         }
     }
 }
@@ -251,8 +279,23 @@ pub struct ProxyHttpRequest {
 pub struct ProxyHttpResponse {
     pub status_code: u16,
     pub headers: HashMap<String, String>,
+    #[serde(default)]
+    pub set_cookies: Vec<String>,
     pub body: String,
     pub is_base64: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioProbeResult {
+    pub ok: bool,
+    pub status_code: u16,
+    #[serde(default)]
+    pub content_type: String,
+    #[serde(default)]
+    pub total_bytes: u64,
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

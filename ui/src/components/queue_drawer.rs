@@ -1,12 +1,14 @@
 use glass_design::prelude::*;
 use leptos::prelude::*;
 
+use crate::components::context_menu::ContextMenuController;
 use crate::state::PlayerState;
 use crate::types::{format_duration, source_label};
 
 #[component]
 pub fn QueueDrawer() -> impl IntoView {
     let state = PlayerState::use_state();
+    let ctx_menu = ContextMenuController::use_controller();
 
     view! {
         <Drawer
@@ -59,11 +61,24 @@ pub fn QueueDrawer() -> impl IntoView {
                                         let is_active = active_idx == Some(i);
                                         let dur = format_duration(t.duration_ms);
                                         let src = source_label(&t.source);
+                                        let track_for_ctx = t.clone();
                                         view! {
                                             <div
                                                 class="aria-queue-item"
                                                 data-active=is_active.then_some("1")
                                                 on:click=move |_| state.play_at_index(i)
+                                                on:contextmenu=move |ev: web_sys::MouseEvent| {
+                                                    ev.prevent_default();
+                                                    ev.stop_propagation();
+                                                    ctx_menu.open_track(
+                                                        track_for_ctx.clone(),
+                                                        ev.client_x() as f64,
+                                                        ev.client_y() as f64,
+                                                        None,
+                                                        Some(i),
+                                                        None,
+                                                    );
+                                                }
                                             >
                                                 <CoverArt
                                                     src=t.cover_url.clone().unwrap_or_default()

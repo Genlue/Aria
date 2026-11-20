@@ -2,6 +2,7 @@ use glass_design::prelude::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
+use crate::components::context_menu::ContextMenuController;
 use crate::state::PlayerState;
 use crate::tauri_bridge;
 use crate::types::{DownloadRecord, Track};
@@ -9,6 +10,7 @@ use crate::types::{DownloadRecord, Track};
 #[component]
 pub fn LocalPage() -> impl IntoView {
     let state = PlayerState::use_state();
+    let ctx_menu = ContextMenuController::use_controller();
     let tab = RwSignal::new("local".to_string());
     let folder_input = RwSignal::new(String::new());
     let local_tracks = RwSignal::new(Vec::<Track>::new());
@@ -202,6 +204,13 @@ pub fn LocalPage() -> impl IntoView {
                             on_more=Callback::new(move |key: String| {
                                 if let Some(t) = find_track(&key) {
                                     state.playlist_picker_track.set(Some(t));
+                                }
+                            })
+                            on_context_menu=Callback::new(move |(key, x, y): (String, f64, f64)| {
+                                let list = displayed.get_untracked();
+                                if let Some(idx) = list.iter().position(|t| t.key() == key) {
+                                    let track = list[idx].clone();
+                                    ctx_menu.open_track(track, x, y, Some((list, idx)), None, None);
                                 }
                             })
                             empty_text="暂无本地或已下载曲目"

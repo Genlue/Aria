@@ -38,6 +38,7 @@ fn main() {
             commands::music_get_url,
             commands::music_get_lyric,
             commands::audio_proxy_register,
+            commands::audio_probe_url,
             commands::http_proxy_request,
             commands::lx_sources_list,
             commands::lx_source_import_text,

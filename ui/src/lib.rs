@@ -10,6 +10,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 
+use components::context_menu::{ContextMenuController, ContextMenuHost};
 use components::eq_dialog::EqDialog;
 use components::now_playing::NowPlayingView;
 use components::playlist_picker::PlaylistPickerDialog;
@@ -31,6 +32,7 @@ pub fn start() {
 #[component]
 fn App() -> impl IntoView {
     let state = PlayerState::provide();
+    let _ctx_menu = ContextMenuController::provide();
 
     // Global keyboard shortcuts (Space, ArrowLeft/Right, Ctrl+ArrowLeft/Right, ArrowUp/Down, M)
     let kb_listener = window_event_listener(leptos::ev::keydown, move |ev: web_sys::KeyboardEvent| {
@@ -568,6 +570,7 @@ fn App() -> impl IntoView {
             <QueueDrawer />
             <EqDialog />
             <PlaylistPickerDialog />
+            <ContextMenuHost />
         </AppShell>
     }
 }

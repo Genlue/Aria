@@ -142,12 +142,14 @@ fn dto_camel_case_serialization_roundtrip() {
     let presp = ProxyHttpResponse {
         status_code: 200,
         headers: HashMap::new(),
+        set_cookies: vec!["a=1; Path=/".to_string(), "b=2; Path=/".to_string()],
         body: "ok".to_string(),
         is_base64: false,
     };
     let presp_val = serde_json::to_value(&presp).unwrap();
     assert_eq!(presp_val["statusCode"], 200);
     assert_eq!(presp_val["isBase64"], false);
+    assert_eq!(presp_val["setCookies"].as_array().unwrap().len(), 2);
 
     let dl = DownloadRecord {
         id: "dl-1".to_string(),
@@ -693,4 +695,90 @@ fn updater_semver_and_asset_selection_works() {
     assert_eq!(val["assetName"], "Aria_0.1.2_x64-setup.exe");
     let decoded: UpdateInfo = serde_json::from_value(val).unwrap();
     assert_eq!(decoded, info);
+}
+
+#[test]
+fn audio_magic_bytes_detection_distinguishes_audio_from_html() {
+    use crate::commands::looks_like_audio_bytes;
+
+    assert!(looks_like_audio_bytes(b"ID3\x03\x00\x00\x00\x00"));
+    assert!(looks_like_audio_bytes(b"fLaC\x00\x00\x00\x22"));
+    assert!(looks_like_audio_bytes(b"OggS\x00\x02\x00\x00"));
+    assert!(looks_like_audio_bytes(b"\x00\x00\x00\x20ftypM4A "));
+    assert!(looks_like_audio_bytes(b"\xff\xfb\x90\x64\x00\x00"));
+    assert!(!looks_like_audio_bytes(b"<!DOCTYPE html><html></html>"));
+    assert!(!looks_like_audio_bytes(b"{\"code\":404,\"msg\":\"err\"}"));
+}
+
+#[tokio::test]
+async fn audio_probe_and_proxy_set_cookies_work_correctly() {
+    use crate::commands::{execute_http_proxy, probe_audio_stream};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    let server = tokio::spawn(async move {
+        for _ in 0..4 {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let mut buf = [0u8; 2048];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("/");
+                let resp: Vec<u8> = match path {
+                    "/audio.mp3" => {
+                        let mut out = b"HTTP/1.1 206 Partial Content\r\nContent-Type: audio/mpeg\r\nContent-Range: bytes 0-15/4317292\r\nContent-Length: 16\r\nConnection: close\r\n\r\n".to_vec();
+                        out.extend_from_slice(b"ID3\x03\x00\x00\x00\x00\x00\x00AUDIO!");
+                        out
+                    }
+                    "/fake.mp3" => {
+                        b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: 27\r\nConnection: close\r\n\r\n<!DOCTYPE html><html></html>".to_vec()
+                    }
+                    "/dead.mp3" => {
+                        b"HTTP/1.1 522 Origin Connection Time-out\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+                    }
+                    "/cookies" => {
+                        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nSet-Cookie: Hm_Iuvt_abc=12345; Path=/\r\nSet-Cookie: sid=xyz; Path=/\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}".to_vec()
+                    }
+                    _ => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+                };
+                let _ = sock.write_all(&resp).await;
+            });
+        }
+    });
+
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    let ok_res = probe_audio_stream(&client, &format!("http://127.0.0.1:{port}/audio.mp3"), None).await;
+    assert!(ok_res.ok, "expected valid audio probe, got {:?}", ok_res);
+    assert_eq!(ok_res.status_code, 206);
+    assert_eq!(ok_res.total_bytes, 4_317_292);
+
+    let html_res = probe_audio_stream(&client, &format!("http://127.0.0.1:{port}/fake.mp3"), None).await;
+    assert!(!html_res.ok, "HTML page must be rejected by audio probe");
+
+    let dead_res = probe_audio_stream(&client, &format!("http://127.0.0.1:{port}/dead.mp3"), None).await;
+    assert!(!dead_res.ok, "HTTP 522 must be rejected by audio probe");
+    assert_eq!(dead_res.status_code, 522);
+
+    let proxy_res = execute_http_proxy(
+        &client,
+        ProxyHttpRequest {
+            url: format!("http://127.0.0.1:{port}/cookies"),
+            method: Some("GET".to_string()),
+            headers: None,
+            body: None,
+            timeout_ms: Some(5000),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(proxy_res.set_cookies.len(), 2);
+    assert!(proxy_res.set_cookies.iter().any(|c| c.starts_with("Hm_Iuvt_abc=12345")));
+
+    let _ = server.await;
 }

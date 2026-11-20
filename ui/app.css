@@ -490,6 +490,8 @@
   height: var(--toolbar-h);
   padding: 0 var(--topbar-pad-r, var(--s-6)) 0 var(--topbar-pad-l, var(--s-7));
   opacity: 0.84;
+  user-select: none;
+  -webkit-user-select: none;
   transition: opacity var(--dur-2) var(--ease-out);
 }
 
@@ -1136,7 +1138,7 @@
   box-shadow: 0 0 10px rgb(255 255 255 / 0.22);
 }
 
-/* ---- 右侧 Apple Music 电影感景深逐行歌词（GlassDesign LyricView） ---- */
+/* ---- 右侧渐进景深非线性滚动歌词（GlassDesign LyricView） ---- */
 .aria-np-lyrics-stage {
   height: 100%;
   min-height: 0;
@@ -1149,14 +1151,14 @@
   -webkit-mask-image: linear-gradient(
     180deg,
     transparent 0%,
-    #000 15%,
+    #000 12%,
     #000 84%,
     transparent 100%
   );
   mask-image: linear-gradient(
     180deg,
     transparent 0%,
-    #000 15%,
+    #000 12%,
     #000 84%,
     transparent 100%
   );
@@ -1167,25 +1169,31 @@
 }
 
 .aria-np-lyrics .c-lyric__list {
-  gap: 20px;
-  padding: 38% 12px 44%;
+  gap: var(--lyric-gap, 22px);
+  padding: var(--lyric-pad-top, 220px) 12px var(--lyric-pad-bottom, 380px);
 }
 
 .aria-np-lyrics .c-lyric__line {
   position: relative;
   display: block;
-  padding: 12px 20px;
+  padding: 10px 18px;
   border-radius: 16px;
   transform-origin: left center;
   background: transparent;
+  will-change: transform, opacity;
   transition:
-    transform 520ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 460ms var(--ease-out),
-    filter 460ms var(--ease-out),
+    transform 560ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 460ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 480ms cubic-bezier(0.22, 1, 0.36, 1),
     background-color 180ms var(--ease-out);
 }
 
-/* 时间戳退为悬停时的轻盈浮标，正文严格左对齐（Apple Music 标志版式） */
+.aria-np-lyrics-stage[data-lyric-align="center"] .aria-np-lyrics .c-lyric__line {
+  transform-origin: center center;
+  text-align: center;
+}
+
+/* 时间戳退为悬停时的轻盈浮标 */
 .aria-np-lyrics .c-lyric__time {
   position: absolute;
   right: 16px;
@@ -1211,39 +1219,85 @@
 }
 
 .aria-np-lyrics .c-lyric__content {
-  gap: 6px;
+  gap: 5px;
   padding-right: 48px;
 }
 
-/* 保持固定字号，改由 transform: scale 驱动缩放，避免换行重排抖动 */
+.aria-np-lyrics-stage[data-lyric-align="center"] .aria-np-lyrics .c-lyric__content {
+  padding-left: 48px;
+  padding-right: 48px;
+  align-items: center;
+}
+
+/* 保持固定字号（由用户可调变量 --lyric-fs 驱动），用 transform: scale 做柔和强调，避免换行跳动 */
 .aria-np-lyrics .c-lyric__text {
   font-family: var(--font-display);
-  font-size: clamp(22px, 2.45vw, 32px);
+  font-size: var(--lyric-fs, 26px);
   font-weight: 700;
-  line-height: 1.28;
-  letter-spacing: -0.02em;
+  line-height: 1.32;
+  letter-spacing: -0.015em;
   color: #ffffff;
   transition: text-shadow 460ms var(--ease-out);
 }
 
 .aria-np-lyrics .c-lyric__trans {
-  font-size: clamp(14px, 1.3vw, 17px);
+  font-size: max(12px, calc(var(--lyric-fs, 26px) * 0.56));
   font-weight: 500;
   line-height: 1.45;
-  color: rgb(255 255 255 / 0.70);
+  color: rgb(255 255 255 / 0.78);
 }
 
-/* 景深柔焦层级：已唱远景 / 未唱中景 / 当前清晰焦点 */
-.aria-np-lyrics .c-lyric__line[data-state="past"] {
-  opacity: 0.24;
-  filter: blur(2.2px);
+/* 渐进景深层级：
+   - 紧邻当前词的 ±1 行完全不模糊、高亮度，阅读舒适不伤眼
+   - ±2 行开始极轻微柔焦，越远越柔和，自然形成视觉纵深 */
+.aria-np-lyrics .c-lyric__line[data-dist="1"] {
+  filter: blur(0px);
+  opacity: 0.78;
+  transform: scale(0.975);
+}
+
+.aria-np-lyrics .c-lyric__line[data-state="past"][data-dist="1"] {
+  opacity: 0.66;
+}
+
+.aria-np-lyrics .c-lyric__line[data-dist="2"] {
+  filter: blur(calc(0.45px * var(--lyric-blur-scale, 0.85)));
+  opacity: 0.58;
+  transform: scale(0.958);
+}
+
+.aria-np-lyrics .c-lyric__line[data-state="past"][data-dist="2"] {
+  opacity: 0.48;
+}
+
+.aria-np-lyrics .c-lyric__line[data-dist="3"] {
+  filter: blur(calc(1.05px * var(--lyric-blur-scale, 0.85)));
+  opacity: 0.42;
+  transform: scale(0.942);
+}
+
+.aria-np-lyrics .c-lyric__line[data-state="past"][data-dist="3"] {
+  opacity: 0.34;
+}
+
+.aria-np-lyrics .c-lyric__line[data-dist="4"] {
+  filter: blur(calc(1.7px * var(--lyric-blur-scale, 0.85)));
+  opacity: 0.30;
   transform: scale(0.93);
 }
 
-.aria-np-lyrics .c-lyric__line[data-state="future"] {
-  opacity: 0.38;
-  filter: blur(1.15px);
-  transform: scale(0.95);
+.aria-np-lyrics .c-lyric__line[data-state="past"][data-dist="4"] {
+  opacity: 0.24;
+}
+
+.aria-np-lyrics .c-lyric__line[data-dist="far"] {
+  filter: blur(calc(2.35px * var(--lyric-blur-scale, 0.85)));
+  opacity: 0.22;
+  transform: scale(0.92);
+}
+
+.aria-np-lyrics .c-lyric__line[data-state="past"][data-dist="far"] {
+  opacity: 0.18;
 }
 
 .aria-np-lyrics .c-lyric__line[data-state="active"] {
@@ -1254,40 +1308,47 @@
 }
 
 .aria-np-lyrics .c-lyric__line[data-state="active"] .c-lyric__text {
-  font-size: clamp(22px, 2.45vw, 32px);
+  font-size: var(--lyric-fs, 26px);
   font-weight: 700;
   color: #ffffff;
-  text-shadow: 0 4px 28px rgb(255 255 255 / 0.24);
+  text-shadow: 0 4px 26px rgb(255 255 255 / 0.24);
 }
 
 .aria-np-lyrics .c-lyric__line[data-state="active"] .c-lyric__trans {
-  font-size: clamp(14px, 1.3vw, 17px);
-  color: rgb(255 255 255 / 0.86);
+  font-size: max(12px, calc(var(--lyric-fs, 26px) * 0.56));
+  color: rgb(255 255 255 / 0.90);
 }
 
-/* 尚无高亮行时（前奏 / 00:00 暂停态），保持清晰可读，首行轻聚焦 */
-.aria-now-playing .aria-np-lyrics .c-lyric__list:not(:has(.c-lyric__line[data-state="active"])) .c-lyric__line {
+/* 尚无高亮行时（前奏 / 00:00 暂停态），首行轻聚焦，其余按渐进距离柔和过渡 */
+.aria-now-playing .aria-np-lyrics .c-lyric__list:not(:has(.c-lyric__line[data-state="active"])) .c-lyric__line[data-dist="0"] {
+  opacity: 0.94;
   filter: blur(0px);
-  opacity: 0.56;
-  transform: scale(0.96);
-}
-
-.aria-now-playing .aria-np-lyrics .c-lyric__list:not(:has(.c-lyric__line[data-state="active"])) .c-lyric__line:first-child {
-  opacity: 0.92;
   transform: scale(0.99);
 }
 
-/* 悬停歌词区时整体柔化景深，悬停单行时瞬间对焦清晰并透出轻玻璃底 */
-.aria-np-lyrics .c-lyric__list:hover .c-lyric__line[data-state="past"],
-.aria-np-lyrics .c-lyric__list:hover .c-lyric__line[data-state="future"] {
-  filter: blur(0.4px);
-  opacity: 0.56;
+/* 用户手动滚轮浏览歌词时，全部行瞬间解除模糊并提亮，便于查找跳转 */
+.aria-np-lyrics[data-scrolling="true"] .c-lyric__line {
+  filter: blur(0px) !important;
+  opacity: 0.78;
+}
+
+.aria-np-lyrics[data-scrolling="true"] .c-lyric__line[data-state="active"] {
+  opacity: 1;
+}
+
+/* 悬停歌词区时轻柔解除远景模糊，悬停单行时瞬间对焦清晰 */
+.aria-np-lyrics .c-lyric__list:hover .c-lyric__line[data-dist="2"],
+.aria-np-lyrics .c-lyric__list:hover .c-lyric__line[data-dist="3"],
+.aria-np-lyrics .c-lyric__list:hover .c-lyric__line[data-dist="4"],
+.aria-np-lyrics .c-lyric__list:hover .c-lyric__line[data-dist="far"] {
+  filter: blur(calc(0.3px * var(--lyric-blur-scale, 0.85)));
+  opacity: 0.64;
 }
 
 .aria-np-lyrics.c-lyric--seekable .c-lyric__line:hover {
-  opacity: 0.96 !important;
+  opacity: 0.98 !important;
   filter: blur(0px) !important;
-  transform: scale(0.985);
+  transform: scale(0.99);
   background: rgb(255 255 255 / 0.09);
 }
 
@@ -1305,6 +1366,88 @@
 
 .aria-np-lyrics .c-lyric__empty-icon {
   color: rgb(255 255 255 / 0.34);
+}
+
+/* 沉浸播放顶栏 · 歌词排版调节气泡 */
+.aria-np-lyric-popover {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  padding: var(--s-2);
+}
+
+.aria-np-lyric-popover__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+
+.aria-np-lyric-popover__title {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.aria-np-lyric-popover__row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.aria-np-lyric-popover__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+
+.aria-np-lyric-popover__label {
+  font-size: var(--fs-12);
+  color: var(--text-secondary);
+}
+
+.aria-np-lyric-popover__val {
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.aria-np-lyric-popover__inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding-top: var(--s-1);
+}
+
+.aria-np-lyric-popover .c-slider {
+  height: 24px;
+  --thumb-scale: 0.8;
+}
+
+.aria-settings-slider {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  width: 220px;
+}
+
+.aria-settings-slider .c-slider {
+  flex: 1 1 auto;
+  height: 24px;
+  --thumb-scale: 0.8;
+}
+
+.aria-settings-slider__val {
+  flex: none;
+  min-width: 44px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
 }
 
 /* 减动效尊重系统偏好 */
