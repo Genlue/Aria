@@ -31,7 +31,7 @@ pub fn PlaylistPickerDialog() -> impl IntoView {
 
                 view! {
                     <Stack>
-                        <div class="aira-muted">
+                        <div class="aria-muted">
                             {format!("{} — {}", track.name, track.artist)}
                         </div>
 
@@ -76,7 +76,7 @@ pub fn PlaylistPickerDialog() -> impl IntoView {
                             let pls = state.playlists.get();
                             if pls.is_empty() {
                                 view! {
-                                    <div class="aira-muted">"暂无自建歌单，可在上方新建"</div>
+                                    <div class="aria-muted">"暂无自建歌单，可在上方新建"</div>
                                 }.into_any()
                             } else {
                                 view! {

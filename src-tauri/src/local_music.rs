@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use futures_util::StreamExt;
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::tag::Accessor;
 use tokio::io::AsyncWriteExt;
@@ -143,6 +144,48 @@ pub fn parse_filename_artist_title(path: &Path) -> (String, String) {
     ("Unknown Artist".to_string(), stem.to_string())
 }
 
+pub async fn copy_cached_to_download(
+    storage: &Storage,
+    track: &Track,
+    cached_path: &Path,
+    quality: &str,
+) -> Result<DownloadRecord, String> {
+    let settings = storage.get_settings();
+    let dl_dir = if settings.download_dir.trim().is_empty() {
+        storage.base_dir().join("downloads")
+    } else {
+        PathBuf::from(&settings.download_dir)
+    };
+    tokio::fs::create_dir_all(&dl_dir)
+        .await
+        .map_err(|e| format!("Failed to create download dir {}: {e}", dl_dir.display()))?;
+
+    let ext = cached_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("mp3");
+    let base_name = sanitize_filename(&format!("{} - {}", track.artist, track.name));
+    let mut target_path = dl_dir.join(format!("{base_name}.{ext}"));
+    if target_path.exists() {
+        target_path = dl_dir.join(format!("{base_name}_{}.{}", track.id, ext));
+    }
+
+    let size_bytes = tokio::fs::copy(cached_path, &target_path)
+        .await
+        .map_err(|e| format!("Failed to copy cached file to {}: {e}", target_path.display()))?;
+
+    let record = DownloadRecord {
+        id: uuid::Uuid::new_v4().to_string(),
+        track: track.clone(),
+        file_path: target_path.to_string_lossy().to_string(),
+        size_bytes,
+        quality: quality.to_string(),
+        downloaded_at: now_epoch_secs(),
+    };
+    storage.record_download(record)
+}
+
 pub async fn download_track_to_disk(
     storage: &Storage,
     track: &Track,
@@ -165,8 +208,9 @@ pub async fn download_track_to_disk(
         .map_err(|e| format!("Failed to create download dir {}: {e}", dl_dir.display()))?;
 
     let client = reqwest::Client::builder()
+        .no_proxy()
         .redirect(reqwest::redirect::Policy::limited(10))
-        .timeout(Duration::from_secs(120))
+        .timeout(Duration::from_secs(180))
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -207,27 +251,50 @@ pub async fn download_track_to_disk(
         target_path = dl_dir.join(format!("{base_name}_{}.{}", track.id, ext));
     }
 
-    let bytes = resp
-        .bytes()
+    let tmp_path = target_path.with_extension(format!("{ext}.part"));
+    let mut file = tokio::fs::File::create(&tmp_path)
         .await
-        .map_err(|e| format!("Failed reading download stream: {e}"))?;
-    if bytes.is_empty() {
+        .map_err(|e| format!("Failed to create {}: {e}", tmp_path.display()))?;
+
+    let mut total_written: u64 = 0;
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        match chunk {
+            Ok(bytes) => {
+                if let Err(e) = file.write_all(&bytes).await {
+                    drop(file);
+                    let _ = tokio::fs::remove_file(&tmp_path).await;
+                    return Err(format!("Failed to write {}: {e}", target_path.display()));
+                }
+                total_written += bytes.len() as u64;
+            }
+            Err(e) => {
+                drop(file);
+                let _ = tokio::fs::remove_file(&tmp_path).await;
+                return Err(format!("Failed reading download stream: {e}"));
+            }
+        }
+    }
+
+    if total_written == 0 {
+        drop(file);
+        let _ = tokio::fs::remove_file(&tmp_path).await;
         return Err("Downloaded file was empty".to_string());
     }
 
-    let mut file = tokio::fs::File::create(&target_path)
-        .await
-        .map_err(|e| format!("Failed to create {}: {e}", target_path.display()))?;
-    file.write_all(&bytes)
-        .await
-        .map_err(|e| format!("Failed to write {}: {e}", target_path.display()))?;
     file.flush().await.map_err(|e| e.to_string())?;
+    drop(file);
+
+    if let Err(e) = tokio::fs::rename(&tmp_path, &target_path).await {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(format!("Failed to finalize {}: {e}", target_path.display()));
+    }
 
     let record = DownloadRecord {
         id: uuid::Uuid::new_v4().to_string(),
         track: track.clone(),
         file_path: target_path.to_string_lossy().to_string(),
-        size_bytes: bytes.len() as u64,
+        size_bytes: total_written,
         quality: quality.to_string(),
         downloaded_at: now_epoch_secs(),
     };
@@ -272,7 +339,7 @@ fn sanitize_filename(name: &str) -> String {
         .collect();
     let trimmed = sanitized.trim();
     if trimmed.is_empty() {
-        "Aira_Track".to_string()
+        "Aria_Track".to_string()
     } else {
         trimmed.chars().take(120).collect()
     }

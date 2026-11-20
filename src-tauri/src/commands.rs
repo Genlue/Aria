@@ -6,17 +6,20 @@ use base64::Engine as _;
 use tauri::State;
 
 use crate::audio_proxy::AudioProxy;
+use crate::cache::{make_track_key, CacheManager};
 use crate::local_music;
 use crate::models::{
-    AppSettings, ChartInfo, DownloadRecord, LibraryState, LxSourceMeta, LyricData,
-    PlaylistDetail, PlaylistSummary, ProxyHttpRequest, ProxyHttpResponse, SearchResult, StreamInfo,
-    Track, UserPlaylist,
+    AppSettings, CacheStats, CachedAudioEntry, ChartInfo, DownloadRecord, LibraryState,
+    LxSourceMeta, LyricData, PlaylistDetail, PlaylistSummary, ProxyHttpRequest, ProxyHttpResponse,
+    SearchResult, StreamInfo, Track, UpdateInfo, UserPlaylist,
 };
 use crate::sources::MusicEngine;
 use crate::storage::Storage;
+use crate::updater;
 
 pub struct AppState {
     pub storage: Storage,
+    pub cache: CacheManager,
     pub audio_proxy: AudioProxy,
     pub music_engine: MusicEngine,
     pub http_client: reqwest::Client,
@@ -59,10 +62,18 @@ pub async fn music_search(
 ) -> Result<SearchResult, String> {
     let page = page.unwrap_or(1).max(1);
     let limit = limit.unwrap_or(30).clamp(1, 100);
-    state
+    let cache_key = format!("{}|{}|{}|{}", source.trim().to_ascii_lowercase(), keyword.trim().to_ascii_lowercase(), page, limit);
+    if let Some(hit) = state.cache.get_cached_search(&cache_key) {
+        return Ok(hit);
+    }
+    let res = state
         .music_engine
         .search(&source, &keyword, page, limit)
-        .await
+        .await?;
+    if !res.tracks.is_empty() {
+        state.cache.put_cached_search(cache_key, res.clone());
+    }
+    Ok(res)
 }
 
 #[tauri::command]
@@ -70,7 +81,15 @@ pub async fn music_get_charts(
     state: State<'_, AppState>,
     source: String,
 ) -> Result<Vec<ChartInfo>, String> {
-    state.music_engine.get_charts(&source).await
+    let key = source.trim().to_ascii_lowercase();
+    if let Some(hit) = state.cache.get_cached_charts(&key) {
+        return Ok(hit);
+    }
+    let res = state.music_engine.get_charts(&source).await?;
+    if !res.is_empty() {
+        state.cache.put_cached_charts(&key, res.clone());
+    }
+    Ok(res)
 }
 
 #[tauri::command]
@@ -83,10 +102,18 @@ pub async fn music_get_chart_tracks(
 ) -> Result<SearchResult, String> {
     let page = page.unwrap_or(1).max(1);
     let limit = limit.unwrap_or(50).clamp(1, 100);
-    state
+    let key = format!("{}|{}|{}|{}", source.trim().to_ascii_lowercase(), chart_id, page, limit);
+    if let Some(hit) = state.cache.get_cached_chart_tracks(&key) {
+        return Ok(hit);
+    }
+    let res = state
         .music_engine
         .get_chart_tracks(&source, &chart_id, page, limit)
-        .await
+        .await?;
+    if !res.tracks.is_empty() {
+        state.cache.put_cached_chart_tracks(key, res.clone());
+    }
+    Ok(res)
 }
 
 #[tauri::command]
@@ -98,10 +125,18 @@ pub async fn music_get_hot_playlists(
 ) -> Result<Vec<PlaylistSummary>, String> {
     let page = page.unwrap_or(1).max(1);
     let limit = limit.unwrap_or(20).clamp(1, 60);
-    state
+    let key = format!("{}|{}|{}", source.trim().to_ascii_lowercase(), page, limit);
+    if let Some(hit) = state.cache.get_cached_hot_playlists(&key) {
+        return Ok(hit);
+    }
+    let res = state
         .music_engine
         .get_hot_playlists(&source, page, limit)
-        .await
+        .await?;
+    if !res.is_empty() {
+        state.cache.put_cached_hot_playlists(key, res.clone());
+    }
+    Ok(res)
 }
 
 #[tauri::command]
@@ -110,10 +145,26 @@ pub async fn music_get_playlist_tracks(
     source: String,
     playlist_id: String,
 ) -> Result<PlaylistDetail, String> {
-    state
+    let key = format!("{}|{}", source.trim().to_ascii_lowercase(), playlist_id);
+    if let Some(hit) = state.cache.get_cached_playlist_tracks(&key) {
+        return Ok(hit);
+    }
+    let res = state
         .music_engine
         .get_playlist_tracks(&source, &playlist_id)
-        .await
+        .await?;
+    if !res.tracks.is_empty() {
+        state.cache.put_cached_playlist_tracks(key, res.clone());
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+pub async fn music_find_fallback_candidates(
+    state: State<'_, AppState>,
+    track: Track,
+) -> Result<Vec<Track>, String> {
+    Ok(state.music_engine.find_fallback_candidates(&track).await)
 }
 
 #[tauri::command]
@@ -122,11 +173,49 @@ pub async fn music_get_url(
     track: Track,
     quality: Option<String>,
 ) -> Result<StreamInfo, String> {
-    let q = quality.unwrap_or_else(|| state.storage.get_settings().quality);
+    let settings = state.storage.get_settings();
+    let q = quality.unwrap_or_else(|| settings.quality.clone());
+
     state
+        .cache
+        .set_protected_track(Some(make_track_key(&track)));
+
+    // 1. Serve directly from disk cache when available (zero re-parsing)
+    if let Some((path, entry)) = state.cache.lookup_audio(&track, &q) {
+        let local_path = path.to_string_lossy().to_string();
+        let proxy_url = state
+            .audio_proxy
+            .register(local_path.clone(), HashMap::new())
+            .await;
+        return Ok(StreamInfo {
+            url: local_path,
+            proxy_url,
+            quality: entry.actual_quality,
+            source: entry.actual_source,
+            headers: HashMap::new(),
+            cached: true,
+        });
+    }
+
+    // 2. Resolve online stream and trigger automatic background caching
+    let info = state
         .music_engine
         .get_url(&track, &q, &state.audio_proxy)
-        .await
+        .await?;
+
+    if settings.cache_enabled {
+        state.cache.schedule_audio_cache(
+            track,
+            q,
+            info.quality.clone(),
+            info.source.clone(),
+            info.url.clone(),
+            info.headers.clone(),
+            settings.cache_max_mb,
+        );
+    }
+
+    Ok(info)
 }
 
 #[tauri::command]
@@ -134,7 +223,15 @@ pub async fn music_get_lyric(
     state: State<'_, AppState>,
     track: Track,
 ) -> Result<LyricData, String> {
-    state.music_engine.get_lyric(&track).await
+    if let Some(cached) = state.cache.lookup_lyric(&track) {
+        return Ok(cached);
+    }
+    let lyric = state.music_engine.get_lyric(&track).await?;
+    let settings = state.storage.get_settings();
+    if settings.cache_enabled && !lyric.lyric.trim().is_empty() {
+        let _ = state.cache.save_lyric(&track, &lyric);
+    }
+    Ok(lyric)
 }
 
 #[tauri::command]
@@ -142,11 +239,35 @@ pub async fn audio_proxy_register(
     state: State<'_, AppState>,
     url: String,
     headers: Option<HashMap<String, String>>,
+    track: Option<Track>,
+    quality: Option<String>,
+    actual_source: Option<String>,
 ) -> Result<String, String> {
-    Ok(state
+    let hdrs = headers.unwrap_or_default();
+    let proxy_url = state
         .audio_proxy
-        .register(url, headers.unwrap_or_default())
-        .await)
+        .register(url.clone(), hdrs.clone())
+        .await;
+
+    if let Some(t) = track {
+        let settings = state.storage.get_settings();
+        state.cache.set_protected_track(Some(make_track_key(&t)));
+        if settings.cache_enabled {
+            let q = quality.unwrap_or_else(|| settings.quality.clone());
+            let src = actual_source.unwrap_or_else(|| t.source.clone());
+            state.cache.schedule_audio_cache(
+                t,
+                q.clone(),
+                q,
+                src,
+                url,
+                hdrs,
+                settings.cache_max_mb,
+            );
+        }
+    }
+
+    Ok(proxy_url)
 }
 
 #[tauri::command]
@@ -350,27 +471,51 @@ pub fn library_record_history(state: State<'_, AppState>, track: Track) -> Resul
 }
 
 #[tauri::command]
+pub fn library_clear_history(state: State<'_, AppState>) -> Result<(), String> {
+    state.storage.clear_history()
+}
+
+#[tauri::command]
 pub fn settings_save(
     state: State<'_, AppState>,
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
-    state.storage.save_settings(settings)
+    let saved = state.storage.save_settings(settings)?;
+    if saved.cache_max_mb > 0 {
+        state
+            .cache
+            .evict_to_limit(saved.cache_max_mb.saturating_mul(1024 * 1024));
+    }
+    Ok(saved)
 }
 
 #[tauri::command]
-pub fn local_scan_folder(
+pub async fn local_scan_folder(
     state: State<'_, AppState>,
     folder: String,
 ) -> Result<Vec<Track>, String> {
-    let tracks = local_music::scan_folder(Path::new(&folder))?;
+    let folder_clone = folder.clone();
+    let tracks = tokio::task::spawn_blocking(move || local_music::scan_folder(Path::new(&folder_clone)))
+        .await
+        .map_err(|e| format!("Scan task failed: {e}"))??;
     state.storage.add_local_folder(&folder)?;
     Ok(tracks)
 }
 
 #[tauri::command]
-pub fn local_list_tracks(state: State<'_, AppState>) -> Result<Vec<Track>, String> {
-    let settings = state.storage.get_settings();
-    Ok(local_music::list_all_local_tracks(&settings.local_folders))
+pub fn local_remove_folder(
+    state: State<'_, AppState>,
+    folder: String,
+) -> Result<AppSettings, String> {
+    state.storage.remove_local_folder(&folder)
+}
+
+#[tauri::command]
+pub async fn local_list_tracks(state: State<'_, AppState>) -> Result<Vec<Track>, String> {
+    let folders = state.storage.get_settings().local_folders;
+    tokio::task::spawn_blocking(move || local_music::list_all_local_tracks(&folders))
+        .await
+        .map_err(|e| format!("List local tracks task failed: {e}"))
 }
 
 #[tauri::command]
@@ -382,6 +527,18 @@ pub async fn track_download(
     headers: Option<HashMap<String, String>>,
 ) -> Result<DownloadRecord, String> {
     let q = quality.unwrap_or_else(|| state.storage.get_settings().quality);
+
+    // Fast path: if already cached on disk at >= requested quality, copy directly without re-downloading!
+    if let Some((cached_path, entry)) = state.cache.lookup_audio(&track, &q) {
+        return local_music::copy_cached_to_download(
+            &state.storage,
+            &track,
+            &cached_path,
+            &entry.actual_quality,
+        )
+        .await;
+    }
+
     let (resolved_url, resolved_headers, resolved_quality) = match stream_url {
         Some(url) if !url.trim().is_empty() => (url, headers.unwrap_or_default(), q),
         _ => {
@@ -406,4 +563,223 @@ pub async fn track_download(
 #[tauri::command]
 pub fn downloads_list(state: State<'_, AppState>) -> Result<Vec<DownloadRecord>, String> {
     Ok(state.storage.list_downloads())
+}
+
+/* ---- Cache & Cleanup Commands ---- */
+
+#[tauri::command]
+pub async fn cache_lookup_audio(
+    state: State<'_, AppState>,
+    track: Track,
+    quality: Option<String>,
+) -> Result<Option<StreamInfo>, String> {
+    let q = quality.unwrap_or_else(|| state.storage.get_settings().quality);
+    if let Some((path, entry)) = state.cache.lookup_audio(&track, &q) {
+        state
+            .cache
+            .set_protected_track(Some(make_track_key(&track)));
+        let local_path = path.to_string_lossy().to_string();
+        let proxy_url = state
+            .audio_proxy
+            .register(local_path.clone(), HashMap::new())
+            .await;
+        return Ok(Some(StreamInfo {
+            url: local_path,
+            proxy_url,
+            quality: entry.actual_quality,
+            source: entry.actual_source,
+            headers: HashMap::new(),
+            cached: true,
+        }));
+    }
+    Ok(None)
+}
+
+#[tauri::command]
+pub fn cache_lookup_lyric(
+    state: State<'_, AppState>,
+    track: Track,
+) -> Result<Option<LyricData>, String> {
+    Ok(state.cache.lookup_lyric(&track))
+}
+
+#[tauri::command]
+pub fn cache_save_lyric(
+    state: State<'_, AppState>,
+    track: Track,
+    lyric: LyricData,
+) -> Result<(), String> {
+    if state.storage.get_settings().cache_enabled {
+        state.cache.save_lyric(&track, &lyric)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cache_invalidate_track(state: State<'_, AppState>, track: Track) -> Result<(), String> {
+    state.cache.invalidate_track_audio(&track);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn cache_prefetch_track(
+    state: State<'_, AppState>,
+    track: Track,
+    quality: Option<String>,
+    resolved_url: Option<String>,
+    headers: Option<HashMap<String, String>>,
+) -> Result<bool, String> {
+    let settings = state.storage.get_settings();
+    if !settings.cache_enabled || !settings.prefetch_next || track.source == "local" {
+        return Ok(false);
+    }
+    let q = quality.unwrap_or_else(|| settings.quality.clone());
+
+    // Pre-cache lyrics if not yet cached
+    if state.cache.lookup_lyric(&track).is_none() {
+        let engine = state.music_engine.clone();
+        let cache = state.cache.clone();
+        let t_lyric = track.clone();
+        tokio::spawn(async move {
+            if let Ok(lyric) = engine.get_lyric(&t_lyric).await {
+                if !lyric.lyric.trim().is_empty() {
+                    let _ = cache.save_lyric(&t_lyric, &lyric);
+                }
+            }
+        });
+    }
+
+    if state.cache.has_audio_cached(&track, &q) {
+        return Ok(true);
+    }
+
+    if let Some(url) = resolved_url.filter(|u| !u.trim().is_empty()) {
+        state.cache.schedule_audio_cache(
+            track.clone(),
+            q.clone(),
+            q,
+            track.source.clone(),
+            url,
+            headers.unwrap_or_default(),
+            settings.cache_max_mb,
+        );
+        return Ok(true);
+    }
+
+    let engine = state.music_engine.clone();
+    let proxy = state.audio_proxy.clone();
+    let cache = state.cache.clone();
+    let max_mb = settings.cache_max_mb;
+    tokio::spawn(async move {
+        if let Ok(info) = engine.get_url(&track, &q, &proxy).await {
+            cache.schedule_audio_cache(
+                track,
+                q,
+                info.quality,
+                info.source,
+                info.url,
+                info.headers,
+                max_mb,
+            );
+        }
+    });
+
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn cache_get_stats(state: State<'_, AppState>) -> Result<CacheStats, String> {
+    let settings = state.storage.get_settings();
+    Ok(state
+        .cache
+        .get_stats(settings.cache_enabled, settings.cache_max_mb))
+}
+
+#[tauri::command]
+pub fn cache_list_entries(state: State<'_, AppState>) -> Result<Vec<CachedAudioEntry>, String> {
+    Ok(state.cache.list_audio_entries())
+}
+
+#[tauri::command]
+pub fn cache_cached_keys(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    Ok(state.cache.cached_track_keys())
+}
+
+#[tauri::command]
+pub fn cache_remove_entry(
+    state: State<'_, AppState>,
+    cache_key: String,
+) -> Result<CacheStats, String> {
+    state.cache.remove_audio_entry(&cache_key)?;
+    let settings = state.storage.get_settings();
+    Ok(state
+        .cache
+        .get_stats(settings.cache_enabled, settings.cache_max_mb))
+}
+
+#[tauri::command]
+pub fn cache_clear(state: State<'_, AppState>, scope: String) -> Result<CacheStats, String> {
+    state.cache.clear(&scope)?;
+    let settings = state.storage.get_settings();
+    Ok(state
+        .cache
+        .get_stats(settings.cache_enabled, settings.cache_max_mb))
+}
+
+#[tauri::command]
+pub fn cache_open_dir(state: State<'_, AppState>) -> Result<(), String> {
+    let dir = state.cache.cache_dir();
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open cache folder: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open cache folder: {e}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open cache folder: {e}"))?;
+    }
+    Ok(())
+}
+
+/* ---- Application Update Commands ---- */
+
+#[tauri::command]
+pub fn update_get_version() -> Result<String, String> {
+    Ok(updater::current_app_version().to_string())
+}
+
+#[tauri::command]
+pub async fn update_check(state: State<'_, AppState>) -> Result<UpdateInfo, String> {
+    updater::check_for_updates(&state.http_client).await
+}
+
+#[tauri::command]
+pub async fn update_download_and_install(
+    state: State<'_, AppState>,
+    download_url: String,
+    asset_name: Option<String>,
+) -> Result<String, String> {
+    updater::download_and_install_update(&state.http_client, &download_url, asset_name.as_deref())
+        .await
+}
+
+#[tauri::command]
+pub fn update_open_url(url: Option<String>) -> Result<(), String> {
+    let target = url
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(updater::github_repo_html_url);
+    updater::open_external_url(&target)
 }

@@ -6,7 +6,9 @@ use serde_json::Value;
 use crate::models::{
     ChartInfo, LyricData, PlaylistDetail, PlaylistSummary, SearchResult, Track,
 };
-use crate::sources::{BoxFuture, MusicProvider, ResolvedUrl};
+use crate::sources::{clean_music_text, BoxFuture, MusicProvider, ResolvedUrl};
+
+const KUWO_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
 #[derive(Clone)]
 pub struct KuwoProvider {
@@ -32,31 +34,74 @@ impl MusicProvider for KuwoProvider {
     ) -> BoxFuture<'a, Result<SearchResult, String>> {
         Box::pin(async move {
             let pn = page.saturating_sub(1);
-            let url = format!(
-                "http://search.kuwo.cn/r.s?client=kt&all={}&pn={}&rn={}&uid=794762570&ver=kwplayer_ar_9.2.2.1&vipver=1&show_copyright_off=1&newver=1&ft=music&cluster=0&strategy=2012&encoding=utf8&rformat=json&vermerge=1&mobi=1&issubtitle=1",
-                urlencoding::encode(keyword),
-                pn,
-                limit
-            );
-            let text = self
-                .client
-                .get(&url)
-                .header("User-Agent", "Mozilla/5.0")
-                .timeout(Duration::from_secs(4))
-                .send()
-                .await
-                .map_err(|e| format!("Kuwo search failed: {e}"))?
-                .text()
-                .await
-                .map_err(|e| format!("Kuwo search text failed: {e}"))?;
+            let encoded_kw = urlencoding::encode(keyword);
+            let endpoints = [
+                format!(
+                    "https://search.kuwo.cn/r.s?client=kt&all={encoded_kw}&pn={pn}&rn={limit}&uid=794762570&ver=kwplayer_ar_9.2.2.1&vipver=1&show_copyright_off=1&newver=1&ft=music&cluster=0&strategy=2012&encoding=utf8&rformat=json&vermerge=1&mobi=1&issubtitle=1"
+                ),
+                format!(
+                    "http://kuwo.cn/search/searchMusicBykeyWord?vipver=1&client=kt&ft=music&cluster=0&strategy=2012&encoding=utf8&rformat=json&mobi=1&issubtitle=1&show_copyright_off=1&pn={pn}&rn={limit}&all={encoded_kw}"
+                ),
+                format!(
+                    "http://search.kuwo.cn/r.s?client=kt&all={encoded_kw}&pn={pn}&rn={limit}&uid=794762570&ver=kwplayer_ar_9.2.2.1&vipver=1&show_copyright_off=1&newver=1&ft=music&cluster=0&strategy=2012&encoding=utf8&rformat=json&vermerge=1&mobi=1&issubtitle=1"
+                ),
+            ];
 
-            let fixed = text.replace('\'', "\"");
-            let data: Value = serde_json::from_str(&fixed)
-                .map_err(|e| format!("Kuwo search JSON failed: {e}"))?;
+            // Race all endpoints concurrently so a slow/dropped route never blocks search
+            let mut text_opt: Option<String> = None;
+            for attempt in 0..2 {
+                let futs: Vec<_> = endpoints
+                    .iter()
+                    .map(|url| {
+                        let client = self.client.clone();
+                        let u = url.clone();
+                        Box::pin(async move {
+                            let resp = client
+                                .get(&u)
+                                .header("User-Agent", KUWO_UA)
+                                .header("Referer", "https://www.kuwo.cn/")
+                                .timeout(Duration::from_secs(6))
+                                .send()
+                                .await
+                                .map_err(|e| format!("network error: {e}"))?;
+                            if !resp.status().is_success() {
+                                return Err(format!("HTTP {}", resp.status()));
+                            }
+                            let body = resp
+                                .text()
+                                .await
+                                .map_err(|e| format!("read error: {e}"))?;
+                            if body.trim().is_empty() {
+                                return Err("empty body".to_string());
+                            }
+                            Ok::<String, String>(body)
+                        })
+                    })
+                    .collect();
+
+                if let Ok((body, _rest)) = futures_util::future::select_ok(futs).await {
+                    text_opt = Some(body);
+                    break;
+                }
+                if attempt == 0 {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+
+            let text = text_opt.ok_or_else(|| {
+                "酷我音乐搜索连接超时，请稍后重试或切换其他音源".to_string()
+            })?;
+
+            let data = parse_kuwo_json(&text)
+                .map_err(|e| format!("酷我搜索结果解析失败: {e}"))?;
 
             let total = data
                 .get("TOTAL")
-                .and_then(|v| v.as_str().and_then(|s| s.parse::<u32>().ok()).or_else(|| v.as_u64().map(|n| n as u32)))
+                .and_then(|v| {
+                    v.as_str()
+                        .and_then(|s| s.parse::<u32>().ok())
+                        .or_else(|| v.as_u64().map(|n| n as u32))
+                })
                 .unwrap_or(0);
 
             let tracks = data
@@ -124,7 +169,12 @@ impl MusicProvider for KuwoProvider {
                 else {
                     continue;
                 };
-                let Some(name) = item.get("name").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
+                let Some(name) = item
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .map(clean_music_text)
+                    .filter(|s| !s.is_empty())
+                else {
                     continue;
                 };
                 let description = item
@@ -147,7 +197,7 @@ impl MusicProvider for KuwoProvider {
                 charts.push(ChartInfo {
                     id,
                     source: "kw".to_string(),
-                    name: name.to_string(),
+                    name,
                     description,
                     cover_url,
                     update_freq,
@@ -181,58 +231,27 @@ impl MusicProvider for KuwoProvider {
             let data: Value = self
                 .client
                 .get(&url)
-                .header("User-Agent", "Mozilla/5.0")
-                .timeout(Duration::from_secs(4))
+                .header("User-Agent", KUWO_UA)
+                .timeout(Duration::from_secs(8))
                 .send()
                 .await
-                .map_err(|e| format!("Kuwo chart tracks failed: {e}"))?
+                .map_err(|_| "酷我榜单请求超时，请稍后重试".to_string())?
                 .json()
                 .await
-                .map_err(|e| format!("Kuwo chart tracks JSON failed: {e}"))?;
+                .map_err(|e| format!("酷我榜单数据解析失败: {e}"))?;
 
             let total = data
                 .get("num")
-                .and_then(|v| v.as_str().and_then(|s| s.parse::<u32>().ok()).or_else(|| v.as_u64().map(|n| n as u32)))
+                .and_then(|v| {
+                    v.as_str()
+                        .and_then(|s| s.parse::<u32>().ok())
+                        .or_else(|| v.as_u64().map(|n| n as u32))
+                })
                 .unwrap_or(0);
             let tracks = data
                 .get("musiclist")
                 .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|item| {
-                            let id = item
-                                .get("id")
-                                .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string())))?;
-                            let name = item.get("name")?.as_str()?.to_string();
-                            let artist = item
-                                .get("artist")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("Unknown Artist")
-                                .to_string();
-                            let album = item
-                                .get("album")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("")
-                                .to_string();
-                            let duration_ms = item
-                                .get("duration")
-                                .and_then(|v| v.as_str().and_then(|s| s.parse::<u64>().ok()).or_else(|| v.as_u64()))
-                                .unwrap_or(0)
-                                .saturating_mul(1000);
-                            Some(Track {
-                                id,
-                                source: "kw".to_string(),
-                                name,
-                                artist,
-                                album,
-                                duration_ms,
-                                cover_url: None,
-                                qualities: vec!["128k".to_string(), "320k".to_string()],
-                                extra: serde_json::Value::Null,
-                            })
-                        })
-                        .collect()
-                })
+                .map(|arr| arr.iter().filter_map(parse_kuwo_list_track).collect())
                 .unwrap_or_default();
 
             Ok(SearchResult {
@@ -259,14 +278,14 @@ impl MusicProvider for KuwoProvider {
             let data: Value = self
                 .client
                 .get(&url)
-                .header("User-Agent", "Mozilla/5.0")
-                .timeout(Duration::from_secs(4))
+                .header("User-Agent", KUWO_UA)
+                .timeout(Duration::from_secs(8))
                 .send()
                 .await
-                .map_err(|e| format!("Kuwo hot playlists failed: {e}"))?
+                .map_err(|_| "酷我热门歌单请求超时，请稍后重试".to_string())?
                 .json()
                 .await
-                .map_err(|e| format!("Kuwo hot playlists JSON failed: {e}"))?;
+                .map_err(|e| format!("酷我热门歌单解析失败: {e}"))?;
 
             let playlists = data
                 .get("data")
@@ -277,8 +296,12 @@ impl MusicProvider for KuwoProvider {
                         .filter_map(|item| {
                             let id = item
                                 .get("id")
-                                .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string())))?;
-                            let name = item.get("name")?.as_str()?.to_string();
+                                .and_then(|v| {
+                                    v.as_str()
+                                        .map(str::to_string)
+                                        .or_else(|| v.as_u64().map(|n| n.to_string()))
+                                })?;
+                            let name = clean_music_text(item.get("name")?.as_str()?);
                             let creator = item
                                 .get("uname")
                                 .and_then(|v| v.as_str())
@@ -326,54 +349,19 @@ impl MusicProvider for KuwoProvider {
             let data: Value = self
                 .client
                 .get(&url)
-                .header("User-Agent", "Mozilla/5.0")
-                .timeout(Duration::from_secs(4))
+                .header("User-Agent", KUWO_UA)
+                .timeout(Duration::from_secs(8))
                 .send()
                 .await
-                .map_err(|e| format!("Kuwo playlist detail failed: {e}"))?
+                .map_err(|_| "酷我歌单详情请求超时，请稍后重试".to_string())?
                 .json()
                 .await
-                .map_err(|e| format!("Kuwo playlist detail JSON failed: {e}"))?;
+                .map_err(|e| format!("酷我歌单详情解析失败: {e}"))?;
 
             let tracks: Vec<Track> = data
                 .get("musiclist")
                 .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|item| {
-                            let id = item
-                                .get("id")
-                                .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string())))?;
-                            let name = item.get("name")?.as_str()?.to_string();
-                            let artist = item
-                                .get("artist")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("Unknown Artist")
-                                .to_string();
-                            let album = item
-                                .get("album")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("")
-                                .to_string();
-                            let duration_ms = item
-                                .get("duration")
-                                .and_then(|v| v.as_str().and_then(|s| s.parse::<u64>().ok()).or_else(|| v.as_u64()))
-                                .unwrap_or(0)
-                                .saturating_mul(1000);
-                            Some(Track {
-                                id,
-                                source: "kw".to_string(),
-                                name,
-                                artist,
-                                album,
-                                duration_ms,
-                                cover_url: None,
-                                qualities: vec!["128k".to_string(), "320k".to_string()],
-                                extra: serde_json::Value::Null,
-                            })
-                        })
-                        .collect()
-                })
+                .map(|arr| arr.iter().filter_map(parse_kuwo_list_track).collect())
                 .unwrap_or_default();
 
             let summary = PlaylistSummary {
@@ -382,8 +370,8 @@ impl MusicProvider for KuwoProvider {
                 name: data
                     .get("title")
                     .and_then(|v| v.as_str())
-                    .unwrap_or("Kuwo Playlist")
-                    .to_string(),
+                    .map(clean_music_text)
+                    .unwrap_or_else(|| "Kuwo Playlist".to_string()),
                 creator: data
                     .get("uname")
                     .and_then(|v| v.as_str())
@@ -407,50 +395,73 @@ impl MusicProvider for KuwoProvider {
         quality: &'a str,
     ) -> BoxFuture<'a, Result<ResolvedUrl, String>> {
         Box::pin(async move {
-            let br = match quality.trim().to_ascii_lowercase().as_str() {
-                "128k" => "128kmp3",
-                "flac" | "flac24bit" => "2000kflac",
-                _ => "320kmp3",
+            let tiers: &[(&str, &str)] = match quality.trim().to_ascii_lowercase().as_str() {
+                "flac" | "flac24bit" => &[
+                    ("2000kflac", "flac"),
+                    ("320kmp3", "320k"),
+                    ("128kmp3", "128k"),
+                ],
+                "320k" => &[("320kmp3", "320k"), ("128kmp3", "128k")],
+                _ => &[("128kmp3", "128k")],
             };
-            // Primary verified live Kuwo resolver: nmobi.kuwo.cn
-            let nmobi_url = format!(
-                "https://nmobi.kuwo.cn/mobi.s?f=web&source=kwplayercar_ar_6.0.0.9_apk_keluze.apk&from=pc&type=convert_url_with_sign&br={}&rid={}",
-                br,
-                urlencoding::encode(&track.id)
-            );
-            if let Ok(resp) = self
-                .client
-                .get(&nmobi_url)
-                .header("User-Agent", "okhttp/3.10.0")
-                .timeout(Duration::from_secs(5))
-                .send()
-                .await
-            {
-                if let Ok(json) = resp.json::<Value>().await {
-                    let duration = json
-                        .get("data")
-                        .and_then(|d| d.get("duration"))
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(0);
-                    let bitrate = json
-                        .get("data")
-                        .and_then(|d| d.get("bitrate"))
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(0);
-                    // Skip stub/preview responses (duration <= 15s and bitrate <= 1) so cross-source fallback engages
-                    if duration > 15 && bitrate > 1 {
-                        if let Some(u) = json
-                            .get("data")
-                            .and_then(|d| d.get("url"))
-                            .and_then(|v| v.as_str())
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                        {
-                            return Ok(ResolvedUrl {
-                                url: u.to_string(),
-                                quality: quality.to_string(),
-                                headers: HashMap::new(),
-                            });
+
+            let target_rid = track.id.strip_prefix("MUSIC_").unwrap_or(&track.id).trim();
+            let min_valid_secs = if track.duration_ms > 0 && track.duration_ms < 35_000 {
+                5
+            } else {
+                30
+            };
+
+            for &(br, q_label) in tiers {
+                let nmobi_url = format!(
+                    "https://nmobi.kuwo.cn/mobi.s?f=web&source=kwplayercar_ar_6.0.0.9_apk_keluze.apk&from=pc&type=convert_url_with_sign&br={}&rid={}",
+                    br,
+                    urlencoding::encode(target_rid)
+                );
+                if let Ok(resp) = self
+                    .client
+                    .get(&nmobi_url)
+                    .header("User-Agent", "okhttp/3.10.0")
+                    .timeout(Duration::from_secs(5))
+                    .send()
+                    .await
+                {
+                    if let Ok(json) = resp.json::<Value>().await {
+                        let d = json.get("data").unwrap_or(&Value::Null);
+                        let duration = d.get("duration").and_then(|v| v.as_u64()).unwrap_or(0);
+                        let bitrate = d.get("bitrate").and_then(|v| v.as_u64()).unwrap_or(0);
+                        let resp_rid = d
+                            .get("rid")
+                            .and_then(|v| {
+                                v.as_u64()
+                                    .map(|n| n.to_string())
+                                    .or_else(|| v.as_str().map(str::to_string))
+                            })
+                            .unwrap_or_default();
+
+                        // Critical validation: when Kuwo blocks a VIP song, nmobi returns a different
+                        // stub rid (e.g. 260839262) with duration=11 and bitrate=1.
+                        let rid_matches = resp_rid.is_empty() || resp_rid == target_rid;
+                        if rid_matches && duration >= min_valid_secs && bitrate > 1 {
+                            if let Some(u) = d
+                                .get("url")
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                            {
+                                let actual_q = if bitrate >= 1000 || u.contains(".flac") {
+                                    "flac"
+                                } else if bitrate >= 250 {
+                                    "320k"
+                                } else {
+                                    q_label
+                                };
+                                return Ok(ResolvedUrl {
+                                    url: u.to_string(),
+                                    quality: actual_q.to_string(),
+                                    headers: HashMap::new(),
+                                });
+                            }
                         }
                     }
                 }
@@ -469,8 +480,8 @@ impl MusicProvider for KuwoProvider {
             let data: Value = self
                 .client
                 .get(&url)
-                .header("User-Agent", "Mozilla/5.0")
-                .timeout(Duration::from_secs(4))
+                .header("User-Agent", KUWO_UA)
+                .timeout(Duration::from_secs(8))
                 .send()
                 .await
                 .map_err(|e| format!("Kuwo lyric failed: {e}"))?
@@ -490,7 +501,11 @@ impl MusicProvider for KuwoProvider {
                     .get("time")
                     .and_then(|v| v.as_str().and_then(|s| s.parse().ok()).or_else(|| v.as_f64()))
                     .unwrap_or(0.0);
-                let text = item.get("lineLyric").and_then(|v| v.as_str()).unwrap_or("");
+                let text = item
+                    .get("lineLyric")
+                    .and_then(|v| v.as_str())
+                    .map(clean_music_text)
+                    .unwrap_or_default();
                 let mins = (sec / 60.0).floor() as u64;
                 let rem = sec - (mins as f64 * 60.0);
                 lrc.push_str(&format!("[{:02}:{:05.2}]{}\n", mins, rem, text));
@@ -505,48 +520,268 @@ impl MusicProvider for KuwoProvider {
     }
 }
 
+/// Safely parse Kuwo responses that may use single-quoted JSON strings (`{'KEY':'VAL'}`)
+/// without corrupting apostrophes (like `Don't`) or unescaped double quotes inside values.
+fn parse_kuwo_json(raw: &str) -> Result<Value, serde_json::Error> {
+    if let Ok(v) = serde_json::from_str::<Value>(raw) {
+        return Ok(v);
+    }
+    let normalized = convert_kuwo_single_quote_json(raw);
+    serde_json::from_str::<Value>(&normalized)
+}
+
+fn convert_kuwo_single_quote_json(raw: &str) -> String {
+    let chars: Vec<char> = raw.chars().collect();
+    let len = chars.len();
+    let mut out = String::with_capacity(raw.len() + 64);
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut i = 0;
+
+    while i < len {
+        let c = chars[i];
+        if c == '\\' && i + 1 < len {
+            let next = chars[i + 1];
+            if in_single && next == '\'' {
+                out.push('\'');
+            } else {
+                out.push('\\');
+                out.push(next);
+            }
+            i += 2;
+            continue;
+        }
+
+        if !in_single && !in_double {
+            if c == '\'' {
+                in_single = true;
+                out.push('"');
+            } else if c == '"' {
+                in_double = true;
+                out.push('"');
+            } else {
+                out.push(c);
+            }
+        } else if in_double {
+            if c == '"' {
+                in_double = false;
+            }
+            out.push(c);
+        } else {
+            // Inside single-quoted string
+            if c == '"' {
+                out.push('\\');
+                out.push('"');
+            } else if c == '\'' {
+                // Only treat `'` as closing delimiter if followed by JSON structural token (:, }, ], ,)
+                let mut j = i + 1;
+                while j < len && chars[j].is_whitespace() {
+                    j += 1;
+                }
+                let is_closing = j >= len || matches!(chars[j], ':' | ',' | '}' | ']');
+                if is_closing {
+                    in_single = false;
+                    out.push('"');
+                } else {
+                    out.push('\'');
+                }
+            } else if c == '\n' {
+                out.push_str("\\n");
+            } else if c == '\r' {
+                out.push_str("\\r");
+            } else if c == '\t' {
+                out.push_str("\\t");
+            } else {
+                out.push(c);
+            }
+        }
+        i += 1;
+    }
+
+    out
+}
+
+fn normalize_kuwo_artist(raw: &str) -> String {
+    let cleaned = clean_music_text(raw);
+    if cleaned.is_empty() {
+        return "Unknown Artist".to_string();
+    }
+    if cleaned.contains('&') && !cleaned.contains(" & ") {
+        cleaned
+            .split('&')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" / ")
+    } else {
+        cleaned
+    }
+}
+
+fn parse_kuwo_qualities(minfo: &str) -> Vec<String> {
+    let mut qualities = vec!["128k".to_string()];
+    let lower = minfo.to_ascii_lowercase();
+    if lower.is_empty() || lower.contains("320k") || lower.contains("bitrate:320") {
+        qualities.push("320k".to_string());
+    }
+    if lower.contains("flac") || lower.contains("bitrate:2000") {
+        qualities.push("flac".to_string());
+    }
+    qualities
+}
+
 fn parse_kuwo_search_track(item: &Value) -> Option<Track> {
     let raw_id = item.get("MUSICRID")?.as_str()?;
-    let id = raw_id.strip_prefix("MUSIC_").unwrap_or(raw_id).to_string();
-    let name = item.get("SONGNAME")?.as_str()?.to_string();
+    let id = raw_id.strip_prefix("MUSIC_").unwrap_or(raw_id).trim().to_string();
+    if id.is_empty() {
+        return None;
+    }
+    let name = clean_music_text(item.get("SONGNAME")?.as_str()?);
+    if name.is_empty() {
+        return None;
+    }
     let artist = item
         .get("ARTIST")
         .and_then(|v| v.as_str())
-        .unwrap_or("Unknown Artist")
-        .to_string();
+        .map(normalize_kuwo_artist)
+        .unwrap_or_else(|| "Unknown Artist".to_string());
     let album = item
         .get("ALBUM")
         .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
+        .map(clean_music_text)
+        .unwrap_or_default();
+    let album_id = item
+        .get("ALBUMID")
+        .and_then(|v| {
+            v.as_str()
+                .map(str::to_string)
+                .or_else(|| v.as_u64().map(|n| n.to_string()))
+        })
+        .unwrap_or_default();
     let duration_secs = item
         .get("DURATION")
-        .and_then(|v| v.as_str().and_then(|s| s.parse::<u64>().ok()).or_else(|| v.as_u64()))
+        .and_then(|v| {
+            v.as_str()
+                .and_then(|s| s.parse::<u64>().ok())
+                .or_else(|| v.as_u64())
+        })
         .unwrap_or(0);
 
     let cover_url = item
         .get("hts_MVPIC")
         .or_else(|| item.get("web_albumpic_short"))
         .and_then(|v| v.as_str())
+        .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| {
             if s.starts_with("http") {
-                s.to_string()
+                s.replace("http://", "https://")
             } else {
                 format!("https://img1.kuwo.cn/star/albumcover/{s}")
             }
         });
 
+    let minfo = item
+        .get("MINFO")
+        .or_else(|| item.get("N_MINFO"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let qualities = parse_kuwo_qualities(minfo);
+
     Some(Track {
-        id,
+        id: id.clone(),
         source: "kw".to_string(),
         name,
         artist,
         album,
         duration_ms: duration_secs.saturating_mul(1000),
         cover_url,
-        qualities: vec!["128k".to_string(), "320k".to_string(), "flac".to_string()],
-        extra: serde_json::Value::Null,
+        qualities,
+        extra: serde_json::json!({
+            "songId": id,
+            "songmid": id,
+            "albumId": album_id,
+        }),
+    })
+}
+
+fn parse_kuwo_list_track(item: &Value) -> Option<Track> {
+    let raw_id = item
+        .get("id")
+        .or_else(|| item.get("musicrid"))
+        .and_then(|v| {
+            v.as_str()
+                .map(str::to_string)
+                .or_else(|| v.as_u64().map(|n| n.to_string()))
+        })?;
+    let id = raw_id.strip_prefix("MUSIC_").unwrap_or(&raw_id).trim().to_string();
+    if id.is_empty() {
+        return None;
+    }
+    let name = clean_music_text(item.get("name")?.as_str()?);
+    if name.is_empty() {
+        return None;
+    }
+    let artist = item
+        .get("artist")
+        .and_then(|v| v.as_str())
+        .map(normalize_kuwo_artist)
+        .unwrap_or_else(|| "Unknown Artist".to_string());
+    let album = item
+        .get("album")
+        .and_then(|v| v.as_str())
+        .map(clean_music_text)
+        .unwrap_or_default();
+    let album_id = item
+        .get("albumid")
+        .and_then(|v| {
+            v.as_str()
+                .map(str::to_string)
+                .or_else(|| v.as_u64().map(|n| n.to_string()))
+        })
+        .unwrap_or_default();
+    let duration_ms = item
+        .get("duration")
+        .and_then(|v| {
+            v.as_str()
+                .and_then(|s| s.parse::<u64>().ok())
+                .or_else(|| v.as_u64())
+        })
+        .unwrap_or(0)
+        .saturating_mul(1000);
+
+    let cover_url = item
+        .get("img")
+        .or_else(|| item.get("pic"))
+        .or_else(|| item.get("albumpic"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.replace("http://", "https://"));
+
+    let minfo = item
+        .get("n_minfo")
+        .or_else(|| item.get("minfo"))
+        .or_else(|| item.get("N_MINFO"))
+        .or_else(|| item.get("MINFO"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let qualities = parse_kuwo_qualities(minfo);
+
+    Some(Track {
+        id: id.clone(),
+        source: "kw".to_string(),
+        name,
+        artist,
+        album,
+        duration_ms,
+        cover_url,
+        qualities,
+        extra: serde_json::json!({
+            "songId": id,
+            "songmid": id,
+            "albumId": album_id,
+        }),
     })
 }
 

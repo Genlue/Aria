@@ -61,7 +61,7 @@ pub fn QueueDrawer() -> impl IntoView {
                                         let src = source_label(&t.source);
                                         view! {
                                             <div
-                                                class="aira-queue-item"
+                                                class="aria-queue-item"
                                                 data-active=is_active.then_some("1")
                                                 on:click=move |_| state.play_at_index(i)
                                             >
@@ -71,9 +71,9 @@ pub fn QueueDrawer() -> impl IntoView {
                                                     alt=t.name.clone()
                                                     playing=Signal::derive(move || is_active && state.playing.get())
                                                 />
-                                                <div class="aira-queue-item__info">
-                                                    <div class="aira-queue-item__name">{t.name.clone()}</div>
-                                                    <div class="aira-queue-item__artist">
+                                                <div class="aria-queue-item__info">
+                                                    <div class="aria-queue-item__name">{t.name.clone()}</div>
+                                                    <div class="aria-queue-item__artist">
                                                         {format!("{} · {} · {}", t.artist, src, dur)}
                                                     </div>
                                                 </div>

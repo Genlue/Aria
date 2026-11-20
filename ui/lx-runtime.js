@@ -1,4 +1,4 @@
-/* Aira LX Music Custom Source JS Execution Sandbox (window.lx compatibility layer) */
+/* Aria LX Music Custom Source JS Execution Sandbox (window.lx / globalThis.lx compatibility layer) */
 (() => {
   const EVENT_NAMES = {
     request: 'request',
@@ -199,13 +199,10 @@
     const s = new Uint8Array(16);
     for (let i = 0; i < 16; i++) s[i] = block[i] ^ w[i];
     for (let round = 1; round <= nr; round++) {
-      // SubBytes
       for (let i = 0; i < 16; i++) s[i] = SBOX[s[i]];
-      // ShiftRows
       let t = s[1]; s[1] = s[5]; s[5] = s[9]; s[9] = s[13]; s[13] = t;
       t = s[2]; s[2] = s[10]; s[10] = t; t = s[6]; s[6] = s[14]; s[14] = t;
       t = s[15]; s[15] = s[11]; s[11] = s[7]; s[7] = s[3]; s[3] = t;
-      // MixColumns
       if (round < nr) {
         for (let c = 0; c < 4; c++) {
           const idx = c * 4;
@@ -217,7 +214,6 @@
           s[idx + 3] ^= u ^ xtime(a3 ^ a0);
         }
       }
-      // AddRoundKey
       const off = round * 16;
       for (let i = 0; i < 16; i++) s[i] ^= w[off + i];
     }
@@ -252,13 +248,13 @@
   async function zlibTransform(buf, mode) {
     const bytes = bufFrom(buf);
     const StreamCtor = mode === 'inflate' ? window.DecompressionStream : window.CompressionStream;
-    if (!StreamCtor) return bytes;
+    if (!StreamCtor) return wrapBuf(bytes);
     const cs = new StreamCtor('deflate');
     const writer = cs.writable.getWriter();
     writer.write(bytes);
     writer.close();
     const res = new Response(cs.readable);
-    return new Uint8Array(await res.arrayBuffer());
+    return wrapBuf(new Uint8Array(await res.arrayBuffer()));
   }
 
   function parseMeta(scriptText) {
@@ -272,6 +268,121 @@
     return meta;
   }
 
+  function formatByteSize(bytes) {
+    const n = Number(bytes);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)}MB`;
+    if (n >= 1024) return `${(n / 1024).toFixed(1)}KB`;
+    return `${n}B`;
+  }
+
+  function formatInterval(durationMs) {
+    const ms = Number(durationMs) || 0;
+    if (ms <= 0) return '';
+    const mins = Math.floor(ms / 60000);
+    const secs = Math.floor((ms % 60000) / 1000);
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+
+  /**
+   * Build an LX Music v2 spec-compliant `musicInfo` object for `wy`, `tx`, `kg`, `kw`, `mg`.
+   */
+  function buildLxMusicInfo(source, track, quality) {
+    const extra = (track && track.extra && typeof track.extra === 'object') ? track.extra : {};
+    const hash128 = String(extra.hash || (source === 'kg' ? track.id : '') || '').toLowerCase();
+    const hash320 = String(extra['320hash'] || extra.hash320 || '').toLowerCase();
+    const hashFlac = String(extra.sqhash || extra.hashFlac || '').toLowerCase();
+    const hashHires = String(extra.highhash || extra.hashHires || '').toLowerCase();
+
+    let targetHash = hash128;
+    const qLower = String(quality || '320k').toLowerCase();
+    if (qLower === 'flac24bit') {
+      targetHash = hashHires || hashFlac || hash320 || hash128;
+    } else if (qLower === 'flac') {
+      targetHash = hashFlac || hash320 || hash128;
+    } else if (qLower === '320k') {
+      targetHash = hash320 || hash128;
+    }
+
+    const size128Str = formatByteSize(extra.size128);
+    const size320Str = formatByteSize(extra.size320);
+    const sizeFlacStr = formatByteSize(extra.sizeFlac);
+
+    const qualities = Array.isArray(track.qualities) && track.qualities.length > 0
+      ? track.qualities
+      : ['128k', '320k'];
+
+    const _types = {};
+    const types = [];
+    for (const q of qualities) {
+      let qHash = '';
+      let qSize = '';
+      if (q === '128k') {
+        qHash = hash128;
+        qSize = size128Str;
+      } else if (q === '320k') {
+        qHash = hash320 || hash128;
+        qSize = size320Str;
+      } else if (q === 'flac') {
+        qHash = hashFlac || hash320 || hash128;
+        qSize = sizeFlacStr;
+      } else if (q === 'flac24bit') {
+        qHash = hashHires || hashFlac || hash320 || hash128;
+      }
+      const entry = qHash ? { size: qSize, hash: qHash } : { size: qSize };
+      _types[q] = entry;
+      types.push({ type: q, ...entry });
+    }
+
+    const songmid = String(
+      extra.songmid || (source === 'kg' ? (extra.albumAudioId || extra.audioId || track.id) : track.id)
+    );
+    const songId = String(extra.songId || track.id);
+    const strMediaMid = String(extra.mediaMid || extra.strMediaMid || songmid);
+    const albumId = String(extra.albumMid || extra.albumId || '');
+    const audioId = String(extra.audioId || '');
+    const albumAudioId = String(extra.albumAudioId || '');
+
+    return {
+      ...extra,
+      id: track.id,
+      songmid,
+      songId,
+      strMediaMid,
+      media_mid: strMediaMid,
+      hash: targetHash || track.id,
+      albumId,
+      albummid: albumId,
+      album_id: albumId,
+      audioId,
+      audio_id: audioId,
+      albumAudioId,
+      album_audio_id: albumAudioId,
+      name: track.name,
+      singer: track.artist,
+      albumName: track.album || '',
+      img: track.coverUrl || '',
+      interval: formatInterval(track.durationMs),
+      duration: Math.round((Number(track.durationMs) || 0) / 1000),
+      source,
+      types,
+      _types,
+      meta: {
+        songId: source === 'tx' ? songmid : (source === 'kg' ? (albumAudioId || audioId || track.id) : songId),
+        rawSongId: songId,
+        albumId,
+        strMediaMid,
+        albumName: track.album || '',
+        picUrl: track.coverUrl || '',
+        hash: targetHash || track.id,
+        qualitys: types,
+        _qualitys: _types,
+        types,
+        _types,
+      },
+    };
+  }
+
   let activeRuntime = null;
 
   async function invokeHttpProxy(url, options) {
@@ -280,14 +391,22 @@
     const headers = opts.headers ? { ...opts.headers } : {};
     let bodyStr = null;
 
-    if (opts.form && typeof opts.form === 'object') {
-      bodyStr = new URLSearchParams(opts.form).toString();
+    const formObj = opts.form || opts.formData;
+    if (formObj && typeof formObj === 'object') {
+      bodyStr = new URLSearchParams(formObj).toString();
       if (!headers['Content-Type'] && !headers['content-type']) {
         headers['Content-Type'] = 'application/x-www-form-urlencoded';
+      }
+    } else if (opts.json && typeof opts.json === 'object') {
+      bodyStr = JSON.stringify(opts.json);
+      if (!headers['Content-Type'] && !headers['content-type']) {
+        headers['Content-Type'] = 'application/json';
       }
     } else if (opts.body !== undefined && opts.body !== null) {
       if (typeof opts.body === 'string') {
         bodyStr = opts.body;
+      } else if (opts.body instanceof Uint8Array) {
+        bodyStr = bufToString(opts.body, 'utf8');
       } else {
         bodyStr = JSON.stringify(opts.body);
         if (!headers['Content-Type'] && !headers['content-type']) {
@@ -315,7 +434,11 @@
       }
       const respHeaders = resp.headers || {};
       const ct = respHeaders['content-type'] || respHeaders['Content-Type'] || '';
-      if (!resp.isBase64 && typeof parsedBody === 'string' && (ct.includes('json') || parsedBody.trim().startsWith('{') || parsedBody.trim().startsWith('['))) {
+      if (
+        !resp.isBase64 &&
+        typeof parsedBody === 'string' &&
+        (opts.json === true || ct.includes('json') || parsedBody.trim().startsWith('{') || parsedBody.trim().startsWith('['))
+      ) {
         try { parsedBody = JSON.parse(parsedBody); } catch (_) {}
       }
       return {
@@ -346,7 +469,7 @@
     };
   }
 
-  window.AiraLxRuntime = {
+  window.AriaLxRuntime = {
     async loadScript(id, scriptText) {
       this.unload();
       const meta = parseMeta(scriptText);
@@ -473,43 +596,53 @@
         throw new Error('No active LX custom source loaded');
       }
       const handler = activeRuntime.handlers[EVENT_NAMES.request];
-      const extra = (track && track.extra && typeof track.extra === 'object') ? track.extra : {};
-      const musicInfo = {
-        ...extra,
-        id: track.id,
-        songmid: extra.songmid || track.id,
-        hash: extra.hash || track.id,
-        songId: extra.songId || track.id,
-        name: track.name,
-        singer: track.artist,
-        albumName: track.album,
-        img: track.coverUrl || '',
-        interval: track.durationMs ? `${Math.floor(track.durationMs / 60000)}:${String(Math.floor((track.durationMs % 60000) / 1000)).padStart(2, '0')}` : '',
-        source,
-        types: (track.qualities || ['128k', '320k']).map((q) => ({ type: q, size: '' })),
-        _types: Object.fromEntries((track.qualities || ['128k', '320k']).map((q) => [q, { size: '' }])),
-        meta: {
-          songId: track.id,
-          albumId: extra.albumId || '',
-        },
-      };
 
-      const callPromise = Promise.resolve(
-        handler({
-          source,
-          action: 'musicUrl',
-          info: { type: quality, musicInfo },
-        })
-      );
+      // Determine ordered candidate quality tiers (auto-downgrade if higher quality fails or isn't supported)
+      const qLower = String(quality || '320k').toLowerCase();
+      let candidateQualities = ['320k', '128k'];
+      if (qLower === 'flac24bit') {
+        candidateQualities = ['flac24bit', 'flac', '320k', '128k'];
+      } else if (qLower === 'flac') {
+        candidateQualities = ['flac', '320k', '128k'];
+      } else if (qLower === '128k') {
+        candidateQualities = ['128k'];
+      }
 
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('LX source request timeout')), 12000)
-      );
+      const srcConfig = activeRuntime.sources && activeRuntime.sources[source];
+      const declaredQualities = srcConfig && Array.isArray(srcConfig.qualitys) && srcConfig.qualitys.length > 0
+        ? srcConfig.qualitys
+        : null;
+      if (declaredQualities) {
+        const filtered = candidateQualities.filter((q) => declaredQualities.includes(q));
+        if (filtered.length > 0) {
+          candidateQualities = filtered;
+        }
+      }
 
-      const res = await Promise.race([callPromise, timeoutPromise]);
-      if (typeof res === 'string' && res.startsWith('http')) return res;
-      if (res && typeof res.url === 'string' && res.url.startsWith('http')) return res.url;
-      throw new Error('LX source returned invalid musicUrl');
+      let lastErr = null;
+      for (const q of candidateQualities) {
+        const musicInfo = buildLxMusicInfo(source, track, q);
+        try {
+          const callPromise = Promise.resolve(
+            handler({
+              source,
+              action: 'musicUrl',
+              info: { type: q, musicInfo },
+            })
+          );
+          const timeoutPromise = new Promise((_, reject) =>
+            setTimeout(() => reject(new Error('LX source request timeout')), 10000)
+          );
+          const res = await Promise.race([callPromise, timeoutPromise]);
+          if (typeof res === 'string' && res.startsWith('http')) return res;
+          if (res && typeof res.url === 'string' && res.url.startsWith('http')) return res.url;
+          lastErr = new Error('LX source returned invalid musicUrl');
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+
+      throw lastErr || new Error('LX source returned invalid musicUrl');
     },
 
     async requestLyric(source, track) {
@@ -517,6 +650,7 @@
         throw new Error('No active LX custom source loaded');
       }
       const handler = activeRuntime.handlers[EVENT_NAMES.request];
+      const musicInfo = buildLxMusicInfo(source, track, '128k');
       const res = await Promise.race([
         Promise.resolve(
           handler({
@@ -524,13 +658,7 @@
             action: 'lyric',
             info: {
               type: 'lyric',
-              musicInfo: {
-                id: track.id,
-                songmid: track.id,
-                name: track.name,
-                singer: track.artist,
-                source,
-              },
+              musicInfo,
             },
           })
         ),

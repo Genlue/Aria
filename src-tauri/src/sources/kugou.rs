@@ -2,12 +2,13 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use base64::Engine as _;
+use md5::{Digest, Md5};
 use serde_json::Value;
 
 use crate::models::{
     ChartInfo, LyricData, PlaylistDetail, PlaylistSummary, SearchResult, Track,
 };
-use crate::sources::{BoxFuture, MusicProvider, ResolvedUrl};
+use crate::sources::{clean_music_text, BoxFuture, MusicProvider, ResolvedUrl};
 
 #[derive(Clone)]
 pub struct KugouProvider {
@@ -95,7 +96,7 @@ impl MusicProvider for KugouProvider {
                         .take(24)
                         .filter_map(|item| {
                             let id = item.get("rankid")?.as_u64()?.to_string();
-                            let name = item.get("rankname")?.as_str()?.to_string();
+                            let name = clean_music_text(item.get("rankname")?.as_str()?);
                             let description = item
                                 .get("intro")
                                 .and_then(|v| v.as_str())
@@ -104,7 +105,7 @@ impl MusicProvider for KugouProvider {
                             let cover_url = item
                                 .get("imgurl")
                                 .and_then(|v| v.as_str())
-                                .map(|s| s.replace("{size}", "400"));
+                                .map(normalize_kugou_img);
                             let update_freq = item
                                 .get("update_frequency")
                                 .and_then(|v| v.as_str())
@@ -176,10 +177,7 @@ impl MusicProvider for KugouProvider {
         limit: u32,
     ) -> BoxFuture<'a, Result<Vec<PlaylistSummary>, String>> {
         Box::pin(async move {
-            let url = format!(
-                "http://m.kugou.com/plist/index?json=true&page={}",
-                page
-            );
+            let url = format!("http://m.kugou.com/plist/index?json=true&page={}", page);
             let data: Value = self
                 .client
                 .get(&url)
@@ -205,7 +203,7 @@ impl MusicProvider for KugouProvider {
                                 .get("specialid")
                                 .and_then(|v| v.as_u64())
                                 .map(|v| v.to_string())?;
-                            let name = item.get("specialname")?.as_str()?.to_string();
+                            let name = clean_music_text(item.get("specialname")?.as_str()?);
                             let creator = item
                                 .get("username")
                                 .and_then(|v| v.as_str())
@@ -214,7 +212,7 @@ impl MusicProvider for KugouProvider {
                             let cover_url = item
                                 .get("imgurl")
                                 .and_then(|v| v.as_str())
-                                .map(|s| s.replace("{size}", "400"));
+                                .map(normalize_kugou_img);
                             let play_count = item
                                 .get("playcount")
                                 .and_then(|v| v.as_u64())
@@ -281,8 +279,8 @@ impl MusicProvider for KugouProvider {
                 name: info
                     .get("specialname")
                     .and_then(|v| v.as_str())
-                    .unwrap_or("Kugou Playlist")
-                    .to_string(),
+                    .map(clean_music_text)
+                    .unwrap_or_else(|| "Kugou Playlist".to_string()),
                 creator: info
                     .get("nickname")
                     .or_else(|| info.get("username"))
@@ -292,7 +290,7 @@ impl MusicProvider for KugouProvider {
                 cover_url: info
                     .get("imgurl")
                     .and_then(|v| v.as_str())
-                    .map(|s| s.replace("{size}", "400")),
+                    .map(normalize_kugou_img),
                 play_count: info.get("playcount").and_then(|v| v.as_u64()).unwrap_or(0),
                 track_count: tracks.len() as u32,
             };
@@ -307,49 +305,142 @@ impl MusicProvider for KugouProvider {
         quality: &'a str,
     ) -> BoxFuture<'a, Result<ResolvedUrl, String>> {
         Box::pin(async move {
-            let hash = track
+            let hash_128 = track
                 .extra
                 .get("hash")
                 .and_then(|v| v.as_str())
-                .unwrap_or(&track.id);
-            let url = format!(
-                "https://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash={}",
-                urlencoding::encode(hash)
-            );
-            let data: Value = self
-                .client
-                .get(&url)
-                .header("User-Agent", "Mozilla/5.0")
-                .timeout(Duration::from_secs(6))
-                .send()
-                .await
-                .map_err(|e| format!("Kugou playInfo failed: {e}"))?
-                .json()
-                .await
-                .map_err(|e| format!("Kugou playInfo JSON failed: {e}"))?;
-
-            let play_url = data
-                .get("url")
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(&track.id)
+                .to_ascii_lowercase();
+            let hash_320 = track
+                .extra
+                .get("320hash")
+                .or_else(|| track.extra.get("hash320"))
                 .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| {
-                    let err = data
-                        .get("error")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("no playable url");
-                    format!("Kugou unavailable: {err}")
-                })?;
+                .map(|s| s.trim().to_ascii_lowercase())
+                .unwrap_or_default();
+            let hash_flac = track
+                .extra
+                .get("sqhash")
+                .or_else(|| track.extra.get("hashFlac"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_ascii_lowercase())
+                .unwrap_or_default();
 
-            Ok(ResolvedUrl {
-                url: play_url.to_string(),
-                quality: if quality.is_empty() {
-                    "128k".to_string()
-                } else {
-                    quality.to_string()
-                },
-                headers: HashMap::new(),
-            })
+            // Build ordered candidate (quality_label, hash) list from requested quality down to 128k
+            let mut candidates: Vec<(&'static str, String)> = Vec::new();
+            match quality.trim().to_ascii_lowercase().as_str() {
+                "flac" | "flac24bit" => {
+                    if !hash_flac.is_empty() {
+                        candidates.push(("flac", hash_flac));
+                    }
+                    if !hash_320.is_empty() {
+                        candidates.push(("320k", hash_320));
+                    }
+                    candidates.push(("128k", hash_128));
+                }
+                "320k" => {
+                    if !hash_320.is_empty() {
+                        candidates.push(("320k", hash_320));
+                    }
+                    candidates.push(("128k", hash_128));
+                }
+                _ => {
+                    candidates.push(("128k", hash_128));
+                }
+            }
+
+            let is_long_track = track.duration_ms == 0 || track.duration_ms > 60_000;
+            let mut last_err = String::from("no playable url");
+
+            for (q_label, h) in &candidates {
+                // 1. Try Kugou trackercdn v2 (supports 128k / 320k / flac hashes directly)
+                let key = md5_hex(&format!("{h}kgcloudv2"));
+                let tracker_url = format!(
+                    "http://trackercdn.kugou.com/i/v2/?cmd=25&hash={}&key={}&pid=1&behavior=play",
+                    urlencoding::encode(h),
+                    key
+                );
+                if let Ok(resp) = self
+                    .client
+                    .get(&tracker_url)
+                    .header("User-Agent", "Mozilla/5.0")
+                    .timeout(Duration::from_secs(5))
+                    .send()
+                    .await
+                {
+                    if let Ok(data) = resp.json::<Value>().await {
+                        // Reject 60-second trial clips that carry trans_param.hash_offset
+                        let has_trial_offset = data
+                            .get("trans_param")
+                            .and_then(|tp| tp.get("hash_offset"))
+                            .map(|v| !v.is_null())
+                            .unwrap_or(false);
+                        let time_len = data.get("timeLength").and_then(|v| v.as_u64()).unwrap_or(0);
+                        let is_truncated = is_long_track && time_len > 0 && time_len < 45;
+
+                        if !has_trial_offset && !is_truncated {
+                            let url_opt = data
+                                .get("url")
+                                .and_then(|v| {
+                                    v.as_array()
+                                        .and_then(|arr| arr.first())
+                                        .and_then(|x| x.as_str())
+                                        .or_else(|| v.as_str())
+                                })
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty());
+
+                            if let Some(play_url) = url_opt {
+                                return Ok(ResolvedUrl {
+                                    url: play_url.to_string(),
+                                    quality: (*q_label).to_string(),
+                                    headers: HashMap::new(),
+                                });
+                            }
+                        }
+                    }
+                }
+
+                // 2. Fallback to m.kugou.com playInfo
+                let mobile_url = format!(
+                    "https://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash={}",
+                    urlencoding::encode(h)
+                );
+                if let Ok(resp) = self
+                    .client
+                    .get(&mobile_url)
+                    .header("User-Agent", "Mozilla/5.0")
+                    .header("Referer", "https://m.kugou.com/")
+                    .timeout(Duration::from_secs(5))
+                    .send()
+                    .await
+                {
+                    if let Ok(data) = resp.json::<Value>().await {
+                        let time_len = data.get("timeLength").and_then(|v| v.as_u64()).unwrap_or(0);
+                        let is_truncated = is_long_track && time_len > 0 && time_len < 45;
+                        if !is_truncated {
+                            if let Some(play_url) = data
+                                .get("url")
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                            {
+                                return Ok(ResolvedUrl {
+                                    url: play_url.to_string(),
+                                    quality: (*q_label).to_string(),
+                                    headers: HashMap::new(),
+                                });
+                            }
+                        }
+                        if let Some(err) = data.get("error").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                            last_err = err.to_string();
+                        }
+                    }
+                }
+            }
+
+            Err(format!("Kugou unavailable: {last_err}"))
         })
     }
 
@@ -432,8 +523,25 @@ impl MusicProvider for KugouProvider {
     }
 }
 
+fn md5_hex(input: &str) -> String {
+    let mut hasher = Md5::new();
+    hasher.update(input.as_bytes());
+    let digest = hasher.finalize();
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn normalize_kugou_img(raw: &str) -> String {
+    raw.trim()
+        .replace("{size}", "400")
+        .replace("http://", "https://")
+}
+
 fn parse_kugou_track(item: &Value) -> Option<Track> {
-    let hash = item.get("hash")?.as_str()?.trim().to_string();
+    let hash = item
+        .get("hash")
+        .and_then(|v| v.as_str())?
+        .trim()
+        .to_ascii_lowercase();
     if hash.is_empty() {
         return None;
     }
@@ -441,7 +549,8 @@ fn parse_kugou_track(item: &Value) -> Option<Track> {
     let raw_filename = item
         .get("filename")
         .and_then(|v| v.as_str())
-        .unwrap_or("");
+        .map(clean_music_text)
+        .unwrap_or_default();
     let (parsed_artist, parsed_name) = if let Some((a, n)) = raw_filename.split_once(" - ") {
         (a.trim().to_string(), n.trim().to_string())
     } else {
@@ -451,17 +560,17 @@ fn parse_kugou_track(item: &Value) -> Option<Track> {
     let name = item
         .get("songname")
         .and_then(|v| v.as_str())
-        .map(str::trim)
+        .map(clean_music_text)
         .filter(|s| !s.is_empty())
-        .map(str::to_string)
         .unwrap_or(parsed_name);
+    if name.is_empty() {
+        return None;
+    }
 
     let artist = item
         .get("singername")
         .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+        .map(clean_music_text)
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| {
             if parsed_artist.is_empty() {
@@ -474,36 +583,73 @@ fn parse_kugou_track(item: &Value) -> Option<Track> {
     let album = item
         .get("album_name")
         .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
+        .map(clean_music_text)
+        .unwrap_or_default();
 
     let duration_secs = item
         .get("duration")
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
 
-    let mut qualities = vec!["128k".to_string()];
-    if item
+    let hash_320 = item
         .get("320hash")
         .and_then(|v| v.as_str())
-        .map(|s| !s.is_empty())
-        .unwrap_or(false)
-    {
-        qualities.push("320k".to_string());
-    }
-    if item
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    let hash_flac = item
         .get("sqhash")
         .and_then(|v| v.as_str())
-        .map(|s| !s.is_empty())
-        .unwrap_or(false)
-    {
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+
+    let size_128 = item.get("filesize").and_then(|v| v.as_u64()).unwrap_or(0);
+    let size_320 = item.get("320filesize").and_then(|v| v.as_u64()).unwrap_or(0);
+    let size_flac = item.get("sqfilesize").and_then(|v| v.as_u64()).unwrap_or(0);
+
+    let mut qualities = vec!["128k".to_string()];
+    if !hash_320.is_empty() {
+        qualities.push("320k".to_string());
+    }
+    if !hash_flac.is_empty() {
         qualities.push("flac".to_string());
     }
 
     let album_id = item
         .get("album_id")
-        .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string())))
+        .and_then(|v| {
+            v.as_str()
+                .map(str::to_string)
+                .or_else(|| v.as_u64().map(|n| n.to_string()))
+        })
         .unwrap_or_default();
+    let audio_id = item
+        .get("audio_id")
+        .and_then(|v| {
+            v.as_str()
+                .map(str::to_string)
+                .or_else(|| v.as_u64().map(|n| n.to_string()))
+        })
+        .unwrap_or_default();
+    let album_audio_id = item
+        .get("album_audio_id")
+        .and_then(|v| {
+            v.as_str()
+                .map(str::to_string)
+                .or_else(|| v.as_u64().map(|n| n.to_string()))
+        })
+        .unwrap_or_default();
+
+    let cover_url = item
+        .get("trans_param")
+        .and_then(|tp| tp.get("union_cover"))
+        .and_then(|v| v.as_str())
+        .or_else(|| item.get("imgurl").and_then(|v| v.as_str()))
+        .or_else(|| item.get("img").and_then(|v| v.as_str()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(normalize_kugou_img);
+
+    let privilege = item.get("privilege").and_then(|v| v.as_u64()).unwrap_or(0);
 
     Some(Track {
         id: hash.clone(),
@@ -512,11 +658,22 @@ fn parse_kugou_track(item: &Value) -> Option<Track> {
         artist,
         album,
         duration_ms: duration_secs.saturating_mul(1000),
-        cover_url: None,
+        cover_url,
         qualities,
         extra: serde_json::json!({
             "hash": hash,
+            "320hash": hash_320,
+            "sqhash": hash_flac,
+            "hash320": hash_320,
+            "hashFlac": hash_flac,
+            "size128": size_128,
+            "size320": size_320,
+            "sizeFlac": size_flac,
             "albumId": album_id,
+            "audioId": audio_id,
+            "albumAudioId": album_audio_id,
+            "songmid": if album_audio_id.is_empty() { audio_id } else { album_audio_id },
+            "privilege": privilege,
         }),
     })
 }

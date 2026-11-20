@@ -27,7 +27,7 @@ impl Storage {
         dirs::data_dir()
             .or_else(dirs::data_local_dir)
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("Aira")
+            .join("Aria")
     }
 
     pub fn new_default() -> Result<Self, String> {
@@ -45,7 +45,7 @@ impl Storage {
         let mut library: LibraryState = read_json_or_default(&library_path)?;
         if library.settings.download_dir.trim().is_empty() {
             let dl_dir = dirs::audio_dir()
-                .map(|p| p.join("Aira"))
+                .map(|p| p.join("Aria"))
                 .unwrap_or_else(|| base_dir.join("downloads"));
             library.settings.download_dir = dl_dir.to_string_lossy().to_string();
         }
@@ -215,6 +215,15 @@ impl Storage {
         self.persist_library(&snapshot)
     }
 
+    pub fn clear_history(&self) -> Result<(), String> {
+        let snapshot = {
+            let mut guard = self.library.write().map_err(|e| e.to_string())?;
+            guard.history.clear();
+            guard.clone()
+        };
+        self.persist_library(&snapshot)
+    }
+
     pub fn add_local_folder(&self, folder: &str) -> Result<AppSettings, String> {
         let (settings, snapshot) = {
             let mut guard = self.library.write().map_err(|e| e.to_string())?;
@@ -226,6 +235,19 @@ impl Storage {
             {
                 guard.settings.local_folders.push(folder.to_string());
             }
+            (guard.settings.clone(), guard.clone())
+        };
+        self.persist_library(&snapshot)?;
+        Ok(settings)
+    }
+
+    pub fn remove_local_folder(&self, folder: &str) -> Result<AppSettings, String> {
+        let (settings, snapshot) = {
+            let mut guard = self.library.write().map_err(|e| e.to_string())?;
+            guard
+                .settings
+                .local_folders
+                .retain(|f| !f.eq_ignore_ascii_case(folder));
             (guard.settings.clone(), guard.clone())
         };
         self.persist_library(&snapshot)?;

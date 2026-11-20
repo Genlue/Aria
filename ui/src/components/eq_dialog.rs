@@ -48,12 +48,12 @@ pub fn EqDialog() -> impl IntoView {
                     />
                 </Cluster>
 
-                <div class="aira-eq-bands">
+                <div class="aria-eq-bands">
                     {(0..10).map(|idx| {
                         let freq = EQ_LABELS[idx];
                         view! {
-                            <div class="aira-eq-band">
-                                <span class="aira-eq-band__db">
+                            <div class="aria-eq-band">
+                                <span class="aria-eq-band__db">
                                     {move || {
                                         let v = state.eq_bands.get()[idx];
                                         if v >= 0.0 { format!("+{v:.0}") } else { format!("{v:.0}") }
@@ -72,7 +72,7 @@ pub fn EqDialog() -> impl IntoView {
                                         }
                                     }
                                 />
-                                <span class="aira-eq-band__freq">{freq}</span>
+                                <span class="aria-eq-band__freq">{freq}</span>
                             </div>
                         }
                     }).collect_view()}

@@ -82,6 +82,8 @@ pub struct StreamInfo {
     pub source: String,
     #[serde(default)]
     pub headers: HashMap<String, String>,
+    #[serde(default)]
+    pub cached: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -124,6 +126,20 @@ pub struct AppSettings {
     pub local_folders: Vec<String>,
     #[serde(default)]
     pub active_lx_source_id: Option<String>,
+    #[serde(default = "default_true")]
+    pub cache_enabled: bool,
+    #[serde(default = "default_cache_max_mb")]
+    pub cache_max_mb: u64,
+    #[serde(default = "default_true")]
+    pub prefetch_next: bool,
+    #[serde(default = "default_volume")]
+    pub volume: f64,
+    #[serde(default = "default_play_mode")]
+    pub play_mode: String,
+    #[serde(default = "default_eq_preset")]
+    pub eq_preset: String,
+    #[serde(default = "default_eq_bands")]
+    pub eq_bands: Vec<f64>,
 }
 
 fn default_source() -> String {
@@ -146,6 +162,26 @@ fn default_true() -> bool {
     true
 }
 
+fn default_cache_max_mb() -> u64 {
+    1024
+}
+
+fn default_volume() -> f64 {
+    0.8
+}
+
+fn default_play_mode() -> String {
+    "loop_list".to_string()
+}
+
+fn default_eq_preset() -> String {
+    "flat".to_string()
+}
+
+fn default_eq_bands() -> Vec<f64> {
+    vec![0.0; 10]
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -157,6 +193,13 @@ impl Default for AppSettings {
             download_dir: String::new(),
             local_folders: Vec::new(),
             active_lx_source_id: None,
+            cache_enabled: true,
+            cache_max_mb: default_cache_max_mb(),
+            prefetch_next: true,
+            volume: default_volume(),
+            play_mode: default_play_mode(),
+            eq_preset: default_eq_preset(),
+            eq_bands: default_eq_bands(),
         }
     }
 }
@@ -204,6 +247,58 @@ pub struct DownloadRecord {
     pub size_bytes: u64,
     pub quality: String,
     pub downloaded_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CachedAudioEntry {
+    pub cache_key: String,
+    pub track_key: String,
+    pub track: Track,
+    pub requested_quality: String,
+    pub actual_quality: String,
+    pub actual_source: String,
+    pub file_name: String,
+    pub size_bytes: u64,
+    pub created_at: u64,
+    pub last_accessed_at: u64,
+    pub play_count: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheStats {
+    pub audio_count: usize,
+    pub audio_bytes: u64,
+    pub lyric_count: usize,
+    pub lyric_bytes: u64,
+    pub api_entry_count: usize,
+    pub total_bytes: u64,
+    pub max_bytes: u64,
+    pub cache_dir: String,
+    pub cache_enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub current_version: String,
+    pub latest_version: String,
+    pub has_update: bool,
+    #[serde(default)]
+    pub release_name: String,
+    #[serde(default)]
+    pub release_notes: String,
+    #[serde(default)]
+    pub published_at: String,
+    #[serde(default)]
+    pub html_url: String,
+    #[serde(default)]
+    pub asset_name: Option<String>,
+    #[serde(default)]
+    pub download_url: Option<String>,
+    #[serde(default)]
+    pub asset_size: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,6 +353,23 @@ pub fn format_duration(ms: u64) -> String {
     let mins = total_secs / 60;
     let secs = total_secs % 60;
     format!("{mins:02}:{secs:02}")
+}
+
+/// Format byte sizes into human-readable B / KB / MB / GB strings.
+pub fn format_bytes(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.2} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.1} MB", b / MB)
+    } else if b >= KB {
+        format!("{:.1} KB", b / KB)
+    } else {
+        format!("{bytes} B")
+    }
 }
 
 /// Human-friendly source badge label.
@@ -360,6 +472,7 @@ fn parse_lrc_timestamp(tag: &str) -> Option<u64> {
 }
 
 /// Find the active lyric line index for `current_ms`.
+#[allow(dead_code)]
 pub fn active_lyric_index(lines: &[ParsedLyricLine], current_ms: u64) -> Option<usize> {
     if lines.is_empty() {
         return None;

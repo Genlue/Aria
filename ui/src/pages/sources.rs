@@ -108,20 +108,78 @@ pub fn SourcesPage() -> impl IntoView {
 
     let test_active_source = move || {
         let supported = state.lx_supported_sources.get_untracked();
-        let src = supported.first().cloned().unwrap_or_else(|| "wy".into());
+        let src = if supported.iter().any(|s| s == "wy") {
+            "wy".to_string()
+        } else {
+            supported.first().cloned().unwrap_or_else(|| "wy".into())
+        };
         testing.set(true);
         test_result.set(None);
         spawn_local(async move {
-            let probe = Track {
-                id: "1868553".to_string(),
-                source: src.clone(),
-                name: "晴天".to_string(),
-                artist: "周杰伦".to_string(),
-                album: "叶惠美".to_string(),
-                duration_ms: 269_000,
-                cover_url: None,
-                qualities: vec!["128k".into(), "320k".into()],
-                extra: serde_json::Value::Null,
+            let probe = match src.as_str() {
+                "tx" => Track {
+                    id: "0039MnYb0qxYhV".to_string(),
+                    source: "tx".to_string(),
+                    name: "晴天".to_string(),
+                    artist: "周杰伦".to_string(),
+                    album: "叶惠美".to_string(),
+                    duration_ms: 269_000,
+                    cover_url: None,
+                    qualities: vec!["128k".into(), "320k".into()],
+                    extra: serde_json::json!({
+                        "songId": "97773",
+                        "songmid": "0039MnYb0qxYhV",
+                        "mediaMid": "003Qui1q2u1Zho",
+                        "strMediaMid": "003Qui1q2u1Zho",
+                        "albumMid": "000MkMni19ClKG",
+                    }),
+                },
+                "kg" => Track {
+                    id: "b3a52a7a958bf0aed0ebfba2e9a818b7".to_string(),
+                    source: "kg".to_string(),
+                    name: "晴天".to_string(),
+                    artist: "周杰伦".to_string(),
+                    album: "叶惠美".to_string(),
+                    duration_ms: 269_000,
+                    cover_url: None,
+                    qualities: vec!["128k".into(), "320k".into()],
+                    extra: serde_json::json!({
+                        "hash": "b3a52a7a958bf0aed0ebfba2e9a818b7",
+                        "320hash": "1b56126a8a03924f1dd066259c095cbc",
+                        "sqhash": "0a69169202de95aaf24a9944ccf0730d",
+                        "albumId": "979871",
+                        "audioId": "20505418",
+                        "albumAudioId": "32100650",
+                    }),
+                },
+                "kw" => Track {
+                    id: "228908".to_string(),
+                    source: "kw".to_string(),
+                    name: "晴天".to_string(),
+                    artist: "周杰伦".to_string(),
+                    album: "叶惠美".to_string(),
+                    duration_ms: 269_000,
+                    cover_url: None,
+                    qualities: vec!["128k".into(), "320k".into()],
+                    extra: serde_json::json!({
+                        "songId": "228908",
+                        "songmid": "228908",
+                    }),
+                },
+                _ => Track {
+                    id: "108914".to_string(),
+                    source: src.clone(),
+                    name: "江南".to_string(),
+                    artist: "林俊杰".to_string(),
+                    album: "第二天堂".to_string(),
+                    duration_ms: 267_946,
+                    cover_url: None,
+                    qualities: vec!["128k".into(), "320k".into()],
+                    extra: serde_json::json!({
+                        "songId": "108914",
+                        "songmid": "108914",
+                    }),
+                },
             };
             match tauri_bridge::lx_runtime_request_music_url(&src, &probe, "128k").await {
                 Ok(url) => {
@@ -143,7 +201,7 @@ pub fn SourcesPage() -> impl IntoView {
                 <SectionTitle>"内置在线音源引擎"</SectionTitle>
                 <Card>
                     <Row label="内置多平台聚合" hint="内置搜索、榜单、歌单与跨源自动回退">
-                        <div class="aira-chips">
+                        <div class="aria-chips">
                             <Badge label="网易云 wy" variant=BadgeVariant::Accent />
                             <Badge label="酷我 kw" variant=BadgeVariant::Accent />
                             <Badge label="酷狗 kg" variant=BadgeVariant::Accent />
@@ -165,17 +223,19 @@ pub fn SourcesPage() -> impl IntoView {
                                                 <Cluster>
                                                     <Badge label="运行中" variant=BadgeVariant::Accent />
                                                     <strong>{info.info.name}</strong>
-                                                    <span class="aira-muted">{format!("v{}", info.info.version)}</span>
+                                                    <span class="aria-muted">{format!("v{}", info.info.version)}</span>
                                                 </Cluster>
                                                 <Cluster>
-                                                    <Button
-                                                        label=if testing.get() { "测试中..." } else { "测试音源" }
-                                                        icon=IconName::SPARKLES
-                                                        variant=ButtonVariant::Tonal
-                                                        size=Size::Sm
-                                                        disabled=Signal::derive(move || testing.get())
-                                                        on_click=Callback::new(move |_| test_active_source())
-                                                    />
+                                                    {move || view! {
+                                                        <Button
+                                                            label=if testing.get() { "测试中..." } else { "测试音源" }
+                                                            icon=IconName::SPARKLES
+                                                            variant=ButtonVariant::Tonal
+                                                            size=Size::Sm
+                                                            disabled=Signal::derive(move || testing.get())
+                                                            on_click=Callback::new(move |_| test_active_source())
+                                                        />
+                                                    }}
                                                     <Button
                                                         label="停用"
                                                         variant=ButtonVariant::Plain
@@ -184,8 +244,8 @@ pub fn SourcesPage() -> impl IntoView {
                                                     />
                                                 </Cluster>
                                             </Cluster>
-                                            <div class="aira-chips">
-                                                <span class="aira-muted">"支持平台："</span>
+                                            <div class="aria-chips">
+                                                <span class="aria-muted">"支持平台："</span>
                                                 {keys.into_iter().map(|k| view! {
                                                     <Badge label=format!("{} ({k})", source_label(&k)) variant=BadgeVariant::Neutral />
                                                 }).collect_view()}
@@ -251,7 +311,7 @@ pub fn SourcesPage() -> impl IntoView {
                             <Divider />
 
                             <Stack>
-                                <span class="aira-muted">"或直接粘贴脚本代码："</span>
+                                <span class="aria-muted">"或直接粘贴脚本代码："</span>
                                 <TextArea
                                     value=script_input
                                     placeholder="// @name 我的音源\n// @version 1.0.0\nconst { EVENT_NAMES, on, send, request } = window.lx ..."
@@ -306,7 +366,7 @@ pub fn SourcesPage() -> impl IntoView {
                                                                 <Badge label="已激活" variant=BadgeVariant::Accent />
                                                             })}
                                                         </Cluster>
-                                                        <span class="aira-muted">
+                                                        <span class="aria-muted">
                                                             {if src.description.is_empty() {
                                                                 format!("作者：{}", if src.author.is_empty() { "未知" } else { &src.author })
                                                             } else {

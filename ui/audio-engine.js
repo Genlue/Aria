@@ -1,4 +1,4 @@
-/* Aira Web Audio + HTML5 Audio Engine + Windows SMTC (MediaSession) */
+/* Aria Web Audio + HTML5 Audio Engine + Windows SMTC (MediaSession) */
 (() => {
   const EQ_FREQS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
   const EQ_PRESETS = {
@@ -77,7 +77,7 @@
       gainNode.connect(ctx.destination);
       graphInitialized = true;
     } catch (e) {
-      console.warn('[AiraAudio] Web Audio init skipped:', e);
+      console.warn('[AriaAudio] Web Audio init skipped:', e);
     }
   }
 
@@ -88,7 +88,7 @@
         ? [{ src: meta.cover, sizes: '512x512', type: 'image/jpeg' }]
         : [];
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: (meta && meta.title) || 'Aira',
+        title: (meta && meta.title) || 'Aria',
         artist: (meta && meta.artist) || '',
         album: (meta && meta.album) || '',
         artwork,
@@ -117,11 +117,11 @@
     };
     bind('play', () => {
       if (listeners.onMediaAction) listeners.onMediaAction('play', 0);
-      else window.AiraAudio.play();
+      else window.AriaAudio.play();
     });
     bind('pause', () => {
       if (listeners.onMediaAction) listeners.onMediaAction('pause', 0);
-      else window.AiraAudio.pause();
+      else window.AriaAudio.pause();
     });
     bind('previoustrack', () => {
       if (listeners.onMediaAction) listeners.onMediaAction('prev', 0);
@@ -133,7 +133,7 @@
       if (details && typeof details.seekTime === 'number') {
         const ms = Math.round(details.seekTime * 1000);
         if (listeners.onMediaAction) listeners.onMediaAction('seek', ms);
-        else window.AiraAudio.seek(ms);
+        else window.AriaAudio.seek(ms);
       }
     });
   }
@@ -187,7 +187,7 @@
     if (listeners.onError) listeners.onError(msg);
   });
 
-  window.AiraAudio = {
+  window.AriaAudio = {
     async loadAndPlay(url, metadata) {
       if (!url) throw new Error('Empty audio URL');
       ensureAudioGraph();
@@ -195,14 +195,6 @@
       updateMediaSessionMetadata(metadata);
       audio.src = url;
       audio.volume = currentVolume;
-
-  function unlockAudioContext() {
-    if (ctx && ctx.state === 'suspended') {
-      ctx.resume().catch(() => {});
-    }
-  }
-  document.addEventListener('pointerdown', unlockAudioContext, { capture: true, passive: true });
-  document.addEventListener('keydown', unlockAudioContext, { capture: true, passive: true });
       audio.muted = currentMuted;
       audio.load();
       await audio.play();

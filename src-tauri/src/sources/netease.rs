@@ -5,7 +5,9 @@ use serde_json::Value;
 use crate::models::{
     ChartInfo, LyricData, PlaylistDetail, PlaylistSummary, SearchResult, Track,
 };
-use crate::sources::{BoxFuture, MusicProvider, ResolvedUrl};
+use crate::sources::{clean_music_text, BoxFuture, MusicProvider, ResolvedUrl};
+
+const MIN_FULL_SONG_BYTES: u64 = 650_000;
 
 #[derive(Clone)]
 pub struct NeteaseProvider {
@@ -136,7 +138,7 @@ impl MusicProvider for NeteaseProvider {
                         .take(24)
                         .filter_map(|item| {
                             let id = item.get("id")?.as_u64()?.to_string();
-                            let name = item.get("name")?.as_str()?.to_string();
+                            let name = clean_music_text(item.get("name")?.as_str()?);
                             let description = item
                                 .get("description")
                                 .and_then(|v| v.as_str())
@@ -226,7 +228,7 @@ impl MusicProvider for NeteaseProvider {
                     arr.iter()
                         .filter_map(|item| {
                             let id = item.get("id")?.as_u64()?.to_string();
-                            let name = item.get("name")?.as_str()?.to_string();
+                            let name = clean_music_text(item.get("name")?.as_str()?);
                             let creator = item
                                 .get("creator")
                                 .and_then(|c| c.get("nickname"))
@@ -298,8 +300,8 @@ impl MusicProvider for NeteaseProvider {
                 name: pl
                     .get("name")
                     .and_then(|v| v.as_str())
-                    .unwrap_or("Playlist")
-                    .to_string(),
+                    .map(clean_music_text)
+                    .unwrap_or_else(|| "Playlist".to_string()),
                 creator: pl
                     .get("creator")
                     .and_then(|c| c.get("nickname"))
@@ -353,12 +355,15 @@ impl MusicProvider for NeteaseProvider {
     ) -> BoxFuture<'a, Result<ResolvedUrl, String>> {
         Box::pin(async move {
             let (gd_br, wy_br, norm_quality) = map_netease_quality(quality);
+            let is_long_track = track.duration_ms == 0 || track.duration_ms > 60_000;
 
             // 1. Try GDStudio public resolver first (handles VIP/restricted NetEase tracks reliably)
             let br_candidates: &[u32] = if gd_br == 999 {
-                &[999, 320]
+                &[999, 320, 128]
+            } else if gd_br == 320 {
+                &[320, 128]
             } else {
-                &[gd_br]
+                &[128]
             };
             for &br in br_candidates {
                 let gd_url = format!(
@@ -374,15 +379,21 @@ impl MusicProvider for NeteaseProvider {
                     .await
                 {
                     if let Ok(data) = resp.json::<Value>().await {
+                        let size = data.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+                        // Reject 30-second audition clips disguised as full songs
+                        if is_long_track && size > 0 && size < MIN_FULL_SONG_BYTES {
+                            continue;
+                        }
                         if let Some(u) = data
                             .get("url")
                             .and_then(|v| v.as_str())
                             .map(str::trim)
                             .filter(|s| !s.is_empty())
                         {
-                            let actual_q = if br == 999 {
+                            let actual_br = data.get("br").and_then(|v| v.as_u64()).unwrap_or(br as u64);
+                            let actual_q = if actual_br >= 900 || u.contains(".flac") {
                                 "flac"
-                            } else if br == 128 {
+                            } else if actual_br <= 160 {
                                 "128k"
                             } else {
                                 "320k"
@@ -402,7 +413,7 @@ impl MusicProvider for NeteaseProvider {
                 }
             }
 
-            // 2. Fallback to NetEase direct player/url endpoint
+            // 2. Fallback to NetEase direct player/url endpoint (strictly filtering out freeTrialInfo 30s clips)
             let api_url = format!(
                 "https://music.163.com/api/song/enhance/player/url?ids=[{}]&br={}",
                 urlencoding::encode(&track.id),
@@ -414,42 +425,71 @@ impl MusicProvider for NeteaseProvider {
             }
             if let Ok(resp) = req.send().await {
                 if let Ok(data) = resp.json::<Value>().await {
-                    if let Some(u) = data
-                        .get("data")
-                        .and_then(|d| d.get(0))
-                        .and_then(|item| item.get("url"))
-                        .and_then(|v| v.as_str())
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                    {
+                    if let Some(item) = data.get("data").and_then(|d| d.get(0)) {
+                        let is_trial = item
+                            .get("freeTrialInfo")
+                            .map(|v| !v.is_null())
+                            .unwrap_or(false);
+                        let size = item.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+                        let too_small = is_long_track && size > 0 && size < MIN_FULL_SONG_BYTES;
+
+                        if !is_trial && !too_small {
+                            if let Some(u) = item
+                                .get("url")
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                            {
+                                let mut headers = HashMap::new();
+                                headers.insert(
+                                    "Referer".to_string(),
+                                    "https://music.163.com/".to_string(),
+                                );
+                                return Ok(ResolvedUrl {
+                                    url: u.to_string(),
+                                    quality: norm_quality.to_string(),
+                                    headers,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Fallback to NetEase outer URL ONLY for non-VIP tracks (fee != 1 and fee != 4)
+            let fee = track
+                .extra
+                .get("fee")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            if fee != 1 && fee != 4 {
+                let outer = format!(
+                    "https://music.163.com/song/media/outer/url?id={}.mp3",
+                    track.id
+                );
+                if let Ok(head_resp) = self.client.head(&outer).send().await {
+                    let final_url = head_resp.url().to_string();
+                    let content_len = head_resp
+                        .headers()
+                        .get(reqwest::header::CONTENT_LENGTH)
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|s| s.parse::<u64>().ok())
+                        .unwrap_or(0);
+                    let size_ok = !is_long_track || content_len == 0 || content_len >= MIN_FULL_SONG_BYTES;
+                    if head_resp.status().is_success() && !final_url.contains("404") && size_ok {
                         let mut headers = HashMap::new();
                         headers.insert("Referer".to_string(), "https://music.163.com/".to_string());
                         return Ok(ResolvedUrl {
-                            url: u.to_string(),
-                            quality: norm_quality.to_string(),
+                            url: final_url,
+                            quality: "128k".to_string(),
                             headers,
                         });
                     }
                 }
             }
 
-            // 3. Fallback to NetEase outer URL if it redirects to a real audio file (not 404)
-            let outer = format!("http://music.163.com/song/media/outer/url?id={}.mp3", track.id);
-            if let Ok(head_resp) = self.client.head(&outer).send().await {
-                let final_url = head_resp.url().to_string();
-                if head_resp.status().is_success() && !final_url.contains("404") {
-                    let mut headers = HashMap::new();
-                    headers.insert("Referer".to_string(), "https://music.163.com/".to_string());
-                    return Ok(ResolvedUrl {
-                        url: final_url,
-                        quality: "128k".to_string(),
-                        headers,
-                    });
-                }
-            }
-
             Err(format!(
-                "NetEase returned no playable audio URL for track {}",
+                "NetEase returned no full playable audio URL for track {}",
                 track.id
             ))
         })
@@ -507,7 +547,10 @@ impl MusicProvider for NeteaseProvider {
 
 fn parse_netease_track(song: &Value) -> Option<Track> {
     let id = song.get("id")?.as_u64()?.to_string();
-    let name = song.get("name")?.as_str()?.to_string();
+    let name = clean_music_text(song.get("name")?.as_str()?);
+    if name.is_empty() {
+        return None;
+    }
 
     let artists = song
         .get("ar")
@@ -516,6 +559,8 @@ fn parse_netease_track(song: &Value) -> Option<Track> {
         .map(|arr| {
             arr.iter()
                 .filter_map(|a| a.get("name").and_then(|n| n.as_str()))
+                .map(clean_music_text)
+                .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
                 .join(" / ")
         })
@@ -526,8 +571,13 @@ fn parse_netease_track(song: &Value) -> Option<Track> {
     let album = al
         .and_then(|a| a.get("name"))
         .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
+        .map(clean_music_text)
+        .unwrap_or_default();
+    let album_id = al
+        .and_then(|a| a.get("id"))
+        .and_then(|v| v.as_u64())
+        .map(|n| n.to_string())
+        .unwrap_or_default();
     let cover_url = al
         .and_then(|a| a.get("picUrl"))
         .and_then(|v| v.as_str())
@@ -552,9 +602,13 @@ fn parse_netease_track(song: &Value) -> Option<Track> {
 
     let fee = song.get("fee").and_then(|v| v.as_u64()).unwrap_or(0);
     let mv = song.get("mv").and_then(|v| v.as_u64()).unwrap_or(0);
+    let no_copyright = song
+        .get("noCopyrightRcmd")
+        .map(|v| !v.is_null())
+        .unwrap_or(false);
 
     Some(Track {
-        id,
+        id: id.clone(),
         source: "wy".to_string(),
         name,
         artist: artists,
@@ -563,8 +617,12 @@ fn parse_netease_track(song: &Value) -> Option<Track> {
         cover_url,
         qualities,
         extra: serde_json::json!({
+            "songId": id,
+            "songmid": id,
+            "albumId": album_id,
             "fee": fee,
             "mv": mv,
+            "noCopyright": no_copyright,
         }),
     })
 }

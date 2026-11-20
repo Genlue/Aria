@@ -175,7 +175,7 @@ pub fn PlaylistsPage() -> impl IntoView {
                         let current_id = current_pl.as_ref().map(|p| p.id.clone()).unwrap_or_default();
                         view! {
                             <Stack>
-                                <div class="aira-chips">
+                                <div class="aria-chips">
                                     {pls.into_iter().map(|pl| {
                                         let pid = pl.id.clone();
                                         let is_sel = pid == current_id;

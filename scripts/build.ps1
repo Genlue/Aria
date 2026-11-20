@@ -1,5 +1,6 @@
 param(
-    [switch]$Debug
+    [switch]$Debug,
+    [switch]$SkipInstaller
 )
 
 $ErrorActionPreference = "Stop"
@@ -8,13 +9,24 @@ $RootDir = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 Push-Location $RootDir
 
 try {
-    Write-Host "[1/5] Building aira-ui WASM (release)..." -ForegroundColor Cyan
-    cargo build -p aira-ui --target wasm32-unknown-unknown --release
-    if ($LASTEXITCODE -ne 0) { throw "cargo build aira-ui failed with exit code $LASTEXITCODE" }
+    # Ensure cached Tauri NSIS toolchain is in PATH so makensis.exe works without re-downloading
+    $NsisDir = Join-Path $env:LOCALAPPDATA "tauri\NSIS"
+    $NsisBinDir = Join-Path $NsisDir "Bin"
+    if (Test-Path $NsisDir) {
+        $env:PATH = "$NsisDir;$NsisBinDir;$env:PATH"
+    }
 
-    $WasmPath = Join-Path $RootDir "target/wasm32-unknown-unknown/release/aira_ui.wasm"
     $PkgDir = Join-Path $RootDir "ui/pkg"
     New-Item -ItemType Directory -Force -Path $PkgDir | Out-Null
+
+    # Remove legacy aira_ui* artifacts if present
+    Get-ChildItem -Path $PkgDir -Filter "aira_ui*" -ErrorAction SilentlyContinue | Remove-Item -Force
+
+    Write-Host "[1/5] Building aria-ui WASM (release)..." -ForegroundColor Cyan
+    cargo build -p aria-ui --target wasm32-unknown-unknown --release
+    if ($LASTEXITCODE -ne 0) { throw "cargo build aria-ui failed with exit code $LASTEXITCODE" }
+
+    $WasmPath = Join-Path $RootDir "target/wasm32-unknown-unknown/release/aria_ui.wasm"
 
     Write-Host "[2/5] Running wasm-bindgen..." -ForegroundColor Cyan
     wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section `
@@ -28,25 +40,50 @@ try {
     }
 
     if ($Debug) {
-        Write-Host "[4/5] Building Tauri backend (aira, debug)..." -ForegroundColor Cyan
-        cargo build -p aira
-        if ($LASTEXITCODE -ne 0) { throw "cargo build aira failed with exit code $LASTEXITCODE" }
-        Write-Host "[5/5] Debug binary ready at target\debug\aira.exe" -ForegroundColor Green
+        Write-Host "[4/5] Building Tauri backend (aria, debug)..." -ForegroundColor Cyan
+        cargo build -p aria
+        if ($LASTEXITCODE -ne 0) { throw "cargo build aria failed with exit code $LASTEXITCODE" }
+        Write-Host "[5/5] Debug binary ready at target\debug\aria.exe" -ForegroundColor Green
     } else {
-        Write-Host "[4/5] Building Tauri backend (aira, release)..." -ForegroundColor Cyan
-        cargo build -p aira --release
-        if ($LASTEXITCODE -ne 0) { throw "cargo build aira --release failed with exit code $LASTEXITCODE" }
+        $TauriConfPath = Join-Path $RootDir "src-tauri\tauri.conf.json"
+        $TauriConf = Get-Content $TauriConfPath -Raw | ConvertFrom-Json
+        $Version = $TauriConf.version
 
-        Write-Host "[5/5] Copying standalone release executable to dist\Aira.exe..." -ForegroundColor Cyan
-        $ReleaseExe = Join-Path $RootDir "target\release\aira.exe"
-        if (-not (Test-Path $ReleaseExe)) {
-            throw "Release binary not found at $ReleaseExe"
+        if ($SkipInstaller) {
+            Write-Host "[4/5] Building Tauri backend (aria v$Version, release)..." -ForegroundColor Cyan
+            cargo build -p aria --release
+            if ($LASTEXITCODE -ne 0) { throw "cargo build aria --release failed with exit code $LASTEXITCODE" }
+        } else {
+            Write-Host "[4/5] Building Tauri release binary & NSIS Setup installer (v$Version)..." -ForegroundColor Cyan
+            cargo tauri build --bundles nsis
+            if ($LASTEXITCODE -ne 0) { throw "cargo tauri build --bundles nsis failed with exit code $LASTEXITCODE" }
         }
+
+        Write-Host "[5/5] Copying release artifacts to dist\..." -ForegroundColor Cyan
         $DistDir = Join-Path $RootDir "dist"
         New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
-        $DistExe = Join-Path $DistDir "Aira.exe"
-        Copy-Item -Path $ReleaseExe -Destination $DistExe -Force
-        Write-Host "Build complete! Standalone executable: $DistExe" -ForegroundColor Green
+
+        $ReleaseExe = Join-Path $RootDir "target\release\aria.exe"
+        if (Test-Path $ReleaseExe) {
+            $DistExe = Join-Path $DistDir "Aria.exe"
+            Copy-Item -Path $ReleaseExe -Destination $DistExe -Force
+            Write-Host "  -> Standalone executable: $DistExe" -ForegroundColor Green
+        }
+
+        $NsisOutDir = Join-Path $RootDir "target\release\bundle\nsis"
+        $SetupFile = Get-ChildItem -Path $NsisOutDir -Filter "*$Version*-setup.exe" -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+        if (-not $SetupFile) {
+            $SetupFile = Get-ChildItem -Path $NsisOutDir -Filter "*-setup.exe" -ErrorAction SilentlyContinue |
+                Sort-Object LastWriteTime -Descending |
+                Select-Object -First 1
+        }
+        if ($SetupFile) {
+            $DistSetup = Join-Path $DistDir $SetupFile.Name
+            Copy-Item -Path $SetupFile.FullName -Destination $DistSetup -Force
+            Write-Host "  -> NSIS Setup installer: $DistSetup" -ForegroundColor Green
+        }
     }
 } finally {
     Pop-Location

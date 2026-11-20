@@ -22,25 +22,34 @@ pub fn SearchPage() -> impl IntoView {
     let page = RwSignal::new(1u32);
     let loading = RwSignal::new(false);
     let has_searched = RwSignal::new(false);
+    let search_gen = RwSignal::new(0u64);
 
     let run_search = move |kw: String, src: String, pg: u32| {
         let trimmed = kw.trim().to_string();
         if trimmed.is_empty() {
             return;
         }
+        let gen = search_gen.get_untracked() + 1;
+        search_gen.set(gen);
         loading.set(true);
         has_searched.set(true);
         spawn_local(async move {
             match tauri_bridge::music_search(&src, &trimmed, pg, PAGE_LIMIT).await {
                 Ok(res) => {
-                    total.set(res.total);
-                    results.set(res.tracks);
+                    if search_gen.get_untracked() == gen {
+                        total.set(res.total);
+                        results.set(res.tracks);
+                    }
                 }
                 Err(e) => {
-                    toast_with(format!("搜索失败：{e}"), Tone::Danger, None);
+                    if search_gen.get_untracked() == gen {
+                        toast_with(format!("搜索失败：{e}"), Tone::Danger, None);
+                    }
                 }
             }
-            loading.set(false);
+            if search_gen.get_untracked() == gen {
+                loading.set(false);
+            }
         });
     };
 
@@ -129,8 +138,8 @@ pub fn SearchPage() -> impl IntoView {
                                 </Show>
                             </Cluster>
 
-                            <div class="aira-chips">
-                                <span class="aira-muted">"热门搜索："</span>
+                            <div class="aria-chips">
+                                <span class="aria-muted">"热门搜索："</span>
                                 {HOT_KEYWORDS.iter().map(|&kw| {
                                     view! {
                                         <Chip
@@ -157,7 +166,7 @@ pub fn SearchPage() -> impl IntoView {
                                 <Center>
                                     <Cluster>
                                         <Spinner label="正在搜索" />
-                                        <span class="aira-muted">"正在检索多平台音源..."</span>
+                                        <span class="aria-muted">"正在检索多平台音源..."</span>
                                     </Cluster>
                                 </Center>
                             }

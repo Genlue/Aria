@@ -17,30 +17,50 @@ pub fn DiscoverPage() -> impl IntoView {
     let active_playlist = RwSignal::new(Option::<PlaylistDetail>::None);
     let loading_playlists = RwSignal::new(false);
     let loading_tracks = RwSignal::new(false);
+    let source_gen = RwSignal::new(0u64);
+    let tracks_gen = RwSignal::new(0u64);
 
     let load_chart_tracks = move |src: String, cid: String| {
         if cid.is_empty() {
             return;
         }
+        let gen = tracks_gen.get_untracked() + 1;
+        tracks_gen.set(gen);
         loading_tracks.set(true);
         spawn_local(async move {
             match tauri_bridge::music_get_chart_tracks(&src, &cid, 1, 50).await {
-                Ok(res) => chart_tracks.set(res.tracks),
-                Err(e) => { toast_with(format!("加载榜单失败：{e}"), Tone::Warning, None); }
+                Ok(res) => {
+                    if tracks_gen.get_untracked() == gen {
+                        chart_tracks.set(res.tracks);
+                    }
+                }
+                Err(e) => {
+                    if tracks_gen.get_untracked() == gen {
+                        toast_with(format!("加载榜单失败：{e}"), Tone::Warning, None);
+                    }
+                }
             }
-            loading_tracks.set(false);
+            if tracks_gen.get_untracked() == gen {
+                loading_tracks.set(false);
+            }
         });
     };
 
     Effect::new(move |_| {
         let src = source.get();
+        let s_gen = source_gen.get_untracked() + 1;
+        source_gen.set(s_gen);
         active_playlist.set(None);
         loading_playlists.set(true);
         loading_tracks.set(true);
 
         let src_pl = src.clone();
         spawn_local(async move {
-            if let Ok(pls) = tauri_bridge::music_get_hot_playlists(&src_pl, 1, 12).await {
+            let res = tauri_bridge::music_get_hot_playlists(&src_pl, 1, 12).await;
+            if source_gen.get_untracked() != s_gen {
+                return;
+            }
+            if let Ok(pls) = res {
                 playlists.set(pls);
             }
             loading_playlists.set(false);
@@ -48,7 +68,11 @@ pub fn DiscoverPage() -> impl IntoView {
 
         let src_ch = src.clone();
         spawn_local(async move {
-            match tauri_bridge::music_get_charts(&src_ch).await {
+            let res = tauri_bridge::music_get_charts(&src_ch).await;
+            if source_gen.get_untracked() != s_gen {
+                return;
+            }
+            match res {
                 Ok(ch) => {
                     let first_id = ch.first().map(|c| c.id.clone()).unwrap_or_default();
                     charts.set(ch);
@@ -70,13 +94,25 @@ pub fn DiscoverPage() -> impl IntoView {
     });
 
     let open_playlist = move |src: String, pid: String| {
+        let gen = tracks_gen.get_untracked() + 1;
+        tracks_gen.set(gen);
         loading_tracks.set(true);
         spawn_local(async move {
             match tauri_bridge::music_get_playlist_tracks(&src, &pid).await {
-                Ok(detail) => active_playlist.set(Some(detail)),
-                Err(e) => { toast_with(format!("加载歌单失败：{e}"), Tone::Warning, None); }
+                Ok(detail) => {
+                    if tracks_gen.get_untracked() == gen {
+                        active_playlist.set(Some(detail));
+                    }
+                }
+                Err(e) => {
+                    if tracks_gen.get_untracked() == gen {
+                        toast_with(format!("加载歌单失败：{e}"), Tone::Warning, None);
+                    }
+                }
             }
-            loading_tracks.set(false);
+            if tracks_gen.get_untracked() == gen {
+                loading_tracks.set(false);
+            }
         });
     };
 
@@ -107,21 +143,21 @@ pub fn DiscoverPage() -> impl IntoView {
     view! {
         <Pad>
             <Stack>
-                <div class="aira-hero">
+                <div class="aria-hero">
                     {move || {
                         let cover = state.current_track.get().and_then(|t| t.cover_url);
                         view! {
                             <CoverArt
                                 src=cover.unwrap_or_default()
                                 size=CoverArtSize::Lg
-                                alt="Aira"
+                                alt="Aria"
                                 playing=Signal::derive(move || state.playing.get())
                             />
                         }
                     }}
-                    <div class="aira-hero__body">
-                        <span class="aira-hero__eyebrow">"DISCOVER · 多音源聚合精选"</span>
-                        <h1 class="aira-hero__title">
+                    <div class="aria-hero__body">
+                        <span class="aria-hero__eyebrow">"DISCOVER · 多音源聚合精选"</span>
+                        <h1 class="aria-hero__title">
                             {move || {
                                 if let Some(pl) = active_playlist.get() {
                                     pl.summary.name
@@ -130,7 +166,7 @@ pub fn DiscoverPage() -> impl IntoView {
                                 }
                             }}
                         </h1>
-                        <p class="aira-hero__desc">
+                        <p class="aria-hero__desc">
                             {move || {
                                 if let Some(pl) = active_playlist.get() {
                                     format!("创建者：{} · 共 {} 首曲目", pl.summary.creator, pl.tracks.len())
@@ -185,7 +221,7 @@ pub fn DiscoverPage() -> impl IntoView {
                                 view! {
                                     <Cluster>
                                         <Spinner label="加载歌单" />
-                                        <span class="aira-muted">"正在获取热门歌单..."</span>
+                                        <span class="aria-muted">"正在获取热门歌单..."</span>
                                     </Cluster>
                                 }.into_any()
                             } else if playlists.with(|p| p.is_empty()) {
@@ -198,7 +234,7 @@ pub fn DiscoverPage() -> impl IntoView {
                                 }.into_any()
                             } else {
                                 view! {
-                                    <div class="aira-media-grid">
+                                    <div class="aria-media-grid">
                                         {playlists.get().into_iter().map(|pl| {
                                             let src = pl.source.clone();
                                             let pid = pl.id.clone();
@@ -210,7 +246,7 @@ pub fn DiscoverPage() -> impl IntoView {
                                                 <div
                                                     role="button"
                                                     tabindex="0"
-                                                    class="aira-playlist-card"
+                                                    class="aria-playlist-card"
                                                     on:click=move |_| open_playlist(src.clone(), pid.clone())
                                                     on:keydown=move |ev: web_sys::KeyboardEvent| {
                                                         if ev.key() == "Enter" || ev.key() == " " {
@@ -225,8 +261,8 @@ pub fn DiscoverPage() -> impl IntoView {
                                                         alt=pl.name.clone()
                                                         on_play=Callback::new(move |_| open_playlist(src2.clone(), pid2.clone()))
                                                     />
-                                                    <div class="aira-playlist-card__name">{pl.name.clone()}</div>
-                                                    <div class="aira-playlist-card__meta">
+                                                    <div class="aria-playlist-card__name">{pl.name.clone()}</div>
+                                                    <div class="aria-playlist-card__meta">
                                                         {format!("{} · {} 首", if pl.creator.is_empty() { "精选" } else { &pl.creator }, pl.track_count)}
                                                     </div>
                                                 </div>
@@ -271,7 +307,7 @@ pub fn DiscoverPage() -> impl IntoView {
                                 <Center>
                                     <Cluster>
                                         <Spinner label="加载曲目" />
-                                        <span class="aira-muted">"正在加载曲目列表..."</span>
+                                        <span class="aria-muted">"正在加载曲目列表..."</span>
                                     </Cluster>
                                 </Center>
                             }

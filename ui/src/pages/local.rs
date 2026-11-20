@@ -37,6 +37,11 @@ pub fn LocalPage() -> impl IntoView {
             match tauri_bridge::local_scan_folder(&dir).await {
                 Ok(found) => {
                     toast_with(format!("扫描完成，共 {} 首曲目", found.len()), Tone::Success, None);
+                    state.settings.update(|s| {
+                        if !s.local_folders.iter().any(|f| f.eq_ignore_ascii_case(&dir)) {
+                            s.local_folders.push(dir.clone());
+                        }
+                    });
                     if let Ok(all) = tauri_bridge::local_list_tracks().await {
                         local_tracks.set(all);
                     } else {
@@ -54,7 +59,17 @@ pub fn LocalPage() -> impl IntoView {
         downloads
             .get()
             .into_iter()
-            .map(|d| d.track)
+            .map(|d| {
+                // Play downloaded songs straight from local disk instead of re-parsing online
+                let mut t = d.track;
+                if !d.file_path.trim().is_empty() {
+                    t.source = "local".to_string();
+                    t.id = d.file_path.clone();
+                    t.qualities = vec![d.quality];
+                    t.extra = serde_json::json!({ "filePath": d.file_path });
+                }
+                t
+            })
             .collect::<Vec<_>>()
     });
 
@@ -115,22 +130,44 @@ pub fn LocalPage() -> impl IntoView {
                                             on_enter=Callback::new(move |_| scan_now())
                                         />
                                     </Fill>
-                                    <Button
-                                        label=if scanning.get() { "扫描中..." } else { "扫描文件夹" }
-                                        icon=IconName::FOLDER_OPEN
-                                        variant=ButtonVariant::Primary
-                                        disabled=Signal::derive(move || scanning.get())
-                                        on_click=Callback::new(move |_| scan_now())
-                                    />
+                                    {move || view! {
+                                        <Button
+                                            label=if scanning.get() { "扫描中..." } else { "扫描文件夹" }
+                                            icon=IconName::FOLDER_OPEN
+                                            variant=ButtonVariant::Primary
+                                            disabled=Signal::derive(move || scanning.get())
+                                            on_click=Callback::new(move |_| scan_now())
+                                        />
+                                    }}
                                 </Cluster>
 
                                 {move || {
                                     let folders = state.settings.get().local_folders;
                                     (!folders.is_empty()).then(|| view! {
-                                        <div class="aira-chips">
-                                            <span class="aira-muted">"已添加目录："</span>
-                                            {folders.into_iter().map(|f| view! {
-                                                <Chip label=f size=Size::Sm icon=IconName::FOLDER />
+                                        <div class="aria-chips">
+                                            <span class="aria-muted">"已添加目录："</span>
+                                            {folders.into_iter().map(|f| {
+                                                let folder_rm = f.clone();
+                                                view! {
+                                                    <Chip
+                                                        label=f
+                                                        size=Size::Sm
+                                                        icon=IconName::FOLDER
+                                                        removable=true
+                                                        on_remove=Callback::new(move |_| {
+                                                            let target = folder_rm.clone();
+                                                            spawn_local(async move {
+                                                                if let Ok(updated) = tauri_bridge::local_remove_folder(&target).await {
+                                                                    state.settings.set(updated);
+                                                                    if let Ok(all) = tauri_bridge::local_list_tracks().await {
+                                                                        local_tracks.set(all);
+                                                                    }
+                                                                    toast("已移除本地目录");
+                                                                }
+                                                            });
+                                                        })
+                                                    />
+                                                }
                                             }).collect_view()}
                                         </div>
                                     })

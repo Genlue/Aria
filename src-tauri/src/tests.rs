@@ -2,14 +2,16 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::audio_proxy::AudioProxy;
-use crate::local_music::parse_filename_artist_title;
+use crate::cache::{make_track_key, CacheManager};
+use crate::local_music::{copy_cached_to_download, parse_filename_artist_title};
 use crate::models::{
-    AppSettings, ChartInfo, DownloadRecord, LibraryState, LxSourceMeta, LyricData,
-    PlaylistDetail, PlaylistSummary, ProxyHttpRequest, ProxyHttpResponse, SearchResult, StreamInfo,
-    Track, UserPlaylist,
+    AppSettings, CacheStats, CachedAudioEntry, ChartInfo, DownloadRecord, LibraryState,
+    LxSourceMeta, LyricData, PlaylistDetail, PlaylistSummary, ProxyHttpRequest, ProxyHttpResponse,
+    SearchResult, StreamInfo, Track, UpdateInfo, UserPlaylist,
 };
-use crate::sources::MusicEngine;
+use crate::sources::{clean_music_text, match_track_score, pick_best_match, MusicEngine};
 use crate::storage::{parse_lx_header, Storage};
+use crate::updater::{is_newer_version, parse_semver_tuple, pick_best_installer_asset};
 
 fn sample_track() -> Track {
     Track {
@@ -26,7 +28,7 @@ fn sample_track() -> Track {
 }
 
 fn temp_test_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("aira_test_{name}_{}", uuid::Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("aria_test_{name}_{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).expect("create temp dir");
     dir
 }
@@ -66,7 +68,7 @@ fn dto_camel_case_serialization_roundtrip() {
             id: "1".to_string(),
             source: "wy".to_string(),
             name: "Hot".to_string(),
-            creator: "Aira".to_string(),
+            creator: "Aria".to_string(),
             cover_url: None,
             play_count: 1000,
             track_count: 1,
@@ -83,9 +85,11 @@ fn dto_camel_case_serialization_roundtrip() {
         quality: "320k".to_string(),
         source: "wy".to_string(),
         headers: HashMap::new(),
+        cached: true,
     };
     let stream_val = serde_json::to_value(&stream).unwrap();
     assert_eq!(stream_val["proxyUrl"], "http://127.0.0.1:9999/stream/abc");
+    assert_eq!(stream_val["cached"], true);
 
     let lyric = LyricData {
         lyric: "[00:00.00]Test".to_string(),
@@ -296,17 +300,148 @@ async fn audio_proxy_serves_local_file_with_range_and_cors() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn strict_track_matcher_prevents_cover_instrumental_and_remix_mismatch() {
+    assert_eq!(
+        clean_music_text("Don&apos;t&nbsp;Cry &amp; <em>晴天</em>"),
+        "Don't Cry & 晴天"
+    );
+
+    let target = Track {
+        id: "0039MnYb0qxYhV".to_string(),
+        source: "tx".to_string(),
+        name: "晴天".to_string(),
+        artist: "周杰伦".to_string(),
+        album: "叶惠美".to_string(),
+        duration_ms: 269_000,
+        cover_url: None,
+        qualities: vec!["128k".to_string(), "320k".to_string()],
+        extra: serde_json::Value::Null,
+    };
+
+    // 1. Cover songs on NetEase must be strictly rejected
+    let wy_cover_1 = Track {
+        id: "2668397359".to_string(),
+        source: "wy".to_string(),
+        name: "晴天 (原唱 周杰伦)".to_string(),
+        artist: "RyaVocal".to_string(),
+        album: "晴天".to_string(),
+        duration_ms: 270_738,
+        cover_url: None,
+        qualities: vec!["320k".to_string()],
+        extra: serde_json::Value::Null,
+    };
+    let wy_cover_2 = Track {
+        id: "3443412579".to_string(),
+        source: "wy".to_string(),
+        name: "晴天".to_string(),
+        artist: "舟子".to_string(),
+        album: "晴天".to_string(),
+        duration_ms: 252_760,
+        cover_url: None,
+        qualities: vec!["320k".to_string()],
+        extra: serde_json::Value::Null,
+    };
+    // 2. Instrumental (伴奏) and DJ/Remix versions by the original artist must also be rejected
+    let kw_inst = Track {
+        id: "51685512".to_string(),
+        source: "kw".to_string(),
+        name: "晴天 (KTV版伴奏)".to_string(),
+        artist: "周杰伦".to_string(),
+        album: "".to_string(),
+        duration_ms: 269_000,
+        cover_url: None,
+        qualities: vec!["320k".to_string()],
+        extra: serde_json::Value::Null,
+    };
+    let kw_dj = Track {
+        id: "343481109".to_string(),
+        source: "kw".to_string(),
+        name: "晴天 (DJ版)".to_string(),
+        artist: "周杰伦".to_string(),
+        album: "".to_string(),
+        duration_ms: 284_000,
+        cover_url: None,
+        qualities: vec!["128k".to_string()],
+        extra: serde_json::Value::Null,
+    };
+    // 3. Genuine original track on another platform must match with a high score
+    let kw_original = Track {
+        id: "228908".to_string(),
+        source: "kw".to_string(),
+        name: "晴天".to_string(),
+        artist: "周杰伦".to_string(),
+        album: "叶惠美".to_string(),
+        duration_ms: 269_000,
+        cover_url: None,
+        qualities: vec!["320k".to_string()],
+        extra: serde_json::Value::Null,
+    };
+
+    assert!(match_track_score(&target, &wy_cover_1).is_none());
+    assert!(match_track_score(&target, &wy_cover_2).is_none());
+    assert!(match_track_score(&target, &kw_inst).is_none());
+    assert!(match_track_score(&target, &kw_dj).is_none());
+    assert!(match_track_score(&target, &kw_original).unwrap_or(0) >= 60);
+
+    // When only covers/instrumentals are present, pick_best_match must return None
+    let bad_pool = vec![wy_cover_1, wy_cover_2, kw_inst, kw_dj];
+    assert!(pick_best_match(&target, &bad_pool).is_none());
+
+    // Multi-artist & alias matching (e.g. "G.E.M.邓紫棋" vs "邓紫棋", "周杰伦 / 温岚" vs "周杰伦&温岚")
+    let gem_target = Track {
+        id: "1".to_string(),
+        source: "wy".to_string(),
+        name: "光年之外".to_string(),
+        artist: "G.E.M.邓紫棋".to_string(),
+        album: "光年之外".to_string(),
+        duration_ms: 235_000,
+        cover_url: None,
+        qualities: vec![],
+        extra: serde_json::Value::Null,
+    };
+    let gem_cand = Track {
+        id: "2".to_string(),
+        source: "tx".to_string(),
+        name: "光年之外".to_string(),
+        artist: "邓紫棋".to_string(),
+        album: "光年之外".to_string(),
+        duration_ms: 235_000,
+        cover_url: None,
+        qualities: vec![],
+        extra: serde_json::Value::Null,
+    };
+    assert!(match_track_score(&gem_target, &gem_cand).unwrap_or(0) >= 55);
+}
+
 #[tokio::test]
 async fn live_music_engine_search_charts_lyric_and_url() {
     let engine = MusicEngine::new().expect("create music engine");
     let proxy = AudioProxy::start().await.expect("start proxy");
 
-    // 1. Live NetEase search
+    // 1. Live NetEase & Kuwo search
     let sr = engine
-        .search("wy", "周杰伦 晴天", 1, 5)
+        .search("wy", "林俊杰 江南", 1, 5)
         .await
         .expect("live NetEase search");
     assert!(!sr.tracks.is_empty(), "expected non-empty NetEase search results");
+    assert_eq!(sr.tracks[0].name, "江南");
+
+    let kw_sr = engine
+        .search("kw", "周杰伦 晴天", 1, 5)
+        .await
+        .expect("live Kuwo search");
+    assert!(!kw_sr.tracks.is_empty(), "expected non-empty Kuwo search results");
+
+    let kg_sr = engine
+        .search("kg", "周杰伦 晴天", 1, 5)
+        .await
+        .expect("live Kugou search");
+    assert!(!kg_sr.tracks.is_empty(), "expected non-empty Kugou search results");
+    assert!(
+        kg_sr.tracks[0].cover_url.is_some(),
+        "expected Kugou union_cover to be extracted"
+    );
 
     // 2. Live NetEase charts
     let charts = engine.get_charts("wy").await.expect("live NetEase charts");
@@ -329,24 +464,233 @@ async fn live_music_engine_search_charts_lyric_and_url() {
     );
     assert!(stream.proxy_url.starts_with("http://127.0.0.1:"));
 
-    // 5. Verify cross-source fallback: simulate a Kugou VIP track falling back to a playable source
+    // 5. Verify cross-source fallback: a Kugou VIP track ("江南 - 林俊杰") falls back to NetEase's genuine original
     let vip_kg = Track {
-        id: "1f7e7659b9fff4fb6f71562a61bbc25f".to_string(),
+        id: "b83dbb8e3dd3fcf86bf32690b91547f5".to_string(),
         source: "kg".to_string(),
-        name: "发如雪".to_string(),
-        artist: "周杰伦".to_string(),
-        album: "十一月的萧邦".to_string(),
-        duration_ms: 299000,
+        name: "江南".to_string(),
+        artist: "林俊杰".to_string(),
+        album: "第二天堂".to_string(),
+        duration_ms: 267_946,
         cover_url: None,
         qualities: vec!["128k".to_string()],
-        extra: serde_json::json!({ "hash": "1f7e7659b9fff4fb6f71562a61bbc25f" }),
+        extra: serde_json::json!({ "hash": "b83dbb8e3dd3fcf86bf32690b91547f5" }),
     };
     let fallback_stream = engine
         .get_url(&vip_kg, "320k", &proxy)
         .await
-        .expect("cross-source fallback stream");
+        .expect("cross-source fallback stream for 江南 - 林俊杰");
     assert!(
         !fallback_stream.url.is_empty(),
         "expected fallback playable URL"
     );
+    assert_eq!(fallback_stream.source, "wy");
+
+    // 6. Verify strict anti-mismatch: searching fallback candidates for "晴天 - 周杰伦" (tx)
+    //    must NEVER return any NetEase cover singer (RyaVocal / 舟子 / GYBeat)!
+    let jay_tx = Track {
+        id: "0039MnYb0qxYhV".to_string(),
+        source: "tx".to_string(),
+        name: "晴天".to_string(),
+        artist: "周杰伦".to_string(),
+        album: "叶惠美".to_string(),
+        duration_ms: 269_000,
+        cover_url: None,
+        qualities: vec!["320k".to_string()],
+        extra: serde_json::Value::Null,
+    };
+    let jay_candidates = engine.find_fallback_candidates(&jay_tx).await;
+    assert!(!jay_candidates.is_empty(), "expected genuine fallback candidates on kw/kg");
+    for cand in &jay_candidates {
+        assert!(
+            cand.artist.contains("周杰伦"),
+            "candidate artist must be 周杰伦, got {} ({})",
+            cand.artist,
+            cand.source
+        );
+    }
+}
+
+#[tokio::test]
+async fn cache_manager_persists_audio_lyrics_lru_and_cleanup() {
+    let dir = temp_test_dir("cache");
+    let track1 = sample_track();
+    let mut track2 = sample_track();
+    track2.id = "9990002".to_string();
+    track2.name = "晴天".to_string();
+
+    let cache = CacheManager::new(&dir).expect("init cache manager");
+
+    // 1. Store audio at FLAC and verify both exact (flac) and lower-quality (320k) lookup hit
+    let audio_bytes = vec![0xABu8; 64 * 1024];
+    let entry1 = cache
+        .store_audio_bytes_sync(track1.clone(), "flac", "flac", "wy", "flac", &audio_bytes, 0)
+        .expect("store track1");
+    assert_eq!(entry1.size_bytes, 64 * 1024);
+
+    let (hit_path, hit_entry) = cache
+        .lookup_audio(&track1, "320k")
+        .expect("higher quality cached flac should satisfy 320k lookup");
+    assert!(hit_path.exists());
+    assert_eq!(hit_entry.actual_quality, "flac");
+    assert!(hit_entry.play_count >= 2);
+
+    // 2. Store lyric and verify reload persistence
+    let lyric = LyricData {
+        lyric: "[00:00.00]半夜睡不着觉".to_string(),
+        tlyric: Some("[00:00.00]Can't sleep at midnight".to_string()),
+        rlyric: None,
+    };
+    cache.save_lyric(&track1, &lyric).expect("save lyric");
+    let hit_lyric = cache.lookup_lyric(&track1).expect("lyric hit");
+    assert_eq!(hit_lyric, lyric);
+
+    // 3. Copy cached audio straight to downloads folder
+    let storage = Storage::new_in_dir(dir.clone()).expect("init storage");
+    let dl = copy_cached_to_download(&storage, &track1, &hit_path, &hit_entry.actual_quality)
+        .await
+        .expect("copy cached to download");
+    assert_eq!(dl.size_bytes, 64 * 1024);
+    assert!(std::path::Path::new(&dl.file_path).exists());
+
+    // 4. Test LRU eviction respecting protected active track
+    cache.set_protected_track(Some(make_track_key(&track1)));
+    let audio_bytes2 = vec![0xCDu8; 80 * 1024];
+    let entry2 = cache
+        .store_audio_bytes_sync(track2.clone(), "320k", "320k", "wy", "mp3", &audio_bytes2, 0)
+        .expect("store track2");
+    assert_eq!(cache.list_audio_entries().len(), 2);
+
+    // Limit to 70 KB: track1 (64 KB) is protected, so track2 (80 KB) must be evicted!
+    cache.evict_to_limit(70 * 1024);
+    assert!(cache.has_audio_cached(&track1, "flac"));
+    assert!(!cache.has_audio_cached(&track2, "320k"));
+    let _ = entry2;
+
+    // 5. Reload from disk and verify stats & API cache cleanup
+    let reloaded = CacheManager::new(&dir).expect("reload cache manager");
+    reloaded.put_cached_charts("wy", vec![]);
+    let stats: CacheStats = reloaded.get_stats(true, 1024);
+    assert_eq!(stats.audio_count, 1);
+    assert_eq!(stats.audio_bytes, 64 * 1024);
+    assert_eq!(stats.lyric_count, 1);
+    assert_eq!(stats.api_entry_count, 1);
+
+    // Scoped cleanup
+    reloaded.clear("api").expect("clear api");
+    assert_eq!(reloaded.get_stats(true, 1024).api_entry_count, 0);
+    assert_eq!(reloaded.get_stats(true, 1024).audio_count, 1);
+
+    reloaded.clear("lyrics").expect("clear lyrics");
+    assert_eq!(reloaded.get_stats(true, 1024).lyric_count, 0);
+    assert_eq!(reloaded.get_stats(true, 1024).audio_count, 1);
+
+    reloaded.clear("all").expect("clear all");
+    let final_stats = reloaded.get_stats(true, 1024);
+    assert_eq!(final_stats.audio_count, 0);
+    assert_eq!(final_stats.audio_bytes, 0);
+    assert_eq!(final_stats.total_bytes, 0);
+
+    // DTO serialization check for CachedAudioEntry
+    let entry_json = serde_json::to_value(&entry1).expect("serialize CachedAudioEntry");
+    assert_eq!(entry_json["cacheKey"], entry1.cache_key);
+    assert_eq!(entry_json["trackKey"], entry1.track_key);
+    let _roundtrip: CachedAudioEntry = serde_json::from_value(entry_json).unwrap();
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn cache_manager_auto_caches_remote_stream_in_background() {
+    let dir = temp_test_dir("cache_bg");
+    let src_file = dir.join("upstream.mp3");
+    let payload = vec![0x5Au8; 16 * 1024];
+    std::fs::write(&src_file, &payload).unwrap();
+
+    // Serve via AudioProxy to simulate an upstream HTTP audio URL
+    let proxy = AudioProxy::start().await.expect("start proxy");
+    let upstream_url = proxy
+        .register(src_file.to_string_lossy().to_string(), HashMap::new())
+        .await;
+
+    let cache = CacheManager::new(&dir).expect("init cache");
+    let track = sample_track();
+    cache.schedule_audio_cache(
+        track.clone(),
+        "320k".to_string(),
+        "320k".to_string(),
+        "wy".to_string(),
+        upstream_url,
+        HashMap::new(),
+        512,
+    );
+
+    // Wait briefly for background caching to finish
+    let mut cached = None;
+    for _ in 0..40 {
+        if let Some(hit) = cache.lookup_audio(&track, "320k") {
+            cached = Some(hit);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+
+    let (cached_path, entry) = cached.expect("background audio cache should succeed");
+    assert_eq!(entry.size_bytes, payload.len() as u64);
+    assert_eq!(std::fs::read(&cached_path).unwrap(), payload);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn updater_semver_and_asset_selection_works() {
+    assert_eq!(parse_semver_tuple("v0.1.2"), Some((0, 1, 2)));
+    assert_eq!(parse_semver_tuple("1.2.3-beta.1"), Some((1, 2, 3)));
+    assert!(is_newer_version("0.1.0", "0.1.1"));
+    assert!(is_newer_version("v0.1.1", "v0.2.0"));
+    assert!(!is_newer_version("0.1.2", "0.1.2"));
+    assert!(!is_newer_version("0.1.2", "0.1.1"));
+
+    let fake_release = serde_json::json!({
+        "tag_name": "v0.1.2",
+        "assets": [
+            {
+                "name": "Aria.exe",
+                "browser_download_url": "https://github.com/Genlue/Aria/releases/download/v0.1.2/Aria.exe",
+                "size": 8000000
+            },
+            {
+                "name": "Aria_0.1.2_x64-setup.exe",
+                "browser_download_url": "https://github.com/Genlue/Aria/releases/download/v0.1.2/Aria_0.1.2_x64-setup.exe",
+                "size": 5200000
+            }
+        ]
+    });
+    let (name, url, size) = pick_best_installer_asset(&fake_release);
+    assert_eq!(name.as_deref(), Some("Aria_0.1.2_x64-setup.exe"));
+    assert_eq!(
+        url.as_deref(),
+        Some("https://github.com/Genlue/Aria/releases/download/v0.1.2/Aria_0.1.2_x64-setup.exe")
+    );
+    assert_eq!(size, 5200000);
+
+    let info = UpdateInfo {
+        current_version: "0.1.0".to_string(),
+        latest_version: "0.1.2".to_string(),
+        has_update: true,
+        release_name: "Aria v0.1.2".to_string(),
+        release_notes: "Fix audio sources".to_string(),
+        published_at: "2026-11-20T00:00:00Z".to_string(),
+        html_url: "https://github.com/Genlue/Aria/releases/tag/v0.1.2".to_string(),
+        asset_name: name,
+        download_url: url,
+        asset_size: size,
+    };
+    let val = serde_json::to_value(&info).unwrap();
+    assert_eq!(val["currentVersion"], "0.1.0");
+    assert_eq!(val["latestVersion"], "0.1.2");
+    assert_eq!(val["hasUpdate"], true);
+    assert_eq!(val["assetName"], "Aria_0.1.2_x64-setup.exe");
+    let decoded: UpdateInfo = serde_json::from_value(val).unwrap();
+    assert_eq!(decoded, info);
 }

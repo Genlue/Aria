@@ -7,7 +7,7 @@ use serde_json::Value;
 use crate::models::{
     ChartInfo, LyricData, PlaylistDetail, PlaylistSummary, SearchResult, Track,
 };
-use crate::sources::{BoxFuture, MusicProvider, ResolvedUrl};
+use crate::sources::{clean_music_text, BoxFuture, MusicProvider, ResolvedUrl};
 
 #[derive(Clone)]
 pub struct QqProvider {
@@ -48,7 +48,7 @@ impl MusicProvider for QqProvider {
     ) -> BoxFuture<'a, Result<SearchResult, String>> {
         Box::pin(async move {
             let url = format!(
-                "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p={}&n={}&w={}&format=json&aggr=1&cr=1&t=0",
+                "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p={}&n={}&w={}&format=json&inCharset=utf8&outCharset=utf-8&t=0",
                 page,
                 limit,
                 urlencoding::encode(keyword)
@@ -74,11 +74,30 @@ impl MusicProvider for QqProvider {
                 .get("totalnum")
                 .and_then(|v| v.as_u64())
                 .unwrap_or(0) as u32;
-            let tracks = song_obj
-                .get("list")
-                .and_then(|v| v.as_array())
-                .map(|arr| arr.iter().filter_map(parse_qq_track).collect())
-                .unwrap_or_default();
+
+            let mut tracks = Vec::new();
+            if let Some(arr) = song_obj.get("list").and_then(|v| v.as_array()) {
+                for item in arr {
+                    if let Some(t) = parse_qq_track(item) {
+                        tracks.push(t);
+                    }
+                    if let Some(grp) = item.get("grp").and_then(|v| v.as_array()) {
+                        for sub in grp {
+                            if tracks.len() >= limit as usize {
+                                break;
+                            }
+                            if let Some(st) = parse_qq_track(sub) {
+                                if !tracks.iter().any(|x| x.id == st.id) {
+                                    tracks.push(st);
+                                }
+                            }
+                        }
+                    }
+                    if tracks.len() >= limit as usize {
+                        break;
+                    }
+                }
+            }
 
             Ok(SearchResult {
                 tracks,
@@ -115,7 +134,7 @@ impl MusicProvider for QqProvider {
                         .take(24)
                         .filter_map(|item| {
                             let id = item.get("id")?.as_u64()?.to_string();
-                            let name = item.get("topTitle")?.as_str()?.to_string();
+                            let name = clean_music_text(item.get("topTitle")?.as_str()?);
                             let cover_url = item
                                 .get("picUrl")
                                 .and_then(|v| v.as_str())
@@ -261,7 +280,7 @@ impl MusicProvider for QqProvider {
                     let id = item
                         .get("content_id")
                         .and_then(|v| v.as_u64().map(|n| n.to_string()).or_else(|| v.as_str().map(str::to_string)))?;
-                    let name = item.get("title")?.as_str()?.to_string();
+                    let name = clean_music_text(item.get("title")?.as_str()?);
                     let creator = item
                         .get("username")
                         .and_then(|v| v.as_str())
@@ -332,8 +351,8 @@ impl MusicProvider for QqProvider {
                 name: dir
                     .get("title")
                     .and_then(|v| v.as_str())
-                    .unwrap_or("QQ Playlist")
-                    .to_string(),
+                    .map(clean_music_text)
+                    .unwrap_or_else(|| "QQ Playlist".to_string()),
                 creator: dir
                     .get("creator")
                     .and_then(|c| c.get("nick"))
@@ -362,19 +381,44 @@ impl MusicProvider for QqProvider {
                 .extra
                 .get("songmid")
                 .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
                 .unwrap_or(&track.id);
             let media_mid = track
                 .extra
                 .get("mediaMid")
+                .or_else(|| track.extra.get("strMediaMid"))
                 .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
                 .unwrap_or(songmid);
 
-            let (prefix, ext, norm_q) = match quality.trim().to_ascii_lowercase().as_str() {
-                "flac" | "flac24bit" => ("F000", "flac", "flac"),
-                "320k" => ("M800", "mp3", "320k"),
-                _ => ("M500", "mp3", "128k"),
+            // Request all candidate quality tiers in ONE batch CgiGetVkey call so when M800 (320k)
+            // or F000 (flac) requires VIP, free tracks seamlessly resolve M500 (128k MP3) or C400 (M4A)!
+            let tiers: &[(&str, &str, &str)] = match quality.trim().to_ascii_lowercase().as_str() {
+                "flac" | "flac24bit" => &[
+                    ("F000", "flac", "flac"),
+                    ("M800", "mp3", "320k"),
+                    ("M500", "mp3", "128k"),
+                    ("C400", "m4a", "128k"),
+                ],
+                "320k" => &[
+                    ("M800", "mp3", "320k"),
+                    ("M500", "mp3", "128k"),
+                    ("C400", "m4a", "128k"),
+                ],
+                _ => &[("M500", "mp3", "128k"), ("C400", "m4a", "128k")],
             };
-            let filename = format!("{prefix}{media_mid}.{ext}");
+
+            let mut filenames = Vec::with_capacity(tiers.len());
+            let mut songmids = Vec::with_capacity(tiers.len());
+            let mut songtypes = Vec::with_capacity(tiers.len());
+            let mut tier_qualities = Vec::with_capacity(tiers.len());
+
+            for &(prefix, ext, q_label) in tiers {
+                filenames.push(format!("{prefix}{media_mid}.{ext}"));
+                songmids.push(songmid);
+                songtypes.push(0);
+                tier_qualities.push(q_label);
+            }
 
             let payload = serde_json::json!({
                 "req_0": {
@@ -382,28 +426,17 @@ impl MusicProvider for QqProvider {
                     "method": "CgiGetVkey",
                     "param": {
                         "guid": "10000",
-                        "songmid": [songmid],
-                        "songtype": [0],
+                        "songmid": songmids,
+                        "songtype": songtypes,
                         "uin": "0",
                         "loginflag": 1,
                         "platform": "20",
-                        "filename": [filename]
+                        "filename": filenames
                     }
                 },
                 "comm": { "uin": 0, "format": "json", "ct": 24, "cv": 0 }
             });
             let data = self.musicu(payload).await?;
-            let midurlinfo = data
-                .get("req_0")
-                .and_then(|r| r.get("data"))
-                .and_then(|d| d.get("midurlinfo"))
-                .and_then(|v| v.get(0));
-            let purl = midurlinfo
-                .and_then(|m| m.get("purl"))
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| format!("QQ returned empty purl for {}", track.id))?;
 
             let sip = data
                 .get("req_0")
@@ -414,20 +447,39 @@ impl MusicProvider for QqProvider {
                 .filter(|s| !s.is_empty())
                 .unwrap_or("https://ws.stream.qqmusic.qq.com/");
 
-            let full_url = if purl.starts_with("http://") || purl.starts_with("https://") {
-                purl.to_string()
-            } else {
-                format!("{sip}{purl}")
-            };
+            let midurlinfo_arr = data
+                .get("req_0")
+                .and_then(|r| r.get("data"))
+                .and_then(|d| d.get("midurlinfo"))
+                .and_then(|v| v.as_array());
 
-            let mut headers = HashMap::new();
-            headers.insert("Referer".to_string(), "https://y.qq.com/".to_string());
+            if let Some(arr) = midurlinfo_arr {
+                for (idx, item) in arr.iter().enumerate() {
+                    if let Some(purl) = item
+                        .get("purl")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        let full_url = if purl.starts_with("http://") || purl.starts_with("https://")
+                        {
+                            purl.to_string()
+                        } else {
+                            format!("{sip}{purl}")
+                        };
+                        let actual_q = tier_qualities.get(idx).copied().unwrap_or("128k");
+                        let mut headers = HashMap::new();
+                        headers.insert("Referer".to_string(), "https://y.qq.com/".to_string());
+                        return Ok(ResolvedUrl {
+                            url: full_url,
+                            quality: actual_q.to_string(),
+                            headers,
+                        });
+                    }
+                }
+            }
 
-            Ok(ResolvedUrl {
-                url: full_url,
-                quality: norm_q.to_string(),
-                headers,
-            })
+            Err(format!("QQ returned empty purl for {}", track.id))
         })
     }
 
@@ -482,12 +534,26 @@ fn parse_qq_track(item: &Value) -> Option<Track> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)?;
-    let name = item
+
+    let song_id = item
+        .get("id")
+        .or_else(|| item.get("songid"))
+        .and_then(|v| {
+            v.as_u64()
+                .map(|n| n.to_string())
+                .or_else(|| v.as_str().map(str::to_string))
+        })
+        .unwrap_or_else(|| songmid.clone());
+
+    let raw_name = item
         .get("name")
         .or_else(|| item.get("title"))
         .or_else(|| item.get("songname"))
-        .and_then(|v| v.as_str())?
-        .to_string();
+        .and_then(|v| v.as_str())?;
+    let name = clean_music_text(raw_name);
+    if name.is_empty() {
+        return None;
+    }
 
     let artist = item
         .get("singer")
@@ -495,6 +561,8 @@ fn parse_qq_track(item: &Value) -> Option<Track> {
         .map(|arr| {
             arr.iter()
                 .filter_map(|s| s.get("name").and_then(|n| n.as_str()))
+                .map(clean_music_text)
+                .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
                 .join(" / ")
         })
@@ -506,8 +574,8 @@ fn parse_qq_track(item: &Value) -> Option<Track> {
         .and_then(|a| a.get("name"))
         .and_then(|v| v.as_str())
         .or_else(|| item.get("albumname").and_then(|v| v.as_str()))
-        .unwrap_or("")
-        .to_string();
+        .map(clean_music_text)
+        .unwrap_or_default();
 
     let album_mid = album_obj
         .and_then(|a| a.get("mid"))
@@ -532,27 +600,33 @@ fn parse_qq_track(item: &Value) -> Option<Track> {
     let media_mid = file
         .and_then(|f| f.get("media_mid"))
         .and_then(|v| v.as_str())
+        .or_else(|| item.get("media_mid").and_then(|v| v.as_str()))
         .or_else(|| item.get("strMediaMid").and_then(|v| v.as_str()))
+        .filter(|s| !s.trim().is_empty())
         .unwrap_or(&songmid)
         .to_string();
 
-    let mut qualities = vec!["128k".to_string()];
-    if file
+    let size_128 = file
+        .and_then(|f| f.get("size_128mp3"))
+        .and_then(|v| v.as_u64())
+        .or_else(|| item.get("size128").and_then(|v| v.as_u64()))
+        .unwrap_or(0);
+    let size_320 = file
         .and_then(|f| f.get("size_320mp3"))
         .and_then(|v| v.as_u64())
         .or_else(|| item.get("size320").and_then(|v| v.as_u64()))
-        .unwrap_or(0)
-        > 0
-    {
-        qualities.push("320k".to_string());
-    }
-    if file
+        .unwrap_or(0);
+    let size_flac = file
         .and_then(|f| f.get("size_flac"))
         .and_then(|v| v.as_u64())
         .or_else(|| item.get("sizeflac").and_then(|v| v.as_u64()))
-        .unwrap_or(0)
-        > 0
-    {
+        .unwrap_or(0);
+
+    let mut qualities = vec!["128k".to_string()];
+    if size_320 > 0 {
+        qualities.push("320k".to_string());
+    }
+    if size_flac > 0 {
         qualities.push("flac".to_string());
     }
 
@@ -566,9 +640,15 @@ fn parse_qq_track(item: &Value) -> Option<Track> {
         cover_url,
         qualities,
         extra: serde_json::json!({
+            "songId": song_id,
             "songmid": songmid,
             "mediaMid": media_mid,
+            "strMediaMid": media_mid,
             "albumMid": album_mid,
+            "albumId": album_mid,
+            "size128": size_128,
+            "size320": size_320,
+            "sizeFlac": size_flac,
         }),
     })
 }

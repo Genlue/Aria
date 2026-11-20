@@ -5,6 +5,7 @@ mod tauri_bridge;
 mod types;
 
 use glass_design::prelude::*;
+use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
@@ -31,9 +32,9 @@ pub fn start() {
 fn App() -> impl IntoView {
     let state = PlayerState::provide();
 
-    // Global keyboard shortcuts (Space, ArrowLeft/Right, ArrowUp/Down)
+    // Global keyboard shortcuts (Space, ArrowLeft/Right, Ctrl+ArrowLeft/Right, ArrowUp/Down, M)
     let kb_listener = window_event_listener(leptos::ev::keydown, move |ev: web_sys::KeyboardEvent| {
-        if ev.is_composing() || ev.ctrl_key() || ev.meta_key() || ev.alt_key() {
+        if ev.is_composing() || ev.meta_key() || ev.alt_key() {
             return;
         }
         if let Some(target) = ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) {
@@ -48,10 +49,35 @@ fn App() -> impl IntoView {
             }
         }
 
+        if ev.ctrl_key() {
+            match ev.key().as_str() {
+                "ArrowLeft" => {
+                    ev.prevent_default();
+                    state.play_prev();
+                }
+                "ArrowRight" => {
+                    ev.prevent_default();
+                    state.play_next();
+                }
+                _ => {}
+            }
+            return;
+        }
+
         match ev.key().as_str() {
+            "Escape" => {
+                if !ev.default_prevented() && state.now_playing_open.get_untracked() {
+                    ev.prevent_default();
+                    state.now_playing_open.set(false);
+                }
+            }
             " " => {
                 ev.prevent_default();
                 state.toggle_play();
+            }
+            "m" | "M" => {
+                ev.prevent_default();
+                state.toggle_mute();
             }
             "ArrowLeft" => {
                 ev.prevent_default();
@@ -92,8 +118,207 @@ fn App() -> impl IntoView {
 
     let track_info = Signal::derive(move || state.player_track_info());
 
+    // 底部播放栏上拉抽屉手势状态（收起态 → 上拉实时预览 → 松手吸附至完全展开或完全收起）
+    #[derive(Clone, Copy)]
+    struct DockDrag {
+        pointer_id: i32,
+        start_x: f64,
+        start_y: f64,
+        last_y: f64,
+        last_t: f64,
+        velocity_up: f64,
+        engaged: bool,
+        from_grabber: bool,
+    }
+    let dock_ref = NodeRef::<html::Div>::new();
+    let dock_grabber_ref = NodeRef::<html::Button>::new();
+    let dock_drag = StoredValue::new_local(None::<DockDrag>);
+    let suppress_dock_click = StoredValue::new_local(false);
+
+    let dock_vh = || {
+        web_sys::window()
+            .and_then(|w| w.inner_height().ok())
+            .and_then(|v| v.as_f64())
+            .unwrap_or(720.0)
+            .max(320.0)
+    };
+
+    let finish_dock_drag = move |cancelled: bool, pointer_id: i32| {
+        let Some(tr) = dock_drag.get_value() else {
+            return;
+        };
+        if tr.pointer_id != pointer_id {
+            return;
+        }
+        dock_drag.set_value(None);
+        state.now_playing_drag_p.set(None);
+
+        if cancelled {
+            return;
+        }
+        if !tr.engaged {
+            if tr.from_grabber {
+                state.now_playing_open.set(true);
+            }
+            return;
+        }
+
+        // 已触发上拉拖拽，吃掉松手后可能冒泡的 click（避免取消回弹后又被 trackbtn 打开）
+        suppress_dock_click.set_value(true);
+        let vh = dock_vh();
+        let up = (tr.start_y - tr.last_y).max(0.0);
+        let threshold = (vh * 0.16).min(110.0);
+        let recent = (js_sys::Date::now() - tr.last_t) < 110.0;
+        let flick = recent && tr.velocity_up > 0.45 && up > 16.0;
+
+        if up >= threshold || flick {
+            state.now_playing_open.set(true);
+        } else {
+            state.now_playing_open.set(false);
+        }
+    };
+
+    let update_dock_drag = move |ev: &web_sys::PointerEvent, capture_dock: bool| {
+        let Some(mut tr) = dock_drag.get_value() else {
+            return;
+        };
+        if ev.pointer_id() != tr.pointer_id {
+            return;
+        }
+        let x = ev.client_x() as f64;
+        let y = ev.client_y() as f64;
+        let now = js_sys::Date::now();
+        let dx = x - tr.start_x;
+        let up = tr.start_y - y;
+
+        if !tr.engaged {
+            if tr.from_grabber {
+                if up.abs() < 4.0 {
+                    return;
+                }
+                tr.engaged = true;
+            } else if up > 10.0 && up > dx.abs() * 1.35 {
+                tr.engaged = true;
+                if capture_dock {
+                    if let Some(el) = dock_ref.get() {
+                        let _ = el.set_pointer_capture(tr.pointer_id);
+                    }
+                }
+            } else if dx.abs() > 10.0 || up < -10.0 {
+                dock_drag.set_value(None);
+                return;
+            } else {
+                return;
+            }
+        }
+
+        let dt = now - tr.last_t;
+        if dt >= 4.0 {
+            let inst_v = (tr.last_y - y) / dt;
+            tr.velocity_up = tr.velocity_up * 0.4 + inst_v * 0.6;
+            tr.last_t = now;
+        }
+        tr.last_y = y;
+        dock_drag.set_value(Some(tr));
+
+        let vh = dock_vh();
+        let next_p = (up.max(0.0) / vh).clamp(0.0, 1.0);
+        state.now_playing_drag_p.set(Some(next_p));
+    };
+
+    let on_dock_grabber_down = move |ev: web_sys::PointerEvent| {
+        if ev.button() != 0 || state.now_playing_open.get_untracked() {
+            return;
+        }
+        ev.stop_propagation();
+        ev.prevent_default();
+        if let Some(el) = dock_grabber_ref.get() {
+            let _ = el.set_pointer_capture(ev.pointer_id());
+        }
+        let x = ev.client_x() as f64;
+        let y = ev.client_y() as f64;
+        dock_drag.set_value(Some(DockDrag {
+            pointer_id: ev.pointer_id(),
+            start_x: x,
+            start_y: y,
+            last_y: y,
+            last_t: js_sys::Date::now(),
+            velocity_up: 0.0,
+            engaged: false,
+            from_grabber: true,
+        }));
+    };
+
+    let on_dock_grabber_move = move |ev: web_sys::PointerEvent| {
+        update_dock_drag(&ev, false);
+    };
+
+    let on_dock_grabber_up = move |ev: web_sys::PointerEvent| {
+        if let Some(el) = dock_grabber_ref.get() {
+            let _ = el.release_pointer_capture(ev.pointer_id());
+        }
+        finish_dock_drag(false, ev.pointer_id());
+    };
+
+    let on_dock_grabber_cancel = move |ev: web_sys::PointerEvent| {
+        if let Some(el) = dock_grabber_ref.get() {
+            let _ = el.release_pointer_capture(ev.pointer_id());
+        }
+        finish_dock_drag(true, ev.pointer_id());
+    };
+
+    let on_dock_down = move |ev: web_sys::PointerEvent| {
+        if ev.button() != 0
+            || state.now_playing_open.get_untracked()
+            || dock_drag.get_value().is_some()
+        {
+            return;
+        }
+        if let Some(target) = ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) {
+            if target
+                .closest("[role='slider'], .c-slider, input, textarea, select")
+                .ok()
+                .flatten()
+                .is_some()
+            {
+                return;
+            }
+        }
+        suppress_dock_click.set_value(false);
+        let x = ev.client_x() as f64;
+        let y = ev.client_y() as f64;
+        dock_drag.set_value(Some(DockDrag {
+            pointer_id: ev.pointer_id(),
+            start_x: x,
+            start_y: y,
+            last_y: y,
+            last_t: js_sys::Date::now(),
+            velocity_up: 0.0,
+            engaged: false,
+            from_grabber: false,
+        }));
+    };
+
+    let on_dock_move = move |ev: web_sys::PointerEvent| {
+        update_dock_drag(&ev, true);
+    };
+
+    let on_dock_up = move |ev: web_sys::PointerEvent| {
+        if let Some(el) = dock_ref.get() {
+            let _ = el.release_pointer_capture(ev.pointer_id());
+        }
+        finish_dock_drag(false, ev.pointer_id());
+    };
+
+    let on_dock_cancel = move |ev: web_sys::PointerEvent| {
+        if let Some(el) = dock_ref.get() {
+            let _ = el.release_pointer_capture(ev.pointer_id());
+        }
+        finish_dock_drag(true, ev.pointer_id());
+    };
+
     view! {
-        <AppShell nav_hidden=Signal::derive(move || state.nav_hidden.get()) class="aira-shell">
+        <AppShell nav_hidden=Signal::derive(move || state.nav_hidden.get()) class="aria-shell">
             <Toolbar>
                 <ToolbarChrome>
                     <TrafficLights
@@ -118,7 +343,7 @@ fn App() -> impl IntoView {
                 </ToolbarChrome>
 
                 <ToolbarLead>
-                    <ToolbarTitle title="Aira" subtitle="Liquid Glass" />
+                    <ToolbarTitle title="Aria" subtitle="Liquid Glass" />
                 </ToolbarLead>
 
                 <ToolbarPills>
@@ -189,16 +414,21 @@ fn App() -> impl IntoView {
 
                 <NavGroup>
                     <NavSection label="我的音乐" />
-                    <NavItem
-                        icon=IconName::HEART
-                        label="我的收藏"
-                        count=state.favorites.with(|f| f.len() as u32)
-                        selected=Signal::derive(move || state.active_page.get() == AppPage::Favorites && !state.now_playing_open.get())
-                        on_click=Callback::new(move |_| {
-                            state.now_playing_open.set(false);
-                            state.active_page.set(AppPage::Favorites);
-                        })
-                    />
+                    {move || {
+                        let fav_count = state.favorites.with(|f| f.len() as u32);
+                        view! {
+                            <NavItem
+                                icon=IconName::HEART
+                                label="我的收藏"
+                                count=fav_count
+                                selected=Signal::derive(move || state.active_page.get() == AppPage::Favorites && !state.now_playing_open.get())
+                                on_click=Callback::new(move |_| {
+                                    state.now_playing_open.set(false);
+                                    state.active_page.set(AppPage::Favorites);
+                                })
+                            />
+                        }
+                    }}
                     <NavItem
                         icon=IconName::ALBUM
                         label="自建歌单"
@@ -244,25 +474,52 @@ fn App() -> impl IntoView {
 
             <Main>
                 <ScrollArea>
-                    <Page>
-                        <PageInset>
-                            {move || match state.active_page.get() {
-                                AppPage::Discover => view! { <DiscoverPage /> }.into_any(),
-                                AppPage::Search => view! { <SearchPage /> }.into_any(),
-                                AppPage::Favorites => view! { <FavoritesPage /> }.into_any(),
-                                AppPage::Playlists => view! { <PlaylistsPage /> }.into_any(),
-                                AppPage::Local => view! { <LocalPage /> }.into_any(),
-                                AppPage::Sources => view! { <SourcesPage /> }.into_any(),
-                                AppPage::Settings => view! { <SettingsPage /> }.into_any(),
-                            }}
-                        </PageInset>
-                    </Page>
+                    {move || match state.active_page.get() {
+                        AppPage::Discover => view! { <DiscoverPage /> }.into_any(),
+                        AppPage::Search => view! { <SearchPage /> }.into_any(),
+                        AppPage::Favorites => view! { <FavoritesPage /> }.into_any(),
+                        AppPage::Playlists => view! { <PlaylistsPage /> }.into_any(),
+                        AppPage::Local => view! { <LocalPage /> }.into_any(),
+                        AppPage::Sources => view! { <SourcesPage /> }.into_any(),
+                        AppPage::Settings => view! { <SettingsPage /> }.into_any(),
+                    }}
                 </ScrollArea>
                 <div class="c-topveil"></div>
 
                 <NowPlayingView />
 
-                <div class="aira-player-dock">
+                <div
+                    class="aria-player-dock"
+                    node_ref=dock_ref
+                    on:pointerdown=on_dock_down
+                    on:pointermove=on_dock_move
+                    on:pointerup=on_dock_up
+                    on:pointercancel=on_dock_cancel
+                    on:click=move |_| {
+                        if suppress_dock_click.get_value() {
+                            suppress_dock_click.set_value(false);
+                        }
+                    }
+                >
+                    <button
+                        type="button"
+                        class="aria-dock-grabber"
+                        node_ref=dock_grabber_ref
+                        aria-label="上拉或点击展开沉浸播放"
+                        title="上拉或点击展开沉浸播放"
+                        on:pointerdown=on_dock_grabber_down
+                        on:pointermove=on_dock_grabber_move
+                        on:pointerup=on_dock_grabber_up
+                        on:pointercancel=on_dock_grabber_cancel
+                        on:keydown=move |ev: web_sys::KeyboardEvent| {
+                            if ev.key() == "Enter" || ev.key() == " " {
+                                ev.prevent_default();
+                                state.now_playing_open.set(true);
+                            }
+                        }
+                    >
+                        <span></span>
+                    </button>
                     <PlayerBar
                         track=track_info
                         playing=Signal::derive(move || state.playing.get())
@@ -294,6 +551,10 @@ fn App() -> impl IntoView {
                             state.queue_open.update(|v| *v = !*v);
                         })
                         on_open_now_playing=Callback::new(move |_| {
+                            if suppress_dock_click.get_value() {
+                                suppress_dock_click.set_value(false);
+                                return;
+                            }
                             state.now_playing_open.update(|v| *v = !*v);
                         })
                         on_open_quality=Callback::new(move |_| {

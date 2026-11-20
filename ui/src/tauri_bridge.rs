@@ -7,8 +7,9 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
 use crate::types::{
-    AppSettings, ChartInfo, DownloadRecord, LibraryState, LxInitResult, LxSourceMeta, LyricData,
-    PlaylistDetail, PlaylistSummary, SearchResult, StreamInfo, Track, UserPlaylist,
+    AppSettings, CacheStats, CachedAudioEntry, ChartInfo, DownloadRecord, LibraryState,
+    LxInitResult, LxSourceMeta, LyricData, PlaylistDetail, PlaylistSummary, SearchResult,
+    StreamInfo, Track, UpdateInfo, UserPlaylist,
 };
 
 fn global_window() -> Option<web_sys::Window> {
@@ -227,7 +228,7 @@ pub async fn music_get_playlist_tracks(
                 id: playlist_id.to_string(),
                 source: source.to_string(),
                 name: "精选示例歌单".to_string(),
-                creator: "Aira".to_string(),
+                creator: "Aria".to_string(),
                 cover_url: None,
                 play_count: 128_000,
                 track_count: 4,
@@ -252,6 +253,13 @@ struct GetUrlArgs<'a> {
     quality: Option<&'a str>,
 }
 
+pub async fn music_find_fallback_candidates(track: &Track) -> Result<Vec<Track>, String> {
+    if !has_tauri() {
+        return Ok(Vec::new());
+    }
+    invoke("music_find_fallback_candidates", &TrackOnlyArgs { track }).await
+}
+
 pub async fn music_get_url(track: &Track, quality: Option<&str>) -> Result<StreamInfo, String> {
     invoke("music_get_url", &GetUrlArgs { track, quality }).await
 }
@@ -265,7 +273,7 @@ struct TrackOnlyArgs<'a> {
 pub async fn music_get_lyric(track: &Track) -> Result<LyricData, String> {
     if !has_tauri() {
         return Ok(LyricData {
-            lyric: "[00:00.00]Aira Liquid Glass Player\n[00:04.00]浏览器预览模式示例歌词\n[00:08.50]请在桌面端运行获取完整音源".to_string(),
+            lyric: "[00:00.00]Aria Liquid Glass Player\n[00:04.00]浏览器预览模式示例歌词\n[00:08.50]请在桌面端运行获取完整音源".to_string(),
             tlyric: None,
             rlyric: None,
         });
@@ -278,16 +286,219 @@ pub async fn music_get_lyric(track: &Track) -> Result<LyricData, String> {
 struct RegisterProxyArgs<'a> {
     url: &'a str,
     headers: Option<&'a HashMap<String, String>>,
+    track: Option<&'a Track>,
+    quality: Option<&'a str>,
+    actual_source: Option<&'a str>,
 }
 
 pub async fn audio_proxy_register(
     url: &str,
     headers: Option<&HashMap<String, String>>,
+    track: Option<&Track>,
+    quality: Option<&str>,
+    actual_source: Option<&str>,
 ) -> Result<String, String> {
     if !has_tauri() {
         return Ok(url.to_string());
     }
-    invoke("audio_proxy_register", &RegisterProxyArgs { url, headers }).await
+    invoke(
+        "audio_proxy_register",
+        &RegisterProxyArgs {
+            url,
+            headers,
+            track,
+            quality,
+            actual_source,
+        },
+    )
+    .await
+}
+
+/* ---- Cache & Cleanup Commands ---- */
+
+pub async fn cache_lookup_audio(
+    track: &Track,
+    quality: Option<&str>,
+) -> Result<Option<StreamInfo>, String> {
+    if !has_tauri() {
+        return Ok(None);
+    }
+    invoke("cache_lookup_audio", &GetUrlArgs { track, quality }).await
+}
+
+pub async fn cache_lookup_lyric(track: &Track) -> Result<Option<LyricData>, String> {
+    if !has_tauri() {
+        return Ok(None);
+    }
+    invoke("cache_lookup_lyric", &TrackOnlyArgs { track }).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveLyricArgs<'a> {
+    track: &'a Track,
+    lyric: &'a LyricData,
+}
+
+pub async fn cache_save_lyric(track: &Track, lyric: &LyricData) -> Result<(), String> {
+    if !has_tauri() {
+        return Ok(());
+    }
+    invoke("cache_save_lyric", &SaveLyricArgs { track, lyric }).await
+}
+
+pub async fn cache_invalidate_track(track: &Track) -> Result<(), String> {
+    if !has_tauri() {
+        return Ok(());
+    }
+    invoke("cache_invalidate_track", &TrackOnlyArgs { track }).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PrefetchArgs<'a> {
+    track: &'a Track,
+    quality: Option<&'a str>,
+    resolved_url: Option<&'a str>,
+    headers: Option<&'a HashMap<String, String>>,
+}
+
+pub async fn cache_prefetch_track(
+    track: &Track,
+    quality: Option<&str>,
+    resolved_url: Option<&str>,
+) -> Result<bool, String> {
+    if !has_tauri() {
+        return Ok(false);
+    }
+    invoke(
+        "cache_prefetch_track",
+        &PrefetchArgs {
+            track,
+            quality,
+            resolved_url,
+            headers: None,
+        },
+    )
+    .await
+}
+
+pub async fn cache_get_stats() -> Result<CacheStats, String> {
+    if !has_tauri() {
+        return Ok(CacheStats::default());
+    }
+    invoke_empty("cache_get_stats").await
+}
+
+pub async fn cache_list_entries() -> Result<Vec<CachedAudioEntry>, String> {
+    if !has_tauri() {
+        return Ok(Vec::new());
+    }
+    invoke_empty("cache_list_entries").await
+}
+
+pub async fn cache_cached_keys() -> Result<Vec<String>, String> {
+    if !has_tauri() {
+        return Ok(Vec::new());
+    }
+    invoke_empty("cache_cached_keys").await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoveCacheEntryArgs<'a> {
+    cache_key: &'a str,
+}
+
+pub async fn cache_remove_entry(cache_key: &str) -> Result<CacheStats, String> {
+    if !has_tauri() {
+        return Ok(CacheStats::default());
+    }
+    invoke("cache_remove_entry", &RemoveCacheEntryArgs { cache_key }).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClearCacheArgs<'a> {
+    scope: &'a str,
+}
+
+pub async fn cache_clear(scope: &str) -> Result<CacheStats, String> {
+    if !has_tauri() {
+        return Ok(CacheStats::default());
+    }
+    invoke("cache_clear", &ClearCacheArgs { scope }).await
+}
+
+pub async fn cache_open_dir() -> Result<(), String> {
+    if !has_tauri() {
+        return Ok(());
+    }
+    let _: serde_json::Value = invoke_empty("cache_open_dir").await?;
+    Ok(())
+}
+
+/* ---- Application Update Commands ---- */
+
+pub async fn update_get_version() -> Result<String, String> {
+    if !has_tauri() {
+        return Ok(env!("CARGO_PKG_VERSION").to_string());
+    }
+    invoke_empty("update_get_version").await
+}
+
+pub async fn update_check() -> Result<UpdateInfo, String> {
+    if !has_tauri() {
+        let cur = env!("CARGO_PKG_VERSION").to_string();
+        return Ok(UpdateInfo {
+            current_version: cur.clone(),
+            latest_version: cur,
+            has_update: false,
+            release_name: String::new(),
+            release_notes: "浏览器预览模式".to_string(),
+            published_at: String::new(),
+            html_url: "https://github.com/Genlue/Aria/releases".to_string(),
+            asset_name: None,
+            download_url: None,
+            asset_size: 0,
+        });
+    }
+    invoke_empty("update_check").await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadUpdateArgs<'a> {
+    download_url: &'a str,
+    asset_name: Option<&'a str>,
+}
+
+pub async fn update_download_and_install(
+    download_url: &str,
+    asset_name: Option<&str>,
+) -> Result<String, String> {
+    invoke(
+        "update_download_and_install",
+        &DownloadUpdateArgs {
+            download_url,
+            asset_name,
+        },
+    )
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OptUrlArgs<'a> {
+    url: Option<&'a str>,
+}
+
+pub async fn update_open_url(url: Option<&str>) -> Result<(), String> {
+    if !has_tauri() {
+        return Ok(());
+    }
+    let _: serde_json::Value = invoke("update_open_url", &OptUrlArgs { url }).await?;
+    Ok(())
 }
 
 /* ---- Library & Settings Commands ---- */
@@ -375,6 +586,14 @@ pub async fn library_record_history(track: &Track) -> Result<(), String> {
     invoke("library_record_history", &TrackOnlyArgs { track }).await
 }
 
+pub async fn library_clear_history() -> Result<(), String> {
+    if !has_tauri() {
+        return Ok(());
+    }
+    let _: serde_json::Value = invoke_empty("library_clear_history").await?;
+    Ok(())
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SettingsArgs<'a> {
@@ -398,6 +617,10 @@ struct FolderArgs<'a> {
 
 pub async fn local_scan_folder(folder: &str) -> Result<Vec<Track>, String> {
     invoke("local_scan_folder", &FolderArgs { folder }).await
+}
+
+pub async fn local_remove_folder(folder: &str) -> Result<AppSettings, String> {
+    invoke("local_remove_folder", &FolderArgs { folder }).await
 }
 
 pub async fn local_list_tracks() -> Result<Vec<Track>, String> {
@@ -507,11 +730,11 @@ pub async fn lx_source_get_script(id: &str) -> Result<String, String> {
     invoke("lx_source_get_script", &IdArgs { id }).await
 }
 
-/* ---- window.AiraAudio Bridge ---- */
+/* ---- window.AriaAudio Bridge ---- */
 
 fn audio_obj() -> Option<JsValue> {
     let win = global_window()?;
-    let val = Reflect::get(&win, &JsValue::from_str("AiraAudio")).ok()?;
+    let val = Reflect::get(&win, &JsValue::from_str("AriaAudio")).ok()?;
     if val.is_undefined() || val.is_null() {
         None
     } else {
@@ -520,7 +743,7 @@ fn audio_obj() -> Option<JsValue> {
 }
 
 fn call_audio_method(method: &str, args: &[JsValue]) -> Result<JsValue, String> {
-    let obj = audio_obj().ok_or_else(|| "AiraAudio unavailable".to_string())?;
+    let obj = audio_obj().ok_or_else(|| "AriaAudio unavailable".to_string())?;
     let func_val = Reflect::get(&obj, &JsValue::from_str(method)).map_err(js_err_to_string)?;
     let func: Function = func_val.dyn_into().map_err(js_err_to_string)?;
     let arr = Array::new();
@@ -664,11 +887,11 @@ pub fn audio_subscribe(mut cbs: AudioCallbacks) {
     cb_media.forget();
 }
 
-/* ---- window.AiraLxRuntime Bridge ---- */
+/* ---- window.AriaLxRuntime Bridge ---- */
 
 fn lx_obj() -> Option<JsValue> {
     let win = global_window()?;
-    let val = Reflect::get(&win, &JsValue::from_str("AiraLxRuntime")).ok()?;
+    let val = Reflect::get(&win, &JsValue::from_str("AriaLxRuntime")).ok()?;
     if val.is_undefined() || val.is_null() {
         None
     } else {
@@ -677,7 +900,7 @@ fn lx_obj() -> Option<JsValue> {
 }
 
 pub async fn lx_runtime_load_script(id: &str, script_text: &str) -> Result<LxInitResult, String> {
-    let obj = lx_obj().ok_or_else(|| "AiraLxRuntime unavailable".to_string())?;
+    let obj = lx_obj().ok_or_else(|| "AriaLxRuntime unavailable".to_string())?;
     let fn_val = Reflect::get(&obj, &JsValue::from_str("loadScript")).map_err(js_err_to_string)?;
     let func: Function = fn_val.dyn_into().map_err(js_err_to_string)?;
     let res = func
@@ -703,7 +926,7 @@ pub async fn lx_runtime_request_music_url(
     track: &Track,
     quality: &str,
 ) -> Result<String, String> {
-    let obj = lx_obj().ok_or_else(|| "AiraLxRuntime unavailable".to_string())?;
+    let obj = lx_obj().ok_or_else(|| "AriaLxRuntime unavailable".to_string())?;
     let fn_val =
         Reflect::get(&obj, &JsValue::from_str("requestMusicUrl")).map_err(js_err_to_string)?;
     let func: Function = fn_val.dyn_into().map_err(js_err_to_string)?;
@@ -723,7 +946,7 @@ pub async fn lx_runtime_request_music_url(
 }
 
 pub async fn lx_runtime_request_lyric(source: &str, track: &Track) -> Result<LyricData, String> {
-    let obj = lx_obj().ok_or_else(|| "AiraLxRuntime unavailable".to_string())?;
+    let obj = lx_obj().ok_or_else(|| "AriaLxRuntime unavailable".to_string())?;
     let fn_val =
         Reflect::get(&obj, &JsValue::from_str("requestLyric")).map_err(js_err_to_string)?;
     let func: Function = fn_val.dyn_into().map_err(js_err_to_string)?;
@@ -744,7 +967,7 @@ fn demo_tracks() -> Vec<Track> {
             id: "demo-1".to_string(),
             source: "wy".to_string(),
             name: "Liquid Glass Overture".to_string(),
-            artist: "Aira Ensemble".to_string(),
+            artist: "Aria Ensemble".to_string(),
             album: "Golden Gate Sessions".to_string(),
             duration_ms: 214_000,
             cover_url: None,
@@ -822,7 +1045,7 @@ fn demo_playlists(source: &str) -> Vec<PlaylistSummary> {
             id: "pl-1".into(),
             source: source.into(),
             name: "深夜编码 · Lo-Fi & Synthwave".into(),
-            creator: "Aira Picks".into(),
+            creator: "Aria Picks".into(),
             cover_url: None,
             play_count: 540_000,
             track_count: 32,
@@ -831,7 +1054,7 @@ fn demo_playlists(source: &str) -> Vec<PlaylistSummary> {
             id: "pl-2".into(),
             source: source.into(),
             name: "华语流行精选集".into(),
-            creator: "Aira Picks".into(),
+            creator: "Aria Picks".into(),
             cover_url: None,
             play_count: 920_000,
             track_count: 45,
