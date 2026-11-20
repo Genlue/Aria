@@ -37,11 +37,13 @@ pub fn PlaylistPickerDialog() -> impl IntoView {
 
                         <Row label="新建歌单" wide=true>
                             <Cluster>
-                                <Field
-                                    value=new_name
-                                    placeholder="输入新歌单名称"
-                                    on_input=Callback::new(move |v| new_name.set(v))
-                                />
+                                <Fill>
+                                    <Field
+                                        value=new_name
+                                        placeholder="输入新歌单名称"
+                                        on_input=Callback::new(move |v| new_name.set(v))
+                                    />
+                                </Fill>
                                 <Button
                                     label="创建并添加"
                                     variant=ButtonVariant::Tonal

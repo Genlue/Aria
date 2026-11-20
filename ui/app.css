@@ -4,11 +4,7 @@
   --aira-playerbar-h: 84px;
 }
 
-/* Liquid Glass backdrop layer (host desktop capture or fallback demo canvas) */
-#wallpaper[data-source="host"] {
-  background: var(--wallpaper-image) center / cover no-repeat;
-}
-
+/* Liquid Glass backdrop layer (synthetic gradient canvas) */
 #wallpaper[data-source="demo"] {
   background:
     radial-gradient(1100px 760px at 16% 8%, rgb(122 92 214 / 0.82), transparent 62%),
