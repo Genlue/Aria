@@ -787,6 +787,7 @@ fn handle_select(state: PlayerState, kind: &ContextMenuKind, action: &str) {
                                     *slot = updated;
                                 }
                             });
+                            state.refresh_cache_stats();
                             toast("已从歌单移除");
                         }
                     });
@@ -795,9 +796,8 @@ fn handle_select(state: PlayerState, kind: &ContextMenuKind, action: &str) {
             "track:search_artist" => {
                 let q = track.artist.trim().to_string();
                 if !q.is_empty() {
-                    state.now_playing_open.set(false);
                     state.search_query.set(q);
-                    state.active_page.set(AppPage::Search);
+                    state.navigate_to(AppPage::Search);
                     state.search_trigger.update(|n| *n += 1);
                 }
             }
@@ -862,9 +862,8 @@ fn handle_select(state: PlayerState, kind: &ContextMenuKind, action: &str) {
             "gen:copy_sel" => copy_to_clipboard(selected_text.clone(), "已复制"),
             "gen:search_sel" => {
                 if !selected_text.is_empty() {
-                    state.now_playing_open.set(false);
                     state.search_query.set(selected_text.clone());
-                    state.active_page.set(AppPage::Search);
+                    state.navigate_to(AppPage::Search);
                     state.search_trigger.update(|n| *n += 1);
                 }
             }
@@ -879,7 +878,6 @@ fn handle_select(state: PlayerState, kind: &ContextMenuKind, action: &str) {
                     _ => PlayMode::LoopList,
                 };
                 state.play_mode.set(next_mode);
-                toast(format!("播放模式：{}", next_mode.label()));
                 let mut settings = state.settings.get_untracked();
                 settings.play_mode = play_mode_to_str(next_mode).to_string();
                 state.apply_settings(settings);
@@ -905,8 +903,7 @@ fn handle_select(state: PlayerState, kind: &ContextMenuKind, action: &str) {
             }
             "gen:toggle_nav" => state.nav_hidden.update(|v| *v = !*v),
             "gen:settings" => {
-                state.now_playing_open.set(false);
-                state.active_page.set(AppPage::Settings);
+                state.navigate_to(AppPage::Settings);
             }
             _ => {}
         },

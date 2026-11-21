@@ -78,6 +78,8 @@ pub struct StreamInfo {
     pub headers: HashMap<String, String>,
     #[serde(default)]
     pub cached: bool,
+    #[serde(default)]
+    pub cache_kind: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -132,6 +134,12 @@ pub struct AppSettings {
     pub active_lx_source_ids: Option<Vec<String>>,
     #[serde(default = "default_true")]
     pub protect_favorite_cache: bool,
+    #[serde(default = "default_true")]
+    pub library_download_cache_enabled: bool,
+    #[serde(default = "default_favorites_sort")]
+    pub favorites_sort: String,
+    #[serde(default = "default_page_size")]
+    pub page_size: u32,
     #[serde(default = "default_true")]
     pub cache_enabled: bool,
     #[serde(default = "default_cache_max_mb")]
@@ -200,6 +208,14 @@ fn default_accent_color() -> String {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_favorites_sort() -> String {
+    "added_desc".to_string()
+}
+
+fn default_page_size() -> u32 {
+    50
 }
 
 fn default_cache_max_mb() -> u64 {
@@ -283,6 +299,9 @@ impl Default for AppSettings {
             active_lx_source_id: None,
             active_lx_source_ids: None,
             protect_favorite_cache: true,
+            library_download_cache_enabled: true,
+            favorites_sort: default_favorites_sort(),
+            page_size: default_page_size(),
             cache_enabled: true,
             cache_max_mb: default_cache_max_mb(),
             prefetch_next: true,
@@ -434,6 +453,14 @@ pub struct CacheStats {
     pub max_bytes: u64,
     pub cache_dir: String,
     pub cache_enabled: bool,
+    #[serde(default)]
+    pub library_download_count: usize,
+    #[serde(default)]
+    pub library_download_bytes: u64,
+    #[serde(default)]
+    pub library_download_dir: String,
+    #[serde(default)]
+    pub library_download_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]

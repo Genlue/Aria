@@ -86,6 +86,7 @@ fn dto_camel_case_serialization_roundtrip() {
         source: "wy".to_string(),
         headers: HashMap::new(),
         cached: true,
+        cache_kind: Some("library".to_string()),
     };
     let stream_val = serde_json::to_value(&stream).unwrap();
     assert_eq!(stream_val["proxyUrl"], "http://127.0.0.1:9999/stream/abc");
@@ -1476,6 +1477,170 @@ fn storage_playlist_extended_operations_roundtrip() {
         .expect("reorder playlists");
     assert_eq!(reordered[0].id, dup.id);
     assert_eq!(reordered[1].id, pl.id);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn library_download_cache_is_independent_unlimited_song_file_and_prunes_on_unfavorite() {
+    let dir = temp_test_dir("library_download_cache");
+    let storage = Storage::new_in_dir(dir.clone()).expect("init storage");
+    let cache = CacheManager::new(&dir).expect("init cache");
+
+    let mut fav_track = sample_track();
+    fav_track.id = "1001".to_string();
+    fav_track.name = "晴天".to_string();
+    fav_track.artist = "周杰伦".to_string();
+
+    let mut pl_track = sample_track();
+    pl_track.id = "1002".to_string();
+    pl_track.name = "江南".to_string();
+    pl_track.artist = "林俊杰".to_string();
+
+    let mut normal_track = sample_track();
+    normal_track.id = "1003".to_string();
+    normal_track.name = "普通试听曲目".to_string();
+    normal_track.artist = "歌手C".to_string();
+
+    // Add fav_track to favorites, pl_track to a playlist
+    assert!(storage.toggle_favorite(fav_track.clone()).unwrap());
+    let pl = storage.create_playlist("精选歌单".to_string()).unwrap();
+    storage.add_to_playlist(&pl.id, pl_track.clone()).unwrap();
+
+    let active_keys = storage.protected_library_track_keys();
+    cache.set_protected_library_keys(active_keys.clone());
+
+    // 1. Store fav_track directly into library download cache (100 KB song file)
+    let fav_bytes = vec![0x11u8; 100 * 1024];
+    let fav_entry = cache
+        .store_library_audio_bytes_sync(
+            fav_track.clone(),
+            "flac",
+            "flac",
+            "wy",
+            "flac",
+            &fav_bytes,
+        )
+        .expect("store library audio");
+    assert_eq!(fav_entry.file_name, "周杰伦 - 晴天.flac");
+    assert!(cache.library_download_dir().join("周杰伦 - 晴天.flac").exists());
+
+    // 2. Put pl_track in regular cache first, then promote it to library download cache
+    let pl_bytes = vec![0x22u8; 64 * 1024];
+    cache
+        .store_audio_bytes_sync(pl_track.clone(), "320k", "320k", "wy", "mp3", &pl_bytes, 0)
+        .expect("store regular cache");
+    let promoted = cache
+        .promote_from_regular_cache(&pl_track)
+        .expect("promote should succeed");
+    assert_eq!(promoted.file_name, "林俊杰 - 江南.mp3");
+    assert!(cache.library_download_dir().join("林俊杰 - 江南.mp3").exists());
+
+    // 3. Put normal_track in regular cache and trigger strict LRU eviction (10 KB) + clear("all")
+    let normal_bytes = vec![0x33u8; 80 * 1024];
+    cache
+        .store_audio_bytes_sync(normal_track.clone(), "320k", "320k", "wy", "mp3", &normal_bytes, 0)
+        .expect("store normal cache");
+
+    // Evicting regular cache to 10 KB must NOT touch library download cache!
+    cache.evict_to_limit(10 * 1024);
+    assert!(cache.has_library_audio(&fav_track));
+    assert!(cache.has_library_audio(&pl_track));
+
+    // Clearing all regular cache must NOT touch library download cache!
+    cache.clear("all").expect("clear regular cache");
+    let stats = cache.get_stats_full(true, 1024, true);
+    assert_eq!(stats.audio_count, 0);
+    assert_eq!(stats.library_download_count, 2);
+    assert_eq!(stats.library_download_bytes, (100 + 64) * 1024);
+
+    // 4. Reload from disk and verify direct song file lookup works without re-parsing
+    let reloaded = CacheManager::new(&dir).expect("reload cache");
+    let (hit_path, hit_entry) = reloaded
+        .lookup_library_audio(&fav_track)
+        .expect("library audio hit after restart");
+    assert_eq!(hit_path, reloaded.library_download_dir().join("周杰伦 - 晴天.flac"));
+    assert_eq!(std::fs::read(&hit_path).unwrap(), fav_bytes);
+    assert!(hit_entry.play_count >= 2);
+
+    // 5. Unfavorite fav_track -> prune removes its song file, while pl_track stays!
+    assert!(!storage.toggle_favorite(fav_track.clone()).unwrap());
+    let updated_keys = storage.protected_library_track_keys();
+    reloaded.set_protected_library_keys(updated_keys.clone());
+    let pruned = reloaded.prune_library_downloads(&updated_keys);
+    assert_eq!(pruned, 1);
+    assert!(!reloaded.has_library_audio(&fav_track));
+    assert!(!reloaded.library_download_dir().join("周杰伦 - 晴天.flac").exists());
+    assert!(reloaded.has_library_audio(&pl_track));
+    assert!(reloaded.library_download_dir().join("林俊杰 - 江南.mp3").exists());
+
+    // 6. Remove pl_track from playlist -> prune removes its song file too!
+    storage
+        .remove_from_playlist(&pl.id, &pl_track.id, &pl_track.source)
+        .unwrap();
+    let final_keys = storage.protected_library_track_keys();
+    let pruned2 = reloaded.prune_library_downloads(&final_keys);
+    assert_eq!(pruned2, 1);
+    assert!(!reloaded.has_library_audio(&pl_track));
+    assert_eq!(reloaded.get_stats_full(true, 1024, true).library_download_count, 0);
+
+    // 7. Verify AppSettings defaults & camelCase roundtrip for new settings
+    let decoded_settings: AppSettings = serde_json::from_str("{}").expect("default settings");
+    assert!(decoded_settings.library_download_cache_enabled);
+    assert_eq!(decoded_settings.favorites_sort, "added_desc");
+    assert_eq!(decoded_settings.page_size, 50);
+    let settings_json = serde_json::to_value(&decoded_settings).unwrap();
+    assert_eq!(settings_json["libraryDownloadCacheEnabled"], true);
+    assert_eq!(settings_json["favoritesSort"], "added_desc");
+    assert_eq!(settings_json["pageSize"], 50);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn library_download_cache_background_download_stores_song_file() {
+    let dir = temp_test_dir("library_download_bg");
+    let src_file = dir.join("upstream.flac");
+    let payload = vec![0x77u8; 24 * 1024];
+    std::fs::write(&src_file, &payload).unwrap();
+
+    let proxy = AudioProxy::start().await.expect("start proxy");
+    let upstream_url = proxy
+        .register(src_file.to_string_lossy().to_string(), HashMap::new())
+        .await;
+
+    let cache = CacheManager::new(&dir).expect("init cache");
+    let mut track = sample_track();
+    track.id = "bg_999".to_string();
+    track.name = "稻香".to_string();
+    track.artist = "周杰伦".to_string();
+
+    let mut keys = std::collections::HashSet::new();
+    keys.insert(make_track_key(&track));
+    cache.set_protected_library_keys(keys);
+
+    cache.schedule_library_audio_cache(
+        track.clone(),
+        "flac".to_string(),
+        "flac".to_string(),
+        "wy".to_string(),
+        upstream_url,
+        HashMap::new(),
+    );
+
+    let mut cached = None;
+    for _ in 0..40 {
+        if let Some(hit) = cache.lookup_library_audio(&track) {
+            cached = Some(hit);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+
+    let (cached_path, entry) = cached.expect("background library download cache should succeed");
+    assert_eq!(entry.file_name, "周杰伦 - 稻香.flac");
+    assert_eq!(entry.size_bytes, payload.len() as u64);
+    assert_eq!(std::fs::read(&cached_path).unwrap(), payload);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

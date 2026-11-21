@@ -386,8 +386,9 @@ async fn write_json_response<W: AsyncWriteExt + Unpin, T: Serialize>(
 }
 
 fn notify_library_updated(ctx: &ActionContext, reason: &str) {
-    ctx.cache
-        .set_protected_library_keys(ctx.storage.protected_library_track_keys());
+    let keys = ctx.storage.protected_library_track_keys();
+    ctx.cache.set_protected_library_keys(keys.clone());
+    ctx.cache.prune_library_downloads(&keys);
     if let Some(ref emit) = ctx.emitter {
         emit("library-updated", json!({ "reason": reason }));
     }

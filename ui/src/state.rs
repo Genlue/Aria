@@ -22,6 +22,12 @@ pub enum PlaySourceOverride {
     LxSource(String),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NavEntry {
+    pub page: AppPage,
+    pub playlist_id: Option<String>,
+}
+
 pub const ACCENT_PRESETS: &[(&str, &str)] = &[
     ("海蓝", "#0a84ff"),
     ("靛紫", "#5e5ce6"),
@@ -53,6 +59,8 @@ pub fn normalize_accent_static(raw: &str) -> &'static str {
 #[derive(Clone, Copy)]
 pub struct PlayerState {
     pub active_page: RwSignal<AppPage>,
+    pub nav_history: RwSignal<Vec<NavEntry>>,
+    pub nav_index: RwSignal<usize>,
     pub nav_hidden: RwSignal<bool>,
     pub maximized: RwSignal<bool>,
 
@@ -96,11 +104,15 @@ pub struct PlayerState {
 
     pub search_query: RwSignal<String>,
     pub search_trigger: RwSignal<u64>,
+    pub page_search_query: RwSignal<String>,
     pub active_quality_label: RwSignal<Option<String>>,
     pub active_source_id: RwSignal<Option<String>>,
     pub active_lx_label: RwSignal<Option<String>>,
     pub current_is_cached: RwSignal<bool>,
+    pub current_cache_kind: RwSignal<Option<String>>,
     pub cached_keys: RwSignal<HashSet<String>>,
+    pub library_cached_keys: RwSignal<HashSet<String>>,
+    pub syncing_library_cache: RwSignal<bool>,
     pub cache_stats: RwSignal<CacheStats>,
 
     pub app_version: RwSignal<String>,
@@ -116,6 +128,11 @@ impl PlayerState {
     pub fn provide() -> Self {
         let state = Self {
             active_page: RwSignal::new(AppPage::Discover),
+            nav_history: RwSignal::new(vec![NavEntry {
+                page: AppPage::Discover,
+                playlist_id: None,
+            }]),
+            nav_index: RwSignal::new(0),
             nav_hidden: RwSignal::new(false),
             maximized: RwSignal::new(false),
 
@@ -158,11 +175,15 @@ impl PlayerState {
 
             search_query: RwSignal::new(String::new()),
             search_trigger: RwSignal::new(0),
+            page_search_query: RwSignal::new(String::new()),
             active_quality_label: RwSignal::new(None),
             active_source_id: RwSignal::new(None),
             active_lx_label: RwSignal::new(None),
             current_is_cached: RwSignal::new(false),
+            current_cache_kind: RwSignal::new(None),
             cached_keys: RwSignal::new(HashSet::new()),
+            library_cached_keys: RwSignal::new(HashSet::new()),
+            syncing_library_cache: RwSignal::new(false),
             cache_stats: RwSignal::new(CacheStats::default()),
 
             app_version: RwSignal::new(env!("CARGO_PKG_VERSION").to_string()),
@@ -184,6 +205,127 @@ impl PlayerState {
 
     pub fn use_state() -> Self {
         expect_context::<Self>()
+    }
+
+    fn push_nav_entry(self, entry: NavEntry) {
+        let cur_idx = self.nav_index.get_untracked();
+        let mut pushed = false;
+        let mut next_idx = cur_idx;
+        self.nav_history.update(|hist| {
+            if hist.is_empty() {
+                hist.push(entry.clone());
+                next_idx = 0;
+                pushed = true;
+                return;
+            }
+            let idx = cur_idx.min(hist.len() - 1);
+            if hist[idx] == entry {
+                next_idx = idx;
+                return;
+            }
+            // If current entry is Playlists with no specific playlist yet and user picks a playlist,
+            // fill it in place instead of creating an extra empty Playlists step.
+            if hist[idx].page == AppPage::Playlists
+                && hist[idx].playlist_id.is_none()
+                && entry.page == AppPage::Playlists
+                && entry.playlist_id.is_some()
+            {
+                hist[idx] = entry.clone();
+                next_idx = idx;
+                return;
+            }
+            hist.truncate(idx + 1);
+            hist.push(entry);
+            const MAX_HISTORY: usize = 60;
+            if hist.len() > MAX_HISTORY {
+                let drop_n = hist.len() - MAX_HISTORY;
+                hist.drain(0..drop_n);
+            }
+            next_idx = hist.len() - 1;
+            pushed = true;
+        });
+        if pushed || next_idx != cur_idx {
+            self.nav_index.set(next_idx);
+        }
+    }
+
+    pub fn navigate_to(self, page: AppPage) {
+        self.now_playing_open.set(false);
+        let playlist_id = if page == AppPage::Playlists {
+            self.selected_playlist_id.get_untracked()
+        } else {
+            None
+        };
+        self.active_page.set(page);
+        self.push_nav_entry(NavEntry { page, playlist_id });
+    }
+
+    pub fn navigate_to_playlist(self, playlist_id: String) {
+        self.now_playing_open.set(false);
+        self.selected_playlist_id.set(Some(playlist_id.clone()));
+        self.active_page.set(AppPage::Playlists);
+        self.push_nav_entry(NavEntry {
+            page: AppPage::Playlists,
+            playlist_id: Some(playlist_id),
+        });
+    }
+
+    pub fn select_playlist_in_history(self, playlist_id: String) {
+        self.selected_playlist_id.set(Some(playlist_id.clone()));
+        if self.active_page.get_untracked() == AppPage::Playlists {
+            self.push_nav_entry(NavEntry {
+                page: AppPage::Playlists,
+                playlist_id: Some(playlist_id),
+            });
+        }
+    }
+
+    pub fn can_go_back(self) -> bool {
+        self.nav_index.get() > 0 && self.nav_history.with(|h| h.len() > 1)
+    }
+
+    pub fn can_go_forward(self) -> bool {
+        let idx = self.nav_index.get();
+        self.nav_history.with(|h| idx + 1 < h.len())
+    }
+
+    pub fn go_back(self) {
+        let idx = self.nav_index.get_untracked();
+        if idx == 0 {
+            return;
+        }
+        let target_idx = idx - 1;
+        let entry = self
+            .nav_history
+            .with_untracked(|h| h.get(target_idx).cloned());
+        if let Some(entry) = entry {
+            self.nav_index.set(target_idx);
+            self.now_playing_open.set(false);
+            if entry.page == AppPage::Playlists {
+                if let Some(pid) = entry.playlist_id {
+                    self.selected_playlist_id.set(Some(pid));
+                }
+            }
+            self.active_page.set(entry.page);
+        }
+    }
+
+    pub fn go_forward(self) {
+        let idx = self.nav_index.get_untracked();
+        let target_idx = idx + 1;
+        let entry = self
+            .nav_history
+            .with_untracked(|h| h.get(target_idx).cloned());
+        if let Some(entry) = entry {
+            self.nav_index.set(target_idx);
+            self.now_playing_open.set(false);
+            if entry.page == AppPage::Playlists {
+                if let Some(pid) = entry.playlist_id {
+                    self.selected_playlist_id.set(Some(pid));
+                }
+            }
+            self.active_page.set(entry.page);
+        }
     }
 
     fn init_audio_listeners(self) {
@@ -417,6 +559,154 @@ impl PlayerState {
             if let Ok(keys) = tauri_bridge::cache_cached_keys().await {
                 self.cached_keys.set(keys.into_iter().collect());
             }
+            if let Ok(lib_keys) = tauri_bridge::cache_library_cached_keys().await {
+                self.library_cached_keys.set(lib_keys.into_iter().collect());
+            }
+        });
+    }
+
+    /// Background-cache newly favorited or playlist-added tracks into the independent library download cache.
+    pub fn cache_library_tracks_in_background(self, tracks: Vec<Track>) {
+        let settings = self.settings.get_untracked();
+        if !settings.library_download_cache_enabled || tracks.is_empty() {
+            return;
+        }
+        let existing_lib = self.library_cached_keys.get_untracked();
+        let mut seen = HashSet::new();
+        let targets: Vec<Track> = tracks
+            .into_iter()
+            .filter(|t| {
+                t.source != "local"
+                    && !existing_lib.contains(&t.key())
+                    && seen.insert(t.key())
+            })
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        let quality = settings.quality;
+        let ordered_lx = self.ordered_ok_lx_ids();
+
+        spawn_local(async move {
+            for track in targets {
+                let mut lx_url: Option<String> = None;
+                let mut target_quality = quality.clone();
+                if !ordered_lx.is_empty() {
+                    if let Some((u, q, _, _)) = self
+                        .try_lx_resolve_with_list(&ordered_lx, &track.source, &track, &quality)
+                        .await
+                    {
+                        lx_url = Some(u);
+                        target_quality = q;
+                    } else if let Ok(candidates) =
+                        tauri_bridge::music_find_fallback_candidates(&track).await
+                    {
+                        for cand in candidates {
+                            if let Some((u, q, _, _)) = self
+                                .try_lx_resolve_with_list(&ordered_lx, &cand.source, &cand, &quality)
+                                .await
+                            {
+                                lx_url = Some(u);
+                                target_quality = q;
+                                break;
+                            }
+                        }
+                    }
+                }
+                let _ = tauri_bridge::cache_library_ensure_track(
+                    &track,
+                    Some(&target_quality),
+                    lx_url.as_deref(),
+                )
+                .await;
+            }
+            self.refresh_cache_stats();
+        });
+    }
+
+    /// Sync all uncached tracks in Favorites and Playlists into the independent library download cache.
+    pub fn sync_all_library_download_cache(self) {
+        if self.syncing_library_cache.get_untracked() {
+            return;
+        }
+        let settings = self.settings.get_untracked();
+        if !settings.library_download_cache_enabled {
+            toast_with("请先开启「收藏与歌单下载缓存」开关", Tone::Warning, None);
+            return;
+        }
+
+        let mut all_tracks: Vec<Track> = self.favorites.get_untracked();
+        for pl in self.playlists.get_untracked() {
+            all_tracks.extend(pl.tracks);
+        }
+        let existing_lib = self.library_cached_keys.get_untracked();
+        let mut seen = HashSet::new();
+        let pending: Vec<Track> = all_tracks
+            .into_iter()
+            .filter(|t| {
+                t.source != "local"
+                    && !existing_lib.contains(&t.key())
+                    && seen.insert(t.key())
+            })
+            .collect();
+
+        if pending.is_empty() {
+            toast_with("收藏与歌单曲目均已完成下载缓存", Tone::Success, None);
+            return;
+        }
+
+        let total = pending.len();
+        self.syncing_library_cache.set(true);
+        toast(format!("开始后台缓存 {total} 首收藏/歌单曲目…"));
+
+        let quality = settings.quality;
+        let ordered_lx = self.ordered_ok_lx_ids();
+
+        spawn_local(async move {
+            let _ = tauri_bridge::cache_library_promote_existing().await;
+            let refreshed_lib: HashSet<String> = tauri_bridge::cache_library_cached_keys()
+                .await
+                .map(|v| v.into_iter().collect())
+                .unwrap_or_default();
+
+            for track in pending {
+                if refreshed_lib.contains(&track.key()) {
+                    continue;
+                }
+                let mut lx_url: Option<String> = None;
+                let mut target_quality = quality.clone();
+                if !ordered_lx.is_empty() {
+                    if let Some((u, q, _, _)) = self
+                        .try_lx_resolve_with_list(&ordered_lx, &track.source, &track, &quality)
+                        .await
+                    {
+                        lx_url = Some(u);
+                        target_quality = q;
+                    } else if let Ok(candidates) =
+                        tauri_bridge::music_find_fallback_candidates(&track).await
+                    {
+                        for cand in candidates {
+                            if let Some((u, q, _, _)) = self
+                                .try_lx_resolve_with_list(&ordered_lx, &cand.source, &cand, &quality)
+                                .await
+                            {
+                                lx_url = Some(u);
+                                target_quality = q;
+                                break;
+                            }
+                        }
+                    }
+                }
+                let _ = tauri_bridge::cache_library_ensure_track(
+                    &track,
+                    Some(&target_quality),
+                    lx_url.as_deref(),
+                )
+                .await;
+            }
+            self.syncing_library_cache.set(false);
+            self.refresh_cache_stats();
+            toast_with(format!("已提交 {total} 首曲目至下载缓存队列"), Tone::Success, None);
         });
     }
 
@@ -452,17 +742,23 @@ impl PlayerState {
     }
 
     pub fn to_track_items(self, tracks: &[Track]) -> Vec<TrackItem> {
-        let favs = self.favorites.get();
+        self.to_track_items_offset(tracks, 0)
+    }
+
+    pub fn to_track_items_offset(self, tracks: &[Track], offset: usize) -> Vec<TrackItem> {
+        let fav_keys: HashSet<String> = self
+            .favorites
+            .with(|favs| favs.iter().map(|f| f.key()).collect());
         tracks
             .iter()
             .enumerate()
             .map(|(i, t)| {
                 let key = t.key();
-                let liked = favs.iter().any(|f| f.key() == key);
+                let liked = fav_keys.contains(&key);
                 let quality_label = t.qualities.last().cloned();
                 TrackItem {
                     id: key,
-                    index: i + 1,
+                    index: offset + i + 1,
                     title: t.name.clone(),
                     artist: t.artist.clone(),
                     album: t.album.clone(),
@@ -693,6 +989,7 @@ impl PlayerState {
         self.loading.set(true);
         self.playing.set(false);
         self.current_is_cached.set(false);
+        self.current_cache_kind.set(None);
         self.active_source_id.set(Some(track.source.clone()));
         self.active_lx_label.set(None);
         self.lyrics.set(Vec::new());
@@ -810,6 +1107,7 @@ impl PlayerState {
             let mut resolved_source = track.source.clone();
             let mut resolved_lx_name: Option<String> = None;
             let mut from_cache = false;
+            let mut cache_kind: Option<String> = None;
             let mut from_lx = false;
 
             if !force_reparse && track.source != "local" {
@@ -820,6 +1118,7 @@ impl PlayerState {
                     resolved_source = cached_info.source;
                     resolved_url = Some(cached_info.proxy_url);
                     from_cache = true;
+                    cache_kind = cached_info.cache_kind;
                 }
             }
 
@@ -832,6 +1131,7 @@ impl PlayerState {
                                 resolved_quality = info.quality;
                                 resolved_source = info.source;
                                 from_cache = info.cached;
+                                cache_kind = info.cache_kind;
                                 resolved_url = Some(if info.proxy_url.is_empty() {
                                     info.url
                                 } else {
@@ -1025,6 +1325,7 @@ impl PlayerState {
                         resolved_quality = info.quality;
                         resolved_source = info.source;
                         from_cache = info.cached;
+                        cache_kind = info.cache_kind;
                         resolved_url = Some(if info.proxy_url.is_empty() {
                             info.url
                         } else {
@@ -1050,6 +1351,7 @@ impl PlayerState {
                 self.active_source_id.set(Some(resolved_source));
                 self.active_lx_label.set(resolved_lx_name);
                 self.current_is_cached.set(from_cache);
+                self.current_cache_kind.set(cache_kind.clone());
                 if let Err(err) = tauri_bridge::audio_load_and_play(&url, &track).await {
                     // If a cached file or custom LX source stream failed to decode/play,
                     // automatically fall back to the built-in music engine once (when in Auto).
@@ -1060,6 +1362,7 @@ impl PlayerState {
                         if from_cache {
                             let _ = tauri_bridge::cache_invalidate_track(&track).await;
                             self.current_is_cached.set(false);
+                            self.current_cache_kind.set(None);
                         }
                         if let Ok(info) = tauri_bridge::music_get_url(&track, Some(&quality)).await {
                             let retry_url = if info.proxy_url.is_empty() {
@@ -1086,9 +1389,18 @@ impl PlayerState {
                 } else if from_cache {
                     let key = track.key();
                     self.cached_keys.update(|s| {
-                        s.insert(key);
+                        s.insert(key.clone());
                     });
-                } else if self.settings.get_untracked().cache_enabled && track.source != "local" {
+                    if cache_kind.as_deref() == Some("library") {
+                        self.library_cached_keys.update(|s| {
+                            s.insert(key);
+                        });
+                    }
+                } else if track.source != "local"
+                    && self.settings.with_untracked(|s| {
+                        s.cache_enabled || s.library_download_cache_enabled
+                    })
+                {
                     // Refresh cache keys lightly after background caching starts
                     self.refresh_cache_stats();
                 }
@@ -1275,7 +1587,6 @@ impl PlayerState {
     pub fn cycle_play_mode(self) {
         let next = self.play_mode.get_untracked().next();
         self.play_mode.set(next);
-        toast(format!("播放模式：{}", next.label()));
         let mut settings = self.settings.get_untracked();
         settings.play_mode = play_mode_to_str(next).to_string();
         self.settings.set(settings.clone());
@@ -1297,6 +1608,11 @@ impl PlayerState {
         spawn_local(async move {
             match tauri_bridge::library_toggle_favorite(&track).await {
                 Ok(now_fav) => {
+                    if now_fav {
+                        self.cache_library_tracks_in_background(vec![track]);
+                    } else {
+                        self.refresh_cache_stats();
+                    }
                     toast_with(
                         if now_fav {
                             "已添加到我喜欢的音乐"
@@ -1857,6 +2173,8 @@ impl PlayerState {
                 Ok(lib) => {
                     self.favorites.set(lib.favorites);
                     self.playlists.set(lib.playlists);
+                    self.cache_library_tracks_in_background(vec![new_track.clone()]);
+                    self.refresh_cache_stats();
                     toast_with(
                         format!("已将曲目换绑至「{}」平台版本", source_label(&new_track.source)),
                         Tone::Success,

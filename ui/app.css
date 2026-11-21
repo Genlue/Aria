@@ -281,7 +281,7 @@
 
 .aria-np-drawer {
   --np-p: 0;
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 60;
   pointer-events: none;
@@ -2474,4 +2474,97 @@
     grid-column: 1 / -1;
     justify-content: flex-start;
   }
+}
+
+/* ==========================================================================
+   Global Top-Layer Traffic Lights, Sidebar Brand & Pagination Footer
+   ========================================================================== */
+
+/* 全局唯一窗口红绿灯：永远固定在最上层（高于 .c-topbar:10 与沉浸播放抽屉 .aria-np-drawer:60） */
+.aria-window-lights {
+  position: absolute;
+  top: 0;
+  left: var(--topbar-pad-l, var(--s-7));
+  height: var(--toolbar-h);
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.aria-window-lights > .c-traffic {
+  pointer-events: auto;
+}
+
+/* 沉浸播放页处于暗色光场时，若窗口失焦仍保持柔和明亮的暗底中性灰三灯 */
+.aria-window-lights[data-np-open="1"] {
+  --tl-off-rim: rgb(255 255 255 / 0.26);
+  --tl-off-body: rgb(255 255 255 / 0.15);
+  --tl-off-dot: rgb(255 255 255 / 0.42);
+}
+
+/* 顶栏与沉浸顶栏内与红绿灯完全等宽的占位符，保证 --chrome-end 与相邻胶囊的横向节奏零偏移 */
+.aria-lights-spacer {
+  flex: none;
+  width: var(--chrome-lights-w, calc(3 * var(--tl-dot, 12px) + 2 * var(--tl-gap, 8px)));
+  height: var(--tl-dot, 12px);
+  pointer-events: none;
+}
+
+/* 侧边导航栏顶部应用品牌区（图标 + 名称） */
+.aria-nav-brand {
+  flex: none;
+  padding-top: var(--s-1);
+}
+
+.aria-nav-brand .c-navinfo {
+  --navinfo-av: 34px;
+}
+
+.aria-nav-brand .c-navinfo__media--app {
+  box-shadow: 0 2px 8px rgb(0 0 0 / calc(0.18 * var(--shadow-k)));
+}
+
+.aria-nav-brand .c-navinfo__title {
+  font-family: var(--font-display);
+  font-size: var(--fs-14);
+  font-weight: 700;
+  letter-spacing: var(--tracking-title);
+}
+
+.aria-nav-brand + .c-nav .c-nav__section:first-child {
+  padding-top: var(--s-2);
+}
+
+/* 曲目列表统一分页底栏 */
+.aria-pagination-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  flex-wrap: wrap;
+  padding-top: var(--s-4);
+  margin-top: var(--s-3);
+  border-top: 0.5px solid var(--line-soft);
+}
+
+.aria-pagination-bar__info {
+  font-size: var(--fs-12);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.aria-pagination-bar__nav {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.aria-pagination-bar__nav .c-pagination {
+  width: 100%;
+  justify-content: flex-end;
+}
+
+.aria-pagination-bar__nav .c-pagination__meta {
+  margin-inline-start: var(--s-3);
 }

@@ -4,7 +4,7 @@ use leptos::task::spawn_local;
 
 use crate::state::PlayerState;
 use crate::tauri_bridge;
-use crate::types::{source_label, AppPage};
+use crate::types::source_label;
 
 #[component]
 pub fn PlaylistPickerDialog() -> impl IntoView {
@@ -44,13 +44,14 @@ pub fn PlaylistPickerDialog() -> impl IntoView {
                             None,
                             None,
                             false,
-                            Some(&[t]),
+                            Some(&[t.clone()]),
                         )
                         .await
                         {
                             Ok(pl) => {
                                 state.selected_playlist_id.set(Some(pl.id.clone()));
                                 state.playlists.update(|all| all.push(pl));
+                                state.cache_library_tracks_in_background(vec![t]);
                                 new_name.set(String::new());
                                 state.playlist_picker_track.set(None);
                                 toast_with(
@@ -168,6 +169,7 @@ pub fn PlaylistPickerDialog() -> impl IntoView {
                                                                                             *slot = updated;
                                                                                         }
                                                                                     });
+                                                                                    state.refresh_cache_stats();
                                                                                     toast_with(format!("已从「{pname}」移除"), Tone::Success, None);
                                                                                 }
                                                                                 Err(e) => {
@@ -184,6 +186,7 @@ pub fn PlaylistPickerDialog() -> impl IntoView {
                                                                                             *slot = updated;
                                                                                         }
                                                                                     });
+                                                                                    state.cache_library_tracks_in_background(vec![t]);
                                                                                     state.playlist_picker_track.set(None);
                                                                                     toast_with(format!("已加入歌单：{pname}"), Tone::Success, None);
                                                                                 }
@@ -200,10 +203,8 @@ pub fn PlaylistPickerDialog() -> impl IntoView {
                                                                 label="前往此歌单"
                                                                 size=Size::Sm
                                                                 on_click=Callback::new(move |_| {
-                                                                    state.selected_playlist_id.set(Some(pid_jump.clone()));
                                                                     state.playlist_picker_track.set(None);
-                                                                    state.now_playing_open.set(false);
-                                                                    state.active_page.set(AppPage::Playlists);
+                                                                    state.navigate_to_playlist(pid_jump.clone());
                                                                 })
                                                             />
                                                         </Cluster>

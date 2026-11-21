@@ -9,6 +9,7 @@ use wasm_bindgen_futures::JsFuture;
 use crate::components::context_menu::{
     build_playlist_items, run_playlist_menu_action, ContextMenuController,
 };
+use crate::components::pagination_bar::{page_bounds, ListPaginationBar};
 use crate::state::PlayerState;
 use crate::tauri_bridge;
 use crate::types::{
@@ -169,12 +170,19 @@ fn batch_like_tracks(state: PlayerState, tracks: Vec<Track>) {
     let total = to_like.len();
     spawn_local(async move {
         let mut ok = 0usize;
+        let mut liked_ok = Vec::new();
         let mut last_err = None;
         for t in to_like {
             match tauri_bridge::library_toggle_favorite(&t).await {
-                Ok(_) => ok += 1,
+                Ok(_) => {
+                    ok += 1;
+                    liked_ok.push(t);
+                }
                 Err(e) => last_err = Some(e),
             }
+        }
+        if !liked_ok.is_empty() {
+            state.cache_library_tracks_in_background(liked_ok);
         }
         if let Some(err) = last_err {
             toast_with(
@@ -219,6 +227,7 @@ fn batch_unfavorite_tracks(state: PlayerState, selection: BatchSelection, tracks
                 Err(e) => last_err = Some(e),
             }
         }
+        state.refresh_cache_stats();
         if let Some(err) = last_err {
             toast_with(
                 format!("部分曲目取消喜欢失败（成功 {ok}/{total} 首）：{err}"),
@@ -349,6 +358,7 @@ fn batch_remove_from_playlist(
                     }
                 });
                 selection.remove_keys(&remove_keys);
+                state.refresh_cache_stats();
                 toast_with(format!("已从歌单移除 {total} 首曲目"), Tone::Success, None);
             }
             Err(e) => {
@@ -431,8 +441,10 @@ fn BatchPlaylistPickerDialog(
                                             {
                                                 Ok(pl) => {
                                                     let added_len = pl.tracks.len();
+                                                    let added_tracks = pl.tracks.clone();
                                                     state.selected_playlist_id.set(Some(pl.id.clone()));
                                                     state.playlists.update(|all| all.push(pl));
+                                                    state.cache_library_tracks_in_background(added_tracks);
                                                     new_name.set(String::new());
                                                     busy.set(false);
                                                     tracks.set(None);
@@ -512,6 +524,7 @@ fn BatchPlaylistPickerDialog(
                                                                                     *slot = updated;
                                                                                 }
                                                                             });
+                                                                            state.cache_library_tracks_in_background(list);
                                                                             busy.set(false);
                                                                             tracks.set(None);
                                                                             toast_with(
@@ -717,6 +730,119 @@ fn BatchToolbar(
     }
 }
 
+fn make_zh_collator() -> Option<js_sys::Function> {
+    let locales = js_sys::Array::of1(&wasm_bindgen::JsValue::from_str("zh-CN"));
+    let opts = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(
+        &opts,
+        &wasm_bindgen::JsValue::from_str("numeric"),
+        &wasm_bindgen::JsValue::from_bool(true),
+    );
+    let _ = js_sys::Reflect::set(
+        &opts,
+        &wasm_bindgen::JsValue::from_str("sensitivity"),
+        &wasm_bindgen::JsValue::from_str("base"),
+    );
+    Some(js_sys::Intl::Collator::new(&locales, &opts).compare())
+}
+
+fn compare_locale_text(collator: Option<&js_sys::Function>, a: &str, b: &str) -> std::cmp::Ordering {
+    if let Some(cmp_fn) = collator {
+        if let Ok(val) = cmp_fn.call2(
+            &wasm_bindgen::JsValue::UNDEFINED,
+            &wasm_bindgen::JsValue::from_str(a),
+            &wasm_bindgen::JsValue::from_str(b),
+        ) {
+            if let Some(num) = val.as_f64() {
+                if num < 0.0 {
+                    return std::cmp::Ordering::Less;
+                } else if num > 0.0 {
+                    return std::cmp::Ordering::Greater;
+                } else {
+                    return std::cmp::Ordering::Equal;
+                }
+            }
+        }
+    }
+    a.to_lowercase().cmp(&b.to_lowercase())
+}
+
+fn sort_favorites_tracks(
+    mut tracks: Vec<Track>,
+    sort_mode: &str,
+    cached_keys: &HashSet<String>,
+    lib_cached_keys: &HashSet<String>,
+) -> Vec<Track> {
+    match sort_mode {
+        "added_asc" => {
+            tracks.reverse();
+        }
+        "name_asc" | "name_desc" | "artist_asc" | "artist_desc" | "album_asc" | "source_asc" => {
+            let collator = make_zh_collator();
+            let desc = matches!(sort_mode, "name_desc" | "artist_desc");
+            tracks.sort_by(|a, b| {
+                let ord = match sort_mode {
+                    "artist_asc" | "artist_desc" => {
+                        compare_locale_text(collator.as_ref(), &a.artist, &b.artist).then_with(|| {
+                            compare_locale_text(collator.as_ref(), &a.name, &b.name)
+                        })
+                    }
+                    "album_asc" => {
+                        compare_locale_text(collator.as_ref(), &a.album, &b.album).then_with(|| {
+                            compare_locale_text(collator.as_ref(), &a.name, &b.name)
+                        })
+                    }
+                    "source_asc" => compare_locale_text(
+                        collator.as_ref(),
+                        source_label(&a.source),
+                        source_label(&b.source),
+                    )
+                    .then_with(|| compare_locale_text(collator.as_ref(), &a.name, &b.name)),
+                    _ => compare_locale_text(collator.as_ref(), &a.name, &b.name).then_with(|| {
+                        compare_locale_text(collator.as_ref(), &a.artist, &b.artist)
+                    }),
+                };
+                if desc {
+                    ord.reverse()
+                } else {
+                    ord
+                }
+            });
+        }
+        "duration_asc" => {
+            tracks.sort_by(|a, b| {
+                a.duration_ms
+                    .cmp(&b.duration_ms)
+                    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            });
+        }
+        "duration_desc" => {
+            tracks.sort_by(|a, b| {
+                b.duration_ms
+                    .cmp(&a.duration_ms)
+                    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            });
+        }
+        "cached_first" => {
+            let rank = |t: &Track| -> u8 {
+                let k = t.key();
+                if t.source == "local" || lib_cached_keys.contains(&k) {
+                    0
+                } else if cached_keys.contains(&k) {
+                    1
+                } else {
+                    2
+                }
+            };
+            tracks.sort_by_key(rank);
+        }
+        _ => {
+            // "added_desc" (default): keep original newest-first collection order
+        }
+    }
+    tracks
+}
+
 #[component]
 pub fn FavoritesPage() -> impl IntoView {
     let state = PlayerState::use_state();
@@ -724,13 +850,55 @@ pub fn FavoritesPage() -> impl IntoView {
     let tab = RwSignal::new("favorites".to_string());
     let selection = BatchSelection::new();
     let picker_tracks = RwSignal::new(Option::<Vec<Track>>::None);
+    let page = RwSignal::new(1u32);
+    let page_size = Signal::derive(move || state.settings.get().effective_page_size());
 
-    let displayed_tracks = Signal::derive(move || {
+    let fav_sort_mode = Signal::derive(move || {
+        let s = state.settings.get().favorites_sort;
+        if s.is_empty() {
+            "added_desc".to_string()
+        } else {
+            s
+        }
+    });
+
+    let base_tracks = Signal::derive(move || {
         if tab.get() == "history" {
             state.history.get()
         } else {
-            state.favorites.get()
+            let favs = state.favorites.get();
+            let mode = fav_sort_mode.get();
+            if mode == "cached_first" {
+                let cached = state.cached_keys.get();
+                let lib_cached = state.library_cached_keys.get();
+                sort_favorites_tracks(favs, &mode, &cached, &lib_cached)
+            } else {
+                sort_favorites_tracks(favs, &mode, &HashSet::new(), &HashSet::new())
+            }
         }
+    });
+
+    let displayed_tracks = Signal::derive(move || {
+        let list = base_tracks.get();
+        let q = state.page_search_query.get().trim().to_lowercase();
+        if q.is_empty() {
+            return list;
+        }
+        list.into_iter()
+            .filter(|t| {
+                t.name.to_lowercase().contains(&q)
+                    || t.artist.to_lowercase().contains(&q)
+                    || t.album.to_lowercase().contains(&q)
+                    || source_label(&t.source).to_lowercase().contains(&q)
+            })
+            .collect()
+    });
+
+    Effect::new(move |_| {
+        let _ = tab.get();
+        let _ = fav_sort_mode.get();
+        let _ = state.page_search_query.get();
+        page.set(1);
     });
 
     Effect::new(move |_| {
@@ -739,14 +907,38 @@ pub fn FavoritesPage() -> impl IntoView {
         selection.prune(&valid);
     });
 
+    let total_items = Signal::derive(move || displayed_tracks.with(|l| l.len()));
+
     let items = Signal::derive(move || {
-        let list = displayed_tracks.get();
-        state.to_track_items(&list)
+        let ps = page_size.get();
+        let cur_p = page.get();
+        displayed_tracks.with(|list| {
+            let (start, end, _, _) = page_bounds(list.len(), cur_p, ps);
+            if start >= end {
+                Vec::new()
+            } else {
+                state.to_track_items_offset(&list[start..end], start)
+            }
+        })
     });
 
     let find_track = move |key: &str| -> Option<Track> {
         displayed_tracks.with_untracked(|list| list.iter().find(|t| t.key() == key).cloned())
     };
+
+    let sort_options = vec![
+        SelectOption::new("added_desc", "最近收藏 (默认)"),
+        SelectOption::new("added_asc", "最早收藏"),
+        SelectOption::new("name_asc", "按歌名 (A → Z)"),
+        SelectOption::new("name_desc", "按歌名 (Z → A)"),
+        SelectOption::new("artist_asc", "按歌手 (A → Z)"),
+        SelectOption::new("artist_desc", "按歌手 (Z → A)"),
+        SelectOption::new("album_asc", "按专辑 (A → Z)"),
+        SelectOption::new("duration_asc", "按时长 (短 → 长)"),
+        SelectOption::new("duration_desc", "按时长 (长 → 短)"),
+        SelectOption::new("source_asc", "按音源平台"),
+        SelectOption::new("cached_first", "已缓存优先"),
+    ];
 
     view! {
         <Pad>
@@ -765,6 +957,19 @@ pub fn FavoritesPage() -> impl IntoView {
                         })
                     />
                     <Cluster>
+                        <Show when=move || tab.get() == "favorites">
+                            <Select
+                                options=sort_options.clone()
+                                value=fav_sort_mode
+                                width=164
+                                label="收藏排序方式"
+                                on_change=Callback::new(move |val: String| {
+                                    let mut next = state.settings.get_untracked();
+                                    next.favorites_sort = val;
+                                    state.apply_settings(next);
+                                })
+                            />
+                        </Show>
                         {move || {
                             let is_multi = selection.active.get();
                             view! {
@@ -791,6 +996,29 @@ pub fn FavoritesPage() -> impl IntoView {
                         />
                     </Cluster>
                 </Cluster>
+
+                {move || {
+                    let q = state.page_search_query.get();
+                    let trimmed = q.trim().to_string();
+                    (!trimmed.is_empty()).then(|| {
+                        let shown = displayed_tracks.with(|l| l.len());
+                        let total = base_tracks.with(|l| l.len());
+                        view! {
+                            <div class="aria-chips">
+                                <Badge
+                                    label=format!("搜索「{trimmed}」：{shown} / {total} 首")
+                                    variant=BadgeVariant::Accent
+                                />
+                                <Chip
+                                    label="清除搜索"
+                                    icon=IconName::X
+                                    size=Size::Sm
+                                    on_click=Callback::new(move |_| state.page_search_query.set(String::new()))
+                                />
+                            </div>
+                        }
+                    })
+                }}
 
                 <Show when=move || selection.active.get()>
                     <BatchToolbar
@@ -845,6 +1073,12 @@ pub fn FavoritesPage() -> impl IntoView {
                                 }
                             })
                             empty_text="暂无曲目"
+                        />
+                        <ListPaginationBar
+                            page=page
+                            total_items=total_items
+                            page_size=page_size
+                            scroll_top=true
                         />
                     </Pad>
                 </Card>
@@ -1251,6 +1485,7 @@ fn PlaylistModalsHost() -> impl IntoView {
                                     Ok(pl) => {
                                         let pid = pl.id.clone();
                                         let track_count = pl.tracks.len();
+                                        let added_tracks = pl.tracks.clone();
                                         let mut ordered_ids = Vec::new();
                                         state.playlists.update(|all| {
                                             all.push(pl);
@@ -1258,6 +1493,9 @@ fn PlaylistModalsHost() -> impl IntoView {
                                             ordered_ids =
                                                 all.iter().map(|p| p.id.clone()).collect();
                                         });
+                                        if !added_tracks.is_empty() {
+                                            state.cache_library_tracks_in_background(added_tracks);
+                                        }
                                         if pinned {
                                             let _ = tauri_bridge::library_reorder_playlists(
                                                 &ordered_ids,
@@ -1479,6 +1717,7 @@ fn PlaylistModalsHost() -> impl IntoView {
                                                 }
                                                 busy.set(false);
                                                 state.playlist_modal.set(None);
+                                                state.refresh_cache_stats();
                                                 toast_with(
                                                     format!("已删除歌单「{pname}」"),
                                                     Tone::Success,
@@ -1557,6 +1796,7 @@ fn PlaylistModalsHost() -> impl IntoView {
                                                 });
                                                 busy.set(false);
                                                 state.playlist_modal.set(None);
+                                                state.refresh_cache_stats();
                                                 toast_with(
                                                     format!("已清空歌单「{pname}」"),
                                                     Tone::Success,
@@ -1775,8 +2015,10 @@ fn PlaylistModalsHost() -> impl IntoView {
                                                 {
                                                     Ok(pl) => {
                                                         let count = pl.tracks.len();
+                                                        let added_tracks = pl.tracks.clone();
                                                         state.selected_playlist_id.set(Some(pl.id.clone()));
                                                         state.playlists.update(|all| all.push(pl));
+                                                        state.cache_library_tracks_in_background(added_tracks);
                                                         busy.set(false);
                                                         state.playlist_modal.set(None);
                                                         toast_with(
@@ -1889,8 +2131,10 @@ fn PlaylistModalsHost() -> impl IntoView {
                                                 {
                                                     Ok(pl) => {
                                                         let count = pl.tracks.len();
+                                                        let added_tracks = pl.tracks.clone();
                                                         state.selected_playlist_id.set(Some(pl.id.clone()));
                                                         state.playlists.update(|all| all.push(pl));
+                                                        state.cache_library_tracks_in_background(added_tracks);
                                                         busy.set(false);
                                                         state.playlist_modal.set(None);
                                                         toast_with(
@@ -1934,6 +2178,8 @@ pub fn PlaylistsPage() -> impl IntoView {
     // 当前歌单内曲目搜索词与音源筛选
     let track_query = RwSignal::new(String::new());
     let track_source_filter = RwSignal::new("all".to_string());
+    let page = RwSignal::new(1u32);
+    let page_size = Signal::derive(move || state.settings.get().effective_page_size());
     // 歌单标题行内快速重命名状态
     let inline_rename_id = RwSignal::new(Option::<String>::None);
     let inline_rename_val = RwSignal::new(String::new());
@@ -1974,10 +2220,11 @@ pub fn PlaylistsPage() -> impl IntoView {
         counts
     });
 
-    // 经过歌单内搜索 + 音源筛选后的曲目列表
+    // 经过歌单内搜索（含右上角当前页搜索） + 音源筛选后的曲目列表
     let filtered_tracks = Signal::derive(move || {
         let tracks = raw_tracks.get();
         let q = track_query.get().trim().to_lowercase();
+        let top_q = state.page_search_query.get().trim().to_lowercase();
         let src_f = track_source_filter.get();
         tracks
             .into_iter()
@@ -1985,14 +2232,24 @@ pub fn PlaylistsPage() -> impl IntoView {
                 if src_f != "all" && t.source != src_f {
                     return false;
                 }
-                if q.is_empty() {
-                    return true;
-                }
-                t.name.to_lowercase().contains(&q)
-                    || t.artist.to_lowercase().contains(&q)
-                    || t.album.to_lowercase().contains(&q)
+                let match_term = |term: &str| {
+                    term.is_empty()
+                        || t.name.to_lowercase().contains(term)
+                        || t.artist.to_lowercase().contains(term)
+                        || t.album.to_lowercase().contains(term)
+                        || source_label(&t.source).to_lowercase().contains(term)
+                };
+                match_term(&q) && match_term(&top_q)
             })
             .collect::<Vec<_>>()
+    });
+
+    Effect::new(move |_| {
+        let _ = current_playlist_id.get();
+        let _ = track_query.get();
+        let _ = state.page_search_query.get();
+        let _ = track_source_filter.get();
+        page.set(1);
     });
 
     Effect::new(move |_| {
@@ -2001,17 +2258,28 @@ pub fn PlaylistsPage() -> impl IntoView {
         selection.prune(&valid);
     });
 
+    let total_items = Signal::derive(move || filtered_tracks.with(|l| l.len()));
+
     let items = Signal::derive(move || {
-        let list = filtered_tracks.get();
-        state.to_track_items(&list)
+        let ps = page_size.get();
+        let cur_p = page.get();
+        filtered_tracks.with(|list| {
+            let (start, end, _, _) = page_bounds(list.len(), cur_p, ps);
+            if start >= end {
+                Vec::new()
+            } else {
+                state.to_track_items_offset(&list[start..end], start)
+            }
+        })
     });
 
     let select_playlist = move |pid: String| {
         if state.selected_playlist_id.get_untracked().as_deref() != Some(pid.as_str()) {
-            state.selected_playlist_id.set(Some(pid));
+            state.select_playlist_in_history(pid);
             selection.clear();
             track_query.set(String::new());
             track_source_filter.set("all".to_string());
+            page.set(1);
             inline_rename_id.set(None);
         }
     };
@@ -2424,7 +2692,7 @@ pub fn PlaylistsPage() -> impl IntoView {
                                                 variant=ButtonVariant::Primary
                                                 size=Size::Sm
                                                 on_click=Callback::new(move |_| {
-                                                    state.active_page.set(AppPage::Search);
+                                                    state.navigate_to(AppPage::Search);
                                                 })
                                             />
                                             <Button
@@ -2433,7 +2701,7 @@ pub fn PlaylistsPage() -> impl IntoView {
                                                 variant=ButtonVariant::Secondary
                                                 size=Size::Sm
                                                 on_click=Callback::new(move |_| {
-                                                    state.active_page.set(AppPage::Discover);
+                                                    state.navigate_to(AppPage::Discover);
                                                 })
                                             />
                                             {has_favs.then(|| {
@@ -2456,6 +2724,7 @@ pub fn PlaylistsPage() -> impl IntoView {
                                                                             *slot = updated;
                                                                         }
                                                                     });
+                                                                    state.cache_library_tracks_in_background(list);
                                                                     toast_with(format!("已导入 {cnt} 首喜欢的音乐"), Tone::Success, None);
                                                                 }
                                                             });
@@ -2511,6 +2780,12 @@ pub fn PlaylistsPage() -> impl IntoView {
                                             }
                                         })
                                         empty_text="没有匹配当前筛选条件的曲目"
+                                    />
+                                    <ListPaginationBar
+                                        page=page
+                                        total_items=total_items
+                                        page_size=page_size
+                                        scroll_top=true
                                     />
                                 }
                                 .into_any()

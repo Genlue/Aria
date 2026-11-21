@@ -92,6 +92,13 @@ impl ApiMemoryCache {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct LibraryDownloadIndex {
+    #[serde(default)]
+    tracks: HashMap<String, CachedAudioEntry>,
+}
+
 #[derive(Clone)]
 pub struct CacheManager {
     cache_dir: PathBuf,
@@ -99,7 +106,11 @@ pub struct CacheManager {
     lyrics_dir: PathBuf,
     index_path: PathBuf,
     index: Arc<RwLock<CacheIndex>>,
+    library_download_dir: PathBuf,
+    library_index_path: PathBuf,
+    library_index: Arc<RwLock<LibraryDownloadIndex>>,
     in_flight: Arc<Mutex<HashSet<String>>>,
+    library_in_flight: Arc<Mutex<HashSet<String>>>,
     protected_track_key: Arc<RwLock<Option<String>>>,
     protected_library_keys: Arc<RwLock<HashSet<String>>>,
     download_sem: Arc<Semaphore>,
@@ -112,16 +123,24 @@ impl CacheManager {
         let cache_dir = base_dir.join("cache");
         let audio_dir = cache_dir.join("audio");
         let lyrics_dir = cache_dir.join("lyrics");
+        let library_download_dir = base_dir.join("library_cache");
         fs::create_dir_all(&audio_dir)
             .map_err(|e| format!("Failed to create audio cache dir: {e}"))?;
         fs::create_dir_all(&lyrics_dir)
             .map_err(|e| format!("Failed to create lyrics cache dir: {e}"))?;
+        fs::create_dir_all(&library_download_dir)
+            .map_err(|e| format!("Failed to create library download cache dir: {e}"))?;
 
         cleanup_orphan_part_files(&audio_dir);
+        cleanup_orphan_part_files(&library_download_dir);
 
         let index_path = cache_dir.join("index.json");
         let mut index: CacheIndex = read_index(&index_path);
         let pruned = prune_missing_files(&mut index, &audio_dir, &lyrics_dir);
+
+        let library_index_path = library_download_dir.join("index.json");
+        let mut library_index: LibraryDownloadIndex = read_library_index(&library_index_path);
+        let lib_pruned = prune_missing_library_files(&mut library_index, &library_download_dir);
 
         let client = reqwest::Client::builder()
             .no_proxy()
@@ -137,7 +156,11 @@ impl CacheManager {
             lyrics_dir,
             index_path,
             index: Arc::new(RwLock::new(index)),
+            library_download_dir,
+            library_index_path,
+            library_index: Arc::new(RwLock::new(library_index)),
             in_flight: Arc::new(Mutex::new(HashSet::new())),
+            library_in_flight: Arc::new(Mutex::new(HashSet::new())),
             protected_track_key: Arc::new(RwLock::new(None)),
             protected_library_keys: Arc::new(RwLock::new(HashSet::new())),
             download_sem: Arc::new(Semaphore::new(2)),
@@ -148,12 +171,30 @@ impl CacheManager {
         if pruned {
             let _ = mgr.persist_index();
         }
+        if lib_pruned {
+            let _ = mgr.persist_library_index();
+        }
 
         Ok(mgr)
     }
 
     pub fn cache_dir(&self) -> &Path {
         &self.cache_dir
+    }
+
+    pub fn library_download_dir(&self) -> &Path {
+        &self.library_download_dir
+    }
+
+    pub fn is_library_track(&self, track: &Track) -> bool {
+        if track.source.eq_ignore_ascii_case("local") {
+            return false;
+        }
+        let key = make_track_key(track);
+        self.protected_library_keys
+            .read()
+            .map(|g| g.contains(&key))
+            .unwrap_or(false)
     }
 
     pub fn set_protected_track(&self, track_key: Option<String>) {
@@ -271,16 +312,535 @@ impl CacheManager {
     }
 
     pub fn cached_track_keys(&self) -> Vec<String> {
-        let Ok(guard) = self.index.read() else {
-            return Vec::new();
-        };
         let mut keys: HashSet<String> = HashSet::new();
-        for entry in guard.audio.values() {
-            if is_valid_file(&self.audio_dir.join(&entry.file_name)) {
-                keys.insert(entry.track_key.clone());
+        if let Ok(guard) = self.index.read() {
+            for entry in guard.audio.values() {
+                if is_valid_file(&self.audio_dir.join(&entry.file_name)) {
+                    keys.insert(entry.track_key.clone());
+                }
+            }
+        }
+        if let Ok(guard) = self.library_index.read() {
+            for entry in guard.tracks.values() {
+                if is_valid_file(&self.library_download_dir.join(&entry.file_name)) {
+                    keys.insert(entry.track_key.clone());
+                }
             }
         }
         keys.into_iter().collect()
+    }
+
+    pub fn library_cached_track_keys(&self) -> Vec<String> {
+        let Ok(guard) = self.library_index.read() else {
+            return Vec::new();
+        };
+        guard
+            .tracks
+            .values()
+            .filter(|entry| is_valid_file(&self.library_download_dir.join(&entry.file_name)))
+            .map(|entry| entry.track_key.clone())
+            .collect()
+    }
+
+    /* ---- Independent Library Download Cache (Favorites & Playlists, Unlimited, Song Files) ---- */
+
+    pub fn lookup_library_audio(&self, track: &Track) -> Option<(PathBuf, CachedAudioEntry)> {
+        if track.source.eq_ignore_ascii_case("local") {
+            return None;
+        }
+        let t_key = make_track_key(track);
+        let stale = {
+            let guard = self.library_index.read().ok()?;
+            match guard.tracks.get(&t_key) {
+                Some(entry) => {
+                    let path = self.library_download_dir.join(&entry.file_name);
+                    !is_valid_file(&path)
+                }
+                None => return None,
+            }
+        };
+
+        if stale {
+            if let Ok(mut guard) = self.library_index.write() {
+                guard.tracks.remove(&t_key);
+            }
+            let _ = self.persist_library_index();
+            return None;
+        }
+
+        let updated_entry = {
+            let mut guard = self.library_index.write().ok()?;
+            let entry = guard.tracks.get_mut(&t_key)?;
+            entry.last_accessed_at = now_epoch_secs();
+            entry.play_count = entry.play_count.saturating_add(1);
+            entry.clone()
+        };
+        let _ = self.persist_library_index();
+
+        let path = self.library_download_dir.join(&updated_entry.file_name);
+        if is_valid_file(&path) {
+            Some((path, updated_entry))
+        } else {
+            None
+        }
+    }
+
+    pub fn has_library_audio(&self, track: &Track) -> bool {
+        if track.source.eq_ignore_ascii_case("local") {
+            return false;
+        }
+        let t_key = make_track_key(track);
+        let Ok(guard) = self.library_index.read() else {
+            return false;
+        };
+        guard
+            .tracks
+            .get(&t_key)
+            .is_some_and(|e| is_valid_file(&self.library_download_dir.join(&e.file_name)))
+    }
+
+    /// Instant-promote an already-cached regular audio file into the independent library download cache
+    /// as a human-readable song file (zero network requests).
+    pub fn promote_from_regular_cache(&self, track: &Track) -> Option<CachedAudioEntry> {
+        if track.source.eq_ignore_ascii_case("local") {
+            return None;
+        }
+        let t_key = make_track_key(track);
+        if let Some((_, existing)) = self.lookup_library_audio(track) {
+            return Some(existing);
+        }
+
+        // Find highest-quality valid regular cache entry for this track
+        let best_regular = {
+            let guard = self.index.read().ok()?;
+            let mut best: Option<(CachedAudioEntry, u8)> = None;
+            for entry in guard.audio.values() {
+                if entry.track_key != t_key {
+                    continue;
+                }
+                let src_path = self.audio_dir.join(&entry.file_name);
+                if !is_valid_file(&src_path) {
+                    continue;
+                }
+                let rank = quality_rank(&entry.actual_quality)
+                    .max(quality_rank(&entry.requested_quality));
+                if best.as_ref().is_none_or(|(_, r)| rank > *r) {
+                    best = Some((entry.clone(), rank));
+                }
+            }
+            best.map(|(e, _)| e)
+        }?;
+
+        let src_path = self.audio_dir.join(&best_regular.file_name);
+        let ext = src_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("mp3");
+
+        let file_name = self.choose_library_song_filename(track, &t_key, ext);
+        let final_path = self.library_download_dir.join(&file_name);
+        let part_path = self
+            .library_download_dir
+            .join(format!("{}.{}.part", file_name, uuid::Uuid::new_v4().simple()));
+
+        let size_bytes = fs::copy(&src_path, &part_path).ok()?;
+        if size_bytes == 0 {
+            let _ = fs::remove_file(&part_path);
+            return None;
+        }
+        if fs::rename(&part_path, &final_path).is_err() {
+            let _ = fs::remove_file(&part_path);
+            return None;
+        }
+
+        let now = now_epoch_secs();
+        let lib_entry = CachedAudioEntry {
+            cache_key: t_key.clone(),
+            track_key: t_key.clone(),
+            track: track.clone(),
+            requested_quality: best_regular.requested_quality,
+            actual_quality: best_regular.actual_quality,
+            actual_source: best_regular.actual_source,
+            file_name,
+            size_bytes,
+            created_at: now,
+            last_accessed_at: now,
+            play_count: best_regular.play_count.max(1),
+        };
+
+        if let Ok(mut guard) = self.library_index.write() {
+            guard.tracks.insert(t_key, lib_entry.clone());
+        }
+        let _ = self.persist_library_index();
+        Some(lib_entry)
+    }
+
+    pub fn promote_tracks_from_regular_cache(&self, tracks: &[Track]) -> usize {
+        let mut promoted = 0usize;
+        for track in tracks {
+            if !self.has_library_audio(track) && self.promote_from_regular_cache(track).is_some() {
+                promoted += 1;
+            }
+        }
+        promoted
+    }
+
+    /// Spawn a background task to download a track into the independent, unlimited library download cache.
+    pub fn schedule_library_audio_cache(
+        &self,
+        track: Track,
+        requested_quality: String,
+        actual_quality: String,
+        actual_source: String,
+        url: String,
+        headers: HashMap<String, String>,
+    ) {
+        if track.source.eq_ignore_ascii_case("local")
+            || actual_source.eq_ignore_ascii_case("itunes")
+            || (!url.starts_with("http://") && !url.starts_with("https://"))
+        {
+            return;
+        }
+
+        let t_key = make_track_key(&track);
+        if self.has_library_audio(&track) {
+            return;
+        }
+
+        {
+            let mut inflight = match self.library_in_flight.lock() {
+                Ok(g) => g,
+                Err(_) => return,
+            };
+            if !inflight.insert(t_key.clone()) {
+                return;
+            }
+        }
+
+        let mgr = self.clone();
+        tokio::spawn(async move {
+            let _ = mgr
+                .download_and_store_library_audio(
+                    t_key.clone(),
+                    track,
+                    requested_quality,
+                    actual_quality,
+                    actual_source,
+                    url,
+                    headers,
+                )
+                .await;
+            if let Ok(mut inflight) = mgr.library_in_flight.lock() {
+                inflight.remove(&t_key);
+            }
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn download_and_store_library_audio(
+        &self,
+        t_key: String,
+        track: Track,
+        requested_quality: String,
+        actual_quality: String,
+        actual_source: String,
+        url: String,
+        headers: HashMap<String, String>,
+    ) -> Result<CachedAudioEntry, String> {
+        let _permit = self
+            .download_sem
+            .acquire()
+            .await
+            .map_err(|e| format!("Library cache semaphore closed: {e}"))?;
+
+        if let Some((_, existing)) = self.lookup_library_audio(&track) {
+            return Ok(existing);
+        }
+
+        // Fast path: if regular cache already finished downloading while we waited, promote it
+        if let Some(promoted) = self.promote_from_regular_cache(&track) {
+            return Ok(promoted);
+        }
+
+        let mut req = self.client.get(&url);
+        let mut has_ua = false;
+        for (k, v) in &headers {
+            if k.eq_ignore_ascii_case("user-agent") {
+                has_ua = true;
+            }
+            req = req.header(k.as_str(), v.as_str());
+        }
+        if !has_ua {
+            req = req.header(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            );
+        }
+
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| format!("Library cache download failed: {e}"))?;
+
+        if !resp.status().is_success() {
+            return Err(format!("Library cache HTTP status {}", resp.status()));
+        }
+
+        let content_type = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+
+        if content_type.contains("text/html")
+            || content_type.contains("application/json")
+            || content_type.contains("text/plain")
+        {
+            return Err(format!(
+                "Upstream returned non-audio content-type: {content_type}"
+            ));
+        }
+
+        let expected_len = resp
+            .headers()
+            .get(reqwest::header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<u64>().ok());
+
+        let ext = infer_audio_ext(&url, &content_type, &actual_quality);
+        let file_name = self.choose_library_song_filename(&track, &t_key, ext);
+        let final_path = self.library_download_dir.join(&file_name);
+        let part_path = self
+            .library_download_dir
+            .join(format!("{}.{}.part", file_name, uuid::Uuid::new_v4().simple()));
+
+        let mut file = tokio::fs::File::create(&part_path)
+            .await
+            .map_err(|e| format!("Create library cache part file failed: {e}"))?;
+
+        let mut written: u64 = 0;
+        let mut stream = resp.bytes_stream();
+        let mut stream_err: Option<String> = None;
+
+        while let Some(chunk) = stream.next().await {
+            match chunk {
+                Ok(bytes) => {
+                    if let Err(e) = file.write_all(&bytes).await {
+                        stream_err = Some(format!("Write part failed: {e}"));
+                        break;
+                    }
+                    written += bytes.len() as u64;
+                }
+                Err(e) => {
+                    stream_err = Some(format!("Read stream failed: {e}"));
+                    break;
+                }
+            }
+        }
+
+        if let Some(err) = stream_err {
+            drop(file);
+            let _ = tokio::fs::remove_file(&part_path).await;
+            return Err(err);
+        }
+
+        if let Err(e) = file.flush().await {
+            drop(file);
+            let _ = tokio::fs::remove_file(&part_path).await;
+            return Err(format!("Flush part failed: {e}"));
+        }
+        drop(file);
+
+        if written < MIN_REMOTE_AUDIO_BYTES {
+            let _ = tokio::fs::remove_file(&part_path).await;
+            return Err(format!("Downloaded audio too small ({written} bytes)"));
+        }
+
+        if let Some(exp) = expected_len {
+            if exp > 0 && written != exp {
+                let _ = tokio::fs::remove_file(&part_path).await;
+                return Err(format!(
+                    "Incomplete audio download ({written} / {exp} bytes)"
+                ));
+            }
+        }
+
+        // Verify the track is still in favorites/playlists before committing (in case user unfavorited mid-download)
+        let still_in_library = self
+            .protected_library_keys
+            .read()
+            .map(|g| g.is_empty() || g.contains(&t_key))
+            .unwrap_or(true);
+        if !still_in_library {
+            let _ = tokio::fs::remove_file(&part_path).await;
+            return Err("Track removed from favorites/playlists during download".to_string());
+        }
+
+        if let Err(e) = tokio::fs::rename(&part_path, &final_path).await {
+            let _ = tokio::fs::remove_file(&part_path).await;
+            return Err(format!("Commit library cache song file failed: {e}"));
+        }
+
+        let now = now_epoch_secs();
+        let entry = CachedAudioEntry {
+            cache_key: t_key.clone(),
+            track_key: t_key.clone(),
+            track,
+            requested_quality,
+            actual_quality,
+            actual_source,
+            file_name,
+            size_bytes: written,
+            created_at: now,
+            last_accessed_at: now,
+            play_count: 1,
+        };
+
+        {
+            let mut guard = self.library_index.write().map_err(|e| e.to_string())?;
+            guard.tracks.insert(t_key, entry.clone());
+        }
+        let _ = self.persist_library_index();
+        Ok(entry)
+    }
+
+    #[cfg(test)]
+    pub fn store_library_audio_bytes_sync(
+        &self,
+        track: Track,
+        requested_quality: &str,
+        actual_quality: &str,
+        actual_source: &str,
+        ext: &str,
+        bytes: &[u8],
+    ) -> Result<CachedAudioEntry, String> {
+        let t_key = make_track_key(&track);
+        let file_name = self.choose_library_song_filename(&track, &t_key, ext);
+        let final_path = self.library_download_dir.join(&file_name);
+        fs::write(&final_path, bytes).map_err(|e| e.to_string())?;
+
+        let now = now_epoch_secs();
+        let entry = CachedAudioEntry {
+            cache_key: t_key.clone(),
+            track_key: t_key.clone(),
+            track,
+            requested_quality: requested_quality.to_string(),
+            actual_quality: actual_quality.to_string(),
+            actual_source: actual_source.to_string(),
+            file_name,
+            size_bytes: bytes.len() as u64,
+            created_at: now,
+            last_accessed_at: now,
+            play_count: 1,
+        };
+
+        {
+            let mut guard = self.library_index.write().map_err(|e| e.to_string())?;
+            guard.tracks.insert(t_key, entry.clone());
+        }
+        self.persist_library_index()?;
+        Ok(entry)
+    }
+
+    fn choose_library_song_filename(&self, track: &Track, track_key: &str, ext: &str) -> String {
+        let raw_base = if track.artist.trim().is_empty() {
+            track.name.trim().to_string()
+        } else {
+            format!("{} - {}", track.artist.trim(), track.name.trim())
+        };
+        let base = sanitize_song_filename(&raw_base);
+        let candidate = format!("{base}.{ext}");
+
+        let occupied_by_other = self
+            .library_index
+            .read()
+            .map(|guard| {
+                guard.tracks.iter().any(|(k, e)| {
+                    k != track_key && e.file_name.eq_ignore_ascii_case(&candidate)
+                })
+            })
+            .unwrap_or(false);
+
+        if !occupied_by_other {
+            let owned_by_self = self
+                .library_index
+                .read()
+                .map(|guard| {
+                    guard
+                        .tracks
+                        .get(track_key)
+                        .is_some_and(|e| e.file_name.eq_ignore_ascii_case(&candidate))
+                })
+                .unwrap_or(false);
+            if owned_by_self || !self.library_download_dir.join(&candidate).exists() {
+                return candidate;
+            }
+        }
+
+        let safe_id = sanitize_song_filename(&format!("{}_{}", track.source, track.id));
+        format!("{base} [{safe_id}].{ext}")
+    }
+
+    /// Remove library download cache files for any track no longer in favorites or playlists.
+    pub fn prune_library_downloads(&self, active_library_keys: &HashSet<String>) -> usize {
+        let mut to_delete = Vec::new();
+        if let Ok(mut guard) = self.library_index.write() {
+            guard.tracks.retain(|k, entry| {
+                if active_library_keys.contains(k) {
+                    true
+                } else {
+                    to_delete.push(entry.file_name.clone());
+                    false
+                }
+            });
+        }
+        let removed = to_delete.len();
+        if removed > 0 {
+            for fname in to_delete {
+                let _ = fs::remove_file(self.library_download_dir.join(fname));
+            }
+            let _ = self.persist_library_index();
+        }
+        removed
+    }
+
+    pub fn list_library_audio_entries(&self) -> Vec<CachedAudioEntry> {
+        let mut list: Vec<CachedAudioEntry> = self
+            .library_index
+            .read()
+            .map(|g| g.tracks.values().cloned().collect())
+            .unwrap_or_default();
+        list.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        list
+    }
+
+    pub fn remove_library_audio_entry(&self, track_key: &str) -> Result<bool, String> {
+        let file_name = {
+            let mut guard = self.library_index.write().map_err(|e| e.to_string())?;
+            guard.tracks.remove(track_key).map(|e| e.file_name)
+        };
+        if let Some(fname) = file_name {
+            let _ = fs::remove_file(self.library_download_dir.join(fname));
+            self.persist_library_index()?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    pub fn clear_library_downloads(&self) -> Result<(), String> {
+        let files: Vec<String> = {
+            let mut guard = self.library_index.write().map_err(|e| e.to_string())?;
+            let names = guard.tracks.values().map(|e| e.file_name.clone()).collect();
+            guard.tracks.clear();
+            names
+        };
+        for fname in files {
+            let _ = fs::remove_file(self.library_download_dir.join(fname));
+        }
+        self.persist_library_index()
     }
 
     /// Spawn a background task to download and cache an audio stream without blocking playback.
@@ -558,6 +1118,9 @@ impl CacheManager {
             let _ = fs::remove_file(self.audio_dir.join(fname));
         }
         let _ = self.persist_index();
+
+        // Also invalidate library download cache entry when explicitly re-parsing or recovering from corrupt audio
+        let _ = self.remove_library_audio_entry(&t_key);
     }
 
     pub fn evict_to_limit(&self, max_bytes: u64) {
@@ -799,6 +1362,15 @@ impl CacheManager {
     /* ---- Inspection & Cleanup ---- */
 
     pub fn get_stats(&self, cache_enabled: bool, max_cache_mb: u64) -> CacheStats {
+        self.get_stats_full(cache_enabled, max_cache_mb, true)
+    }
+
+    pub fn get_stats_full(
+        &self,
+        cache_enabled: bool,
+        max_cache_mb: u64,
+        library_download_enabled: bool,
+    ) -> CacheStats {
         let (audio_count, audio_bytes, lyric_count, lyric_bytes) = {
             if let Ok(guard) = self.index.read() {
                 let a_cnt = guard.audio.len();
@@ -808,6 +1380,15 @@ impl CacheManager {
                 (a_cnt, a_bytes, l_cnt, l_bytes)
             } else {
                 (0, 0, 0, 0)
+            }
+        };
+        let (library_download_count, library_download_bytes) = {
+            if let Ok(guard) = self.library_index.read() {
+                let cnt = guard.tracks.len();
+                let bytes: u64 = guard.tracks.values().map(|e| e.size_bytes).sum();
+                (cnt, bytes)
+            } else {
+                (0, 0)
             }
         };
         let api_entry_count = self
@@ -826,6 +1407,10 @@ impl CacheManager {
             max_bytes: max_cache_mb.saturating_mul(1024 * 1024),
             cache_dir: self.cache_dir.to_string_lossy().to_string(),
             cache_enabled,
+            library_download_count,
+            library_download_bytes,
+            library_download_dir: self.library_download_dir.to_string_lossy().to_string(),
+            library_download_enabled,
         }
     }
 
@@ -900,6 +1485,9 @@ impl CacheManager {
                     guard.clear();
                 }
             }
+            "library_downloads" => {
+                self.clear_library_downloads()?;
+            }
             _ => {
                 if let Some(keep_set) = keep {
                     let mut audio_del = Vec::new();
@@ -953,6 +1541,16 @@ impl CacheManager {
             .clone();
         let bytes = serde_json::to_vec_pretty(&snapshot).map_err(|e| e.to_string())?;
         atomic_write(&self.index_path, &bytes)
+    }
+
+    fn persist_library_index(&self) -> Result<(), String> {
+        let snapshot = self
+            .library_index
+            .read()
+            .map_err(|e| e.to_string())?
+            .clone();
+        let bytes = serde_json::to_vec_pretty(&snapshot).map_err(|e| e.to_string())?;
+        atomic_write(&self.library_index_path, &bytes)
     }
 }
 
@@ -1033,6 +1631,13 @@ fn read_index(path: &Path) -> CacheIndex {
     serde_json::from_str(&text).unwrap_or_default()
 }
 
+fn read_library_index(path: &Path) -> LibraryDownloadIndex {
+    let Ok(text) = fs::read_to_string(path) else {
+        return LibraryDownloadIndex::default();
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
 fn prune_missing_files(index: &mut CacheIndex, audio_dir: &Path, lyrics_dir: &Path) -> bool {
     let a_before = index.audio.len();
     index
@@ -1043,6 +1648,31 @@ fn prune_missing_files(index: &mut CacheIndex, audio_dir: &Path, lyrics_dir: &Pa
         .lyrics
         .retain(|_, entry| is_valid_file(&lyrics_dir.join(&entry.file_name)));
     index.audio.len() != a_before || index.lyrics.len() != l_before
+}
+
+fn prune_missing_library_files(index: &mut LibraryDownloadIndex, dir: &Path) -> bool {
+    let before = index.tracks.len();
+    index
+        .tracks
+        .retain(|_, entry| is_valid_file(&dir.join(&entry.file_name)));
+    index.tracks.len() != before
+}
+
+fn sanitize_song_filename(name: &str) -> String {
+    let sanitized: String = name
+        .chars()
+        .map(|c| match c {
+            '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
+            _ => c,
+        })
+        .collect();
+    let trimmed = sanitized.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        "Aria_Track".to_string()
+    } else {
+        trimmed.chars().take(120).collect()
+    }
 }
 
 fn cleanup_orphan_part_files(dir: &Path) {

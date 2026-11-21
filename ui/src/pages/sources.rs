@@ -552,10 +552,25 @@ pub fn SourcesPage() -> impl IntoView {
                 <Card>
                     <Pad>
                         {move || {
-                            let list = state.lx_sources.get();
+                            let all_list = state.lx_sources.get();
                             let active_ids = state.settings.get().effective_lx_source_ids();
                             let runtimes = state.lx_runtimes.get();
-                            if list.is_empty() {
+                            let q = state.page_search_query.get().trim().to_lowercase();
+                            let list: Vec<_> = if q.is_empty() {
+                                all_list.clone()
+                            } else {
+                                all_list
+                                    .iter()
+                                    .filter(|s| {
+                                        s.name.to_lowercase().contains(&q)
+                                            || s.author.to_lowercase().contains(&q)
+                                            || s.description.to_lowercase().contains(&q)
+                                            || s.version.to_lowercase().contains(&q)
+                                    })
+                                    .cloned()
+                                    .collect()
+                            };
+                            if all_list.is_empty() {
                                 view! {
                                     <Empty
                                         icon=IconName::PUZZLE
@@ -563,12 +578,21 @@ pub fn SourcesPage() -> impl IntoView {
                                         desc="可在上方通过 URL、本地文件或粘贴代码导入"
                                     />
                                 }.into_any()
+                            } else if list.is_empty() {
+                                view! {
+                                    <Empty
+                                        icon=IconName::SEARCH
+                                        title="没有匹配的自定义音源"
+                                        desc="可清空右上角搜索关键词查看全部音源"
+                                    />
+                                }.into_any()
                             } else {
-                                let total_len = list.len();
-                                let all_ids: Vec<String> = list.iter().map(|s| s.id.clone()).collect();
+                                let total_len = all_list.len();
+                                let all_ids: Vec<String> = all_list.iter().map(|s| s.id.clone()).collect();
                                 view! {
                                     <Stack>
-                                        {list.into_iter().enumerate().map(|(pos, src)| {
+                                        {list.into_iter().map(|src| {
+                                            let pos = all_ids.iter().position(|id| id == &src.id).unwrap_or(0);
                                             let id_use = src.id.clone();
                                             let id_dis = src.id.clone();
                                             let id_pri = src.id.clone();

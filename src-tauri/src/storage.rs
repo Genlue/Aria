@@ -133,6 +133,11 @@ impl Storage {
                 .to_string_lossy()
                 .to_string();
         }
+        settings.page_size = if settings.page_size == 0 {
+            50
+        } else {
+            settings.page_size.clamp(10, 500)
+        };
         let snapshot = {
             let mut guard = self.library.write().map_err(|e| e.to_string())?;
             guard.settings = settings.clone();

@@ -75,6 +75,12 @@ fn main() {
             commands::cache_save_lyric,
             commands::cache_invalidate_track,
             commands::cache_prefetch_track,
+            commands::cache_library_ensure_track,
+            commands::cache_library_list_entries,
+            commands::cache_library_cached_keys,
+            commands::cache_library_remove_entry,
+            commands::cache_library_open_dir,
+            commands::cache_library_promote_existing,
             commands::cache_get_stats,
             commands::cache_list_entries,
             commands::cache_cached_keys,
@@ -112,7 +118,9 @@ fn main() {
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
             let cache = CacheManager::new(storage.base_dir())
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
-            cache.set_protected_library_keys(storage.protected_library_track_keys());
+            let lib_keys = storage.protected_library_track_keys();
+            cache.set_protected_library_keys(lib_keys.clone());
+            cache.prune_library_downloads(&lib_keys);
             let audio_proxy = tauri::async_runtime::block_on(AudioProxy::start())
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
             let music_engine = MusicEngine::new()

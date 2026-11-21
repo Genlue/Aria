@@ -508,6 +508,73 @@ pub async fn cache_open_dir() -> Result<(), String> {
     Ok(())
 }
 
+pub async fn cache_library_ensure_track(
+    track: &Track,
+    quality: Option<&str>,
+    resolved_url: Option<&str>,
+) -> Result<bool, String> {
+    if !has_tauri() {
+        return Ok(false);
+    }
+    invoke(
+        "cache_library_ensure_track",
+        &PrefetchArgs {
+            track,
+            quality,
+            resolved_url,
+            headers: None,
+        },
+    )
+    .await
+}
+
+pub async fn cache_library_list_entries() -> Result<Vec<CachedAudioEntry>, String> {
+    if !has_tauri() {
+        return Ok(Vec::new());
+    }
+    invoke_empty("cache_library_list_entries").await
+}
+
+pub async fn cache_library_cached_keys() -> Result<Vec<String>, String> {
+    if !has_tauri() {
+        return Ok(Vec::new());
+    }
+    invoke_empty("cache_library_cached_keys").await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoveLibraryCacheEntryArgs<'a> {
+    track_key: &'a str,
+}
+
+pub async fn cache_library_remove_entry(track_key: &str) -> Result<CacheStats, String> {
+    if !has_tauri() {
+        return Ok(CacheStats::default());
+    }
+    invoke(
+        "cache_library_remove_entry",
+        &RemoveLibraryCacheEntryArgs { track_key },
+    )
+    .await
+}
+
+pub async fn cache_library_open_dir() -> Result<(), String> {
+    if !has_tauri() {
+        return Ok(());
+    }
+    let _: serde_json::Value = invoke_empty("cache_library_open_dir").await?;
+    Ok(())
+}
+
+#[allow(dead_code)]
+pub async fn cache_library_promote_existing() -> Result<usize, String> {
+    if !has_tauri() {
+        return Ok(0);
+    }
+    invoke_empty("cache_library_promote_existing").await
+}
+
 /* ---- Application Update Commands ---- */
 
 pub async fn update_get_version() -> Result<String, String> {

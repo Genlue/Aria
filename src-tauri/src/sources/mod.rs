@@ -344,6 +344,7 @@ impl MusicEngine {
                 source: "local".to_string(),
                 headers: HashMap::new(),
                 cached: false,
+                cache_kind: None,
             });
         }
 
@@ -363,6 +364,7 @@ impl MusicEngine {
                         source: p.id().to_string(),
                         headers: resolved.headers,
                         cached: false,
+                        cache_kind: None,
                     });
                 }
                 Ok(_) => errors.push(format!("{}: empty stream URL", p.id())),
@@ -403,6 +405,7 @@ impl MusicEngine {
                             source: pid.to_string(),
                             headers: resolved.headers,
                             cached: false,
+                            cache_kind: None,
                         });
                     }
                     Ok(Ok(_)) => errors.push(format!("{pid} fallback: empty URL")),

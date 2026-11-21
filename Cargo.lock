@@ -110,7 +110,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "aria"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "clap",
@@ -132,7 +132,7 @@ dependencies = [
 
 [[package]]
 name = "aria-ui"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "glass-design",
  "js-sys",
@@ -1595,7 +1595,8 @@ dependencies = [
 
 [[package]]
 name = "glass-design"
-version = "0.8.3"
+version = "0.9.0"
+source = "git+https://github.com/Genlue/GlassDesign?tag=v0.9.0#e50904c921f066df698871c31f1ddb3a1a823328"
 dependencies = [
  "js-sys",
  "leptos",
@@ -1605,7 +1606,8 @@ dependencies = [
 
 [[package]]
 name = "glass-design-host"
-version = "0.8.3"
+version = "0.9.0"
+source = "git+https://github.com/Genlue/GlassDesign?tag=v0.9.0#e50904c921f066df698871c31f1ddb3a1a823328"
 dependencies = [
  "tauri",
 ]

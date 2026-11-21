@@ -30,6 +30,46 @@ pub struct AppState {
     pub player_status: Arc<RwLock<PlayerRuntimeStatus>>,
 }
 
+fn sync_library_membership(state: &AppState) {
+    let keys = state.storage.protected_library_track_keys();
+    state.cache.set_protected_library_keys(keys.clone());
+    state.cache.prune_library_downloads(&keys);
+}
+
+fn promote_all_library_tracks_from_regular(state: &AppState) -> usize {
+    let lib = state.storage.get_library();
+    let mut tracks = lib.favorites;
+    for pl in lib.playlists {
+        tracks.extend(pl.tracks);
+    }
+    state.cache.promote_tracks_from_regular_cache(&tracks)
+}
+
+fn open_folder_in_os(dir: &Path) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open folder: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open folder: {e}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open folder: {e}"))?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn window_minimize(window: tauri::WebviewWindow) -> Result<(), String> {
     window.minimize().map_err(|e| e.to_string())
@@ -188,6 +228,24 @@ pub async fn music_get_url(
 
     // 1. Serve directly from disk cache when available (zero re-parsing)
     if !skip_cache.unwrap_or(false) {
+        if settings.library_download_cache_enabled {
+            if let Some((path, entry)) = state.cache.lookup_library_audio(&track) {
+                let local_path = path.to_string_lossy().to_string();
+                let proxy_url = state
+                    .audio_proxy
+                    .register(local_path.clone(), HashMap::new())
+                    .await;
+                return Ok(StreamInfo {
+                    url: local_path,
+                    proxy_url,
+                    quality: entry.actual_quality,
+                    source: entry.actual_source,
+                    headers: HashMap::new(),
+                    cached: true,
+                    cache_kind: Some("library".to_string()),
+                });
+            }
+        }
         if let Some((path, entry)) = state.cache.lookup_audio(&track, &q) {
             let local_path = path.to_string_lossy().to_string();
             let proxy_url = state
@@ -201,6 +259,7 @@ pub async fn music_get_url(
                 source: entry.actual_source,
                 headers: HashMap::new(),
                 cached: true,
+                cache_kind: Some("regular".to_string()),
             });
         }
     }
@@ -211,7 +270,16 @@ pub async fn music_get_url(
         .get_url(&track, &q, &state.audio_proxy)
         .await?;
 
-    if settings.cache_enabled {
+    if settings.library_download_cache_enabled && state.cache.is_library_track(&track) {
+        state.cache.schedule_library_audio_cache(
+            track,
+            q,
+            info.quality.clone(),
+            info.source.clone(),
+            info.url.clone(),
+            info.headers.clone(),
+        );
+    } else if settings.cache_enabled {
         state.cache.schedule_audio_cache(
             track,
             q,
@@ -260,9 +328,18 @@ pub async fn audio_proxy_register(
     if let Some(t) = track {
         let settings = state.storage.get_settings();
         state.cache.set_protected_track(Some(make_track_key(&t)));
-        if settings.cache_enabled {
-            let q = quality.unwrap_or_else(|| settings.quality.clone());
-            let src = actual_source.unwrap_or_else(|| t.source.clone());
+        let q = quality.unwrap_or_else(|| settings.quality.clone());
+        let src = actual_source.unwrap_or_else(|| t.source.clone());
+        if settings.library_download_cache_enabled && state.cache.is_library_track(&t) {
+            state.cache.schedule_library_audio_cache(
+                t,
+                q.clone(),
+                q,
+                src,
+                url,
+                hdrs,
+            );
+        } else if settings.cache_enabled {
             state.cache.schedule_audio_cache(
                 t,
                 q.clone(),
@@ -377,18 +454,17 @@ pub fn lx_source_get_script(state: State<'_, AppState>, id: String) -> Result<St
 
 #[tauri::command]
 pub fn library_load(state: State<'_, AppState>) -> Result<LibraryState, String> {
-    state
-        .cache
-        .set_protected_library_keys(state.storage.protected_library_track_keys());
+    sync_library_membership(&state);
     Ok(state.storage.get_library())
 }
 
 #[tauri::command]
 pub fn library_toggle_favorite(state: State<'_, AppState>, track: Track) -> Result<bool, String> {
-    let res = state.storage.toggle_favorite(track)?;
-    state
-        .cache
-        .set_protected_library_keys(state.storage.protected_library_track_keys());
+    let res = state.storage.toggle_favorite(track.clone())?;
+    sync_library_membership(&state);
+    if res && state.storage.get_settings().library_download_cache_enabled {
+        let _ = state.cache.promote_from_regular_cache(&track);
+    }
     Ok(res)
 }
 
@@ -408,9 +484,10 @@ pub fn library_create_playlist(
         pinned.unwrap_or(false),
         tracks.unwrap_or_default(),
     )?;
-    state
-        .cache
-        .set_protected_library_keys(state.storage.protected_library_track_keys());
+    sync_library_membership(&state);
+    if !res.tracks.is_empty() && state.storage.get_settings().library_download_cache_enabled {
+        let _ = state.cache.promote_tracks_from_regular_cache(&res.tracks);
+    }
     Ok(res)
 }
 
@@ -460,12 +537,14 @@ pub fn library_add_tracks_to_playlist(
     playlist_id: String,
     tracks: Vec<Track>,
 ) -> Result<UserPlaylist, String> {
+    let added_tracks = tracks.clone();
     let (res, _, _) = state
         .storage
         .add_tracks_to_playlist(&playlist_id, tracks)?;
-    state
-        .cache
-        .set_protected_library_keys(state.storage.protected_library_track_keys());
+    sync_library_membership(&state);
+    if state.storage.get_settings().library_download_cache_enabled {
+        let _ = state.cache.promote_tracks_from_regular_cache(&added_tracks);
+    }
     Ok(res)
 }
 
@@ -478,9 +557,7 @@ pub fn library_remove_tracks_from_playlist(
     let (res, _) = state
         .storage
         .remove_tracks_from_playlist(&playlist_id, &keys)?;
-    state
-        .cache
-        .set_protected_library_keys(state.storage.protected_library_track_keys());
+    sync_library_membership(&state);
     Ok(res)
 }
 
@@ -490,9 +567,7 @@ pub fn library_clear_playlist(
     playlist_id: String,
 ) -> Result<UserPlaylist, String> {
     let res = state.storage.clear_playlist(&playlist_id)?;
-    state
-        .cache
-        .set_protected_library_keys(state.storage.protected_library_track_keys());
+    sync_library_membership(&state);
     Ok(res)
 }
 
@@ -502,9 +577,7 @@ pub fn library_dedup_playlist(
     playlist_id: String,
 ) -> Result<UserPlaylist, String> {
     let (res, _) = state.storage.dedup_playlist(&playlist_id)?;
-    state
-        .cache
-        .set_protected_library_keys(state.storage.protected_library_track_keys());
+    sync_library_membership(&state);
     Ok(res)
 }
 
@@ -538,9 +611,7 @@ pub fn library_delete_playlist(
     playlist_id: String,
 ) -> Result<bool, String> {
     let res = state.storage.delete_playlist(&playlist_id)?;
-    state
-        .cache
-        .set_protected_library_keys(state.storage.protected_library_track_keys());
+    sync_library_membership(&state);
     Ok(res)
 }
 
@@ -550,10 +621,11 @@ pub fn library_add_to_playlist(
     playlist_id: String,
     track: Track,
 ) -> Result<UserPlaylist, String> {
-    let res = state.storage.add_to_playlist(&playlist_id, track)?;
-    state
-        .cache
-        .set_protected_library_keys(state.storage.protected_library_track_keys());
+    let res = state.storage.add_to_playlist(&playlist_id, track.clone())?;
+    sync_library_membership(&state);
+    if state.storage.get_settings().library_download_cache_enabled {
+        let _ = state.cache.promote_from_regular_cache(&track);
+    }
     Ok(res)
 }
 
@@ -567,9 +639,7 @@ pub fn library_remove_from_playlist(
     let res = state
         .storage
         .remove_from_playlist(&playlist_id, &track_id, source.as_deref().unwrap_or(""))?;
-    state
-        .cache
-        .set_protected_library_keys(state.storage.protected_library_track_keys());
+    sync_library_membership(&state);
     Ok(res)
 }
 
@@ -582,10 +652,11 @@ pub fn library_replace_track(
 ) -> Result<LibraryState, String> {
     let res = state
         .storage
-        .replace_library_track(&old_id, &old_source, new_track)?;
-    state
-        .cache
-        .set_protected_library_keys(state.storage.protected_library_track_keys());
+        .replace_library_track(&old_id, &old_source, new_track.clone())?;
+    sync_library_membership(&state);
+    if state.storage.get_settings().library_download_cache_enabled {
+        let _ = state.cache.promote_from_regular_cache(&new_track);
+    }
     Ok(res)
 }
 
@@ -605,6 +676,9 @@ pub fn settings_save(
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
     let saved = state.storage.save_settings(settings)?;
+    if saved.library_download_cache_enabled {
+        let _ = promote_all_library_tracks_from_regular(&state);
+    }
     if saved.cache_max_mb > 0 {
         state
             .cache
@@ -650,9 +724,21 @@ pub async fn track_download(
     stream_url: Option<String>,
     headers: Option<HashMap<String, String>>,
 ) -> Result<DownloadRecord, String> {
-    let q = quality.unwrap_or_else(|| state.storage.get_settings().quality);
+    let settings = state.storage.get_settings();
+    let q = quality.unwrap_or_else(|| settings.quality.clone());
 
-    // Fast path: if already cached on disk at >= requested quality, copy directly without re-downloading!
+    // Fast path: if already in library download cache or regular cache, copy directly without re-downloading!
+    if settings.library_download_cache_enabled {
+        if let Some((cached_path, entry)) = state.cache.lookup_library_audio(&track) {
+            return local_music::copy_cached_to_download(
+                &state.storage,
+                &track,
+                &cached_path,
+                &entry.actual_quality,
+            )
+            .await;
+        }
+    }
     if let Some((cached_path, entry)) = state.cache.lookup_audio(&track, &q) {
         return local_music::copy_cached_to_download(
             &state.storage,
@@ -697,7 +783,31 @@ pub async fn cache_lookup_audio(
     track: Track,
     quality: Option<String>,
 ) -> Result<Option<StreamInfo>, String> {
-    let q = quality.unwrap_or_else(|| state.storage.get_settings().quality);
+    let settings = state.storage.get_settings();
+    let q = quality.unwrap_or_else(|| settings.quality.clone());
+
+    if settings.library_download_cache_enabled {
+        if let Some((path, entry)) = state.cache.lookup_library_audio(&track) {
+            state
+                .cache
+                .set_protected_track(Some(make_track_key(&track)));
+            let local_path = path.to_string_lossy().to_string();
+            let proxy_url = state
+                .audio_proxy
+                .register(local_path.clone(), HashMap::new())
+                .await;
+            return Ok(Some(StreamInfo {
+                url: local_path,
+                proxy_url,
+                quality: entry.actual_quality,
+                source: entry.actual_source,
+                headers: HashMap::new(),
+                cached: true,
+                cache_kind: Some("library".to_string()),
+            }));
+        }
+    }
+
     if let Some((path, entry)) = state.cache.lookup_audio(&track, &q) {
         state
             .cache
@@ -714,6 +824,7 @@ pub async fn cache_lookup_audio(
             source: entry.actual_source,
             headers: HashMap::new(),
             cached: true,
+            cache_kind: Some("regular".to_string()),
         }));
     }
     Ok(None)
@@ -773,20 +884,35 @@ pub async fn cache_prefetch_track(
         });
     }
 
-    if state.cache.has_audio_cached(&track, &q) {
+    let is_lib = settings.library_download_cache_enabled && state.cache.is_library_track(&track);
+    if is_lib && state.cache.has_library_audio(&track) {
+        return Ok(true);
+    }
+    if !is_lib && state.cache.has_audio_cached(&track, &q) {
         return Ok(true);
     }
 
     if let Some(url) = resolved_url.filter(|u| !u.trim().is_empty()) {
-        state.cache.schedule_audio_cache(
-            track.clone(),
-            q.clone(),
-            q,
-            track.source.clone(),
-            url,
-            headers.unwrap_or_default(),
-            settings.cache_max_mb,
-        );
+        if is_lib {
+            state.cache.schedule_library_audio_cache(
+                track.clone(),
+                q.clone(),
+                q,
+                track.source.clone(),
+                url,
+                headers.unwrap_or_default(),
+            );
+        } else {
+            state.cache.schedule_audio_cache(
+                track.clone(),
+                q.clone(),
+                q,
+                track.source.clone(),
+                url,
+                headers.unwrap_or_default(),
+                settings.cache_max_mb,
+            );
+        }
         return Ok(true);
     }
 
@@ -796,14 +922,97 @@ pub async fn cache_prefetch_track(
     let max_mb = settings.cache_max_mb;
     tokio::spawn(async move {
         if let Ok(info) = engine.get_url(&track, &q, &proxy).await {
-            cache.schedule_audio_cache(
+            if is_lib {
+                cache.schedule_library_audio_cache(
+                    track,
+                    q,
+                    info.quality,
+                    info.source,
+                    info.url,
+                    info.headers,
+                );
+            } else {
+                cache.schedule_audio_cache(
+                    track,
+                    q,
+                    info.quality,
+                    info.source,
+                    info.url,
+                    info.headers,
+                    max_mb,
+                );
+            }
+        }
+    });
+
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn cache_library_ensure_track(
+    state: State<'_, AppState>,
+    track: Track,
+    quality: Option<String>,
+    resolved_url: Option<String>,
+    headers: Option<HashMap<String, String>>,
+) -> Result<bool, String> {
+    let settings = state.storage.get_settings();
+    if !settings.library_download_cache_enabled || track.source.eq_ignore_ascii_case("local") {
+        return Ok(false);
+    }
+    if !state.cache.is_library_track(&track) {
+        sync_library_membership(&state);
+        if !state.cache.is_library_track(&track) {
+            return Ok(false);
+        }
+    }
+    if state.cache.has_library_audio(&track) {
+        return Ok(true);
+    }
+    if state.cache.promote_from_regular_cache(&track).is_some() {
+        return Ok(true);
+    }
+
+    let q = quality.unwrap_or_else(|| settings.quality.clone());
+
+    // Also pre-cache lyrics for offline enjoyment
+    if state.cache.lookup_lyric(&track).is_none() {
+        let engine = state.music_engine.clone();
+        let cache = state.cache.clone();
+        let t_lyric = track.clone();
+        tokio::spawn(async move {
+            if let Ok(lyric) = engine.get_lyric(&t_lyric).await {
+                if !lyric.lyric.trim().is_empty() {
+                    let _ = cache.save_lyric(&t_lyric, &lyric);
+                }
+            }
+        });
+    }
+
+    if let Some(url) = resolved_url.filter(|u| !u.trim().is_empty()) {
+        state.cache.schedule_library_audio_cache(
+            track.clone(),
+            q.clone(),
+            q,
+            track.source.clone(),
+            url,
+            headers.unwrap_or_default(),
+        );
+        return Ok(true);
+    }
+
+    let engine = state.music_engine.clone();
+    let proxy = state.audio_proxy.clone();
+    let cache = state.cache.clone();
+    tokio::spawn(async move {
+        if let Ok(info) = engine.get_url(&track, &q, &proxy).await {
+            cache.schedule_library_audio_cache(
                 track,
                 q,
                 info.quality,
                 info.source,
                 info.url,
                 info.headers,
-                max_mb,
             );
         }
     });
@@ -812,11 +1021,50 @@ pub async fn cache_prefetch_track(
 }
 
 #[tauri::command]
+pub fn cache_library_list_entries(state: State<'_, AppState>) -> Result<Vec<CachedAudioEntry>, String> {
+    Ok(state.cache.list_library_audio_entries())
+}
+
+#[tauri::command]
+pub fn cache_library_cached_keys(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    Ok(state.cache.library_cached_track_keys())
+}
+
+#[tauri::command]
+pub fn cache_library_remove_entry(
+    state: State<'_, AppState>,
+    track_key: String,
+) -> Result<CacheStats, String> {
+    state.cache.remove_library_audio_entry(&track_key)?;
+    let settings = state.storage.get_settings();
+    Ok(state.cache.get_stats_full(
+        settings.cache_enabled,
+        settings.cache_max_mb,
+        settings.library_download_cache_enabled,
+    ))
+}
+
+#[tauri::command]
+pub fn cache_library_open_dir(state: State<'_, AppState>) -> Result<(), String> {
+    open_folder_in_os(state.cache.library_download_dir())
+}
+
+#[tauri::command]
+pub fn cache_library_promote_existing(state: State<'_, AppState>) -> Result<usize, String> {
+    if !state.storage.get_settings().library_download_cache_enabled {
+        return Ok(0);
+    }
+    Ok(promote_all_library_tracks_from_regular(&state))
+}
+
+#[tauri::command]
 pub fn cache_get_stats(state: State<'_, AppState>) -> Result<CacheStats, String> {
     let settings = state.storage.get_settings();
-    Ok(state
-        .cache
-        .get_stats(settings.cache_enabled, settings.cache_max_mb))
+    Ok(state.cache.get_stats_full(
+        settings.cache_enabled,
+        settings.cache_max_mb,
+        settings.library_download_cache_enabled,
+    ))
 }
 
 #[tauri::command]
@@ -836,9 +1084,11 @@ pub fn cache_remove_entry(
 ) -> Result<CacheStats, String> {
     state.cache.remove_audio_entry(&cache_key)?;
     let settings = state.storage.get_settings();
-    Ok(state
-        .cache
-        .get_stats(settings.cache_enabled, settings.cache_max_mb))
+    Ok(state.cache.get_stats_full(
+        settings.cache_enabled,
+        settings.cache_max_mb,
+        settings.library_download_cache_enabled,
+    ))
 }
 
 #[tauri::command]
@@ -849,42 +1099,24 @@ pub fn cache_clear(
 ) -> Result<CacheStats, String> {
     let settings = state.storage.get_settings();
     let keep = preserve_library.unwrap_or(settings.protect_favorite_cache);
-    if keep {
+    if scope.trim().eq_ignore_ascii_case("library_downloads") {
+        state.cache.clear_library_downloads()?;
+    } else if keep {
         let protected = state.storage.protected_library_track_keys();
         state.cache.clear_with_protected(&scope, Some(&protected))?;
     } else {
         state.cache.clear(&scope)?;
     }
-    Ok(state
-        .cache
-        .get_stats(settings.cache_enabled, settings.cache_max_mb))
+    Ok(state.cache.get_stats_full(
+        settings.cache_enabled,
+        settings.cache_max_mb,
+        settings.library_download_cache_enabled,
+    ))
 }
 
 #[tauri::command]
 pub fn cache_open_dir(state: State<'_, AppState>) -> Result<(), String> {
-    let dir = state.cache.cache_dir();
-    #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("explorer")
-            .arg(dir)
-            .spawn()
-            .map_err(|e| format!("Failed to open cache folder: {e}"))?;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(dir)
-            .spawn()
-            .map_err(|e| format!("Failed to open cache folder: {e}"))?;
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(dir)
-            .spawn()
-            .map_err(|e| format!("Failed to open cache folder: {e}"))?;
-    }
-    Ok(())
+    open_folder_in_os(state.cache.cache_dir())
 }
 
 /* ---- Application Update Commands ---- */
@@ -921,9 +1153,10 @@ pub fn update_open_url(url: Option<String>) -> Result<(), String> {
 /* ---- Backup, Import/Export & WebDAV Sync Commands ---- */
 
 fn sync_cache_after_restore(state: &State<'_, AppState>, summary: &BackupApplySummary) {
-    state
-        .cache
-        .set_protected_library_keys(state.storage.protected_library_track_keys());
+    sync_library_membership(state);
+    if summary.library.settings.library_download_cache_enabled {
+        let _ = promote_all_library_tracks_from_regular(state);
+    }
     if summary.applied_settings && summary.library.settings.cache_max_mb > 0 {
         state
             .cache

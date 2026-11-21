@@ -35,9 +35,15 @@ fn App() -> impl IntoView {
     let state = PlayerState::provide();
     let _ctx_menu = ContextMenuController::provide();
 
-    // Global keyboard shortcuts (Space, ArrowLeft/Right, Ctrl+ArrowLeft/Right, ArrowUp/Down, M)
+    // 切换页面时清空当前页搜索过滤词，避免跨页残留
+    Effect::new(move |_| {
+        let _ = state.active_page.get();
+        state.page_search_query.set(String::new());
+    });
+
+    // Global keyboard shortcuts (Space, ArrowLeft/Right, Ctrl+ArrowLeft/Right, Alt+ArrowLeft/Right, ArrowUp/Down, M)
     let kb_listener = window_event_listener(leptos::ev::keydown, move |ev: web_sys::KeyboardEvent| {
-        if ev.is_composing() || ev.meta_key() || ev.alt_key() {
+        if ev.is_composing() || ev.meta_key() {
             return;
         }
         if let Some(target) = ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) {
@@ -50,6 +56,21 @@ fn App() -> impl IntoView {
                     return;
                 }
             }
+        }
+
+        if ev.alt_key() {
+            match ev.key().as_str() {
+                "ArrowLeft" => {
+                    ev.prevent_default();
+                    state.go_back();
+                }
+                "ArrowRight" => {
+                    ev.prevent_default();
+                    state.go_forward();
+                }
+                _ => {}
+            }
+            return;
         }
 
         if ev.ctrl_key() {
@@ -324,18 +345,8 @@ fn App() -> impl IntoView {
         <AppShell nav_hidden=Signal::derive(move || state.nav_hidden.get()) class="aria-shell">
             <Toolbar>
                 <ToolbarChrome>
-                    <TrafficLights
-                        maximized=Signal::derive(move || state.maximized.get())
-                        on_close=Callback::new(|_| spawn_local(tauri_bridge::window_close()))
-                        on_minimize=Callback::new(|_| spawn_local(tauri_bridge::window_minimize()))
-                        on_zoom=Callback::new(move |_| {
-                            spawn_local(async move {
-                                if let Some(maxed) = tauri_bridge::window_toggle_maximize().await {
-                                    state.maximized.set(maxed);
-                                }
-                            });
-                        })
-                    />
+                    // 红绿灯已提升至 AppShell 最顶层（.aria-window-lights），此处保留等宽占位维持顶栏横向账本
+                    <div class="aria-lights-spacer" aria-hidden="true"></div>
                     <Capsule size=CapsuleSize::Round class="l-chrome__toggle">
                         <IconButton
                             icon=IconName::PANEL_LEFT
@@ -346,27 +357,57 @@ fn App() -> impl IntoView {
                 </ToolbarChrome>
 
                 <ToolbarLead>
-                    <ToolbarTitle title="Aria" subtitle="Liquid Glass" />
+                    <NavPair
+                        can_back=Signal::derive(move || state.can_go_back())
+                        can_forward=Signal::derive(move || state.can_go_forward())
+                        on_back=Callback::new(move |_| state.go_back())
+                        on_forward=Callback::new(move |_| state.go_forward())
+                    />
                 </ToolbarLead>
 
                 <ToolbarPills>
                     <Capsule size=CapsuleSize::Md>
-                        <div
-                            on:keydown=move |ev: web_sys::KeyboardEvent| {
-                                if ev.key() == "Enter" && !ev.is_composing() {
-                                    state.now_playing_open.set(false);
-                                    state.active_page.set(AppPage::Search);
-                                    state.search_trigger.update(|n| *n += 1);
-                                }
+                        {move || {
+                            let page = state.active_page.get();
+                            let placeholder = match page {
+                                AppPage::Discover => "搜索榜单 / 热门歌单",
+                                AppPage::Search => "聚合搜索歌曲 / 歌手",
+                                AppPage::Favorites => "搜索我的收藏",
+                                AppPage::Playlists => "搜索当前歌单曲目",
+                                AppPage::Local => "搜索本地 / 已下载",
+                                AppPage::Sources => "搜索自定义音源",
+                                AppPage::Settings => "搜索设置项",
+                            };
+                            let is_global_search = page == AppPage::Search;
+                            view! {
+                                <div
+                                    on:keydown=move |ev: web_sys::KeyboardEvent| {
+                                        if ev.key() == "Enter" && !ev.is_composing() && is_global_search {
+                                            state.search_trigger.update(|n| *n += 1);
+                                        }
+                                    }
+                                >
+                                    <SearchField
+                                        value=Signal::derive(move || {
+                                            if is_global_search {
+                                                state.search_query.get()
+                                            } else {
+                                                state.page_search_query.get()
+                                            }
+                                        })
+                                        placeholder=placeholder
+                                        width=182
+                                        on_input=Callback::new(move |v| {
+                                            if is_global_search {
+                                                state.search_query.set(v);
+                                            } else {
+                                                state.page_search_query.set(v);
+                                            }
+                                        })
+                                    />
+                                </div>
                             }
-                        >
-                            <SearchField
-                                value=Signal::derive(move || state.search_query.get())
-                                placeholder="搜索歌曲 / 歌手"
-                                width=172
-                                on_input=Callback::new(move |v| state.search_query.set(v))
-                            />
-                        </div>
+                        }}
                     </Capsule>
 
                     <Capsule size=CapsuleSize::Auto>
@@ -393,25 +434,39 @@ fn App() -> impl IntoView {
             </Toolbar>
 
             <NavColumn>
+                <div class="aria-nav-brand">
+                    {move || {
+                        let ver = state.app_version.get();
+                        let sub = if ver.is_empty() {
+                            "Music Player".to_string()
+                        } else {
+                            format!("v{ver}")
+                        };
+                        view! {
+                            <NavInfo
+                                avatar="favicon.ico"
+                                app_icon=true
+                                title="Aria"
+                                subtitle=sub
+                                on_click=Callback::new(move |_| state.navigate_to(AppPage::Discover))
+                            />
+                        }
+                    }}
+                </div>
+
                 <NavGroup>
                     <NavSection label="在线音乐" />
                     <NavItem
                         icon=IconName::COMPASS
                         label="发现音乐"
                         selected=Signal::derive(move || state.active_page.get() == AppPage::Discover && !state.now_playing_open.get())
-                        on_click=Callback::new(move |_| {
-                            state.now_playing_open.set(false);
-                            state.active_page.set(AppPage::Discover);
-                        })
+                        on_click=Callback::new(move |_| state.navigate_to(AppPage::Discover))
                     />
                     <NavItem
                         icon=IconName::SEARCH
                         label="聚合搜索"
                         selected=Signal::derive(move || state.active_page.get() == AppPage::Search && !state.now_playing_open.get())
-                        on_click=Callback::new(move |_| {
-                            state.now_playing_open.set(false);
-                            state.active_page.set(AppPage::Search);
-                        })
+                        on_click=Callback::new(move |_| state.navigate_to(AppPage::Search))
                     />
                 </NavGroup>
 
@@ -425,10 +480,7 @@ fn App() -> impl IntoView {
                                 label="我的收藏"
                                 count=fav_count
                                 selected=Signal::derive(move || state.active_page.get() == AppPage::Favorites && !state.now_playing_open.get())
-                                on_click=Callback::new(move |_| {
-                                    state.now_playing_open.set(false);
-                                    state.active_page.set(AppPage::Favorites);
-                                })
+                                on_click=Callback::new(move |_| state.navigate_to(AppPage::Favorites))
                             />
                         }
                     }}
@@ -440,10 +492,7 @@ fn App() -> impl IntoView {
                                 label="自建歌单"
                                 count=pl_count
                                 selected=Signal::derive(move || state.active_page.get() == AppPage::Playlists && !state.now_playing_open.get())
-                                on_click=Callback::new(move |_| {
-                                    state.now_playing_open.set(false);
-                                    state.active_page.set(AppPage::Playlists);
-                                })
+                                on_click=Callback::new(move |_| state.navigate_to(AppPage::Playlists))
                             />
                         }
                     }}
@@ -451,10 +500,7 @@ fn App() -> impl IntoView {
                         icon=IconName::HARD_DRIVE
                         label="本地与下载"
                         selected=Signal::derive(move || state.active_page.get() == AppPage::Local && !state.now_playing_open.get())
-                        on_click=Callback::new(move |_| {
-                            state.now_playing_open.set(false);
-                            state.active_page.set(AppPage::Local);
-                        })
+                        on_click=Callback::new(move |_| state.navigate_to(AppPage::Local))
                     />
                 </NavGroup>
 
@@ -464,19 +510,13 @@ fn App() -> impl IntoView {
                         icon=IconName::PUZZLE
                         label="音源管理"
                         selected=Signal::derive(move || state.active_page.get() == AppPage::Sources && !state.now_playing_open.get())
-                        on_click=Callback::new(move |_| {
-                            state.now_playing_open.set(false);
-                            state.active_page.set(AppPage::Sources);
-                        })
+                        on_click=Callback::new(move |_| state.navigate_to(AppPage::Sources))
                     />
                     <NavItem
                         icon=IconName::SETTINGS
                         label="设置"
                         selected=Signal::derive(move || state.active_page.get() == AppPage::Settings && !state.now_playing_open.get())
-                        on_click=Callback::new(move |_| {
-                            state.now_playing_open.set(false);
-                            state.active_page.set(AppPage::Settings);
-                        })
+                        on_click=Callback::new(move |_| state.navigate_to(AppPage::Settings))
                     />
                 </NavGroup>
             </NavColumn>
@@ -494,8 +534,6 @@ fn App() -> impl IntoView {
                     }}
                 </ScrollArea>
                 <div class="c-topveil"></div>
-
-                <NowPlayingView />
 
                 <div
                     class="aria-player-dock"
@@ -567,12 +605,37 @@ fn App() -> impl IntoView {
                             state.now_playing_open.update(|v| *v = !*v);
                         })
                         on_open_quality=Callback::new(move |_| {
-                            state.now_playing_open.set(false);
-                            state.active_page.set(AppPage::Settings);
+                            state.navigate_to(AppPage::Settings);
                         })
                     />
                 </div>
             </Main>
+
+            // 沉浸播放页抽屉（z-index: 60）：拉起时插入在红绿灯次一层
+            <NowPlayingView />
+
+            // 全局唯一窗口红绿灯（z-index: 70）：永远位于顶栏与沉浸播放页最上层
+            <div
+                class="aria-window-lights"
+                data-np-open=move || {
+                    (state.now_playing_open.get()
+                        || state.now_playing_drag_p.get().is_some_and(|p| p > 0.5))
+                        .then_some("1")
+                }
+            >
+                <TrafficLights
+                    maximized=Signal::derive(move || state.maximized.get())
+                    on_close=Callback::new(|_| spawn_local(tauri_bridge::window_close()))
+                    on_minimize=Callback::new(|_| spawn_local(tauri_bridge::window_minimize()))
+                    on_zoom=Callback::new(move |_| {
+                        spawn_local(async move {
+                            if let Some(maxed) = tauri_bridge::window_toggle_maximize().await {
+                                state.maximized.set(maxed);
+                            }
+                        });
+                    })
+                />
+            </div>
 
             <QueueDrawer />
             <EqDialog />

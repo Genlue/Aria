@@ -3,6 +3,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::components::context_menu::ContextMenuController;
+use crate::components::pagination_bar::{page_bounds, ListPaginationBar};
 use crate::state::PlayerState;
 use crate::tauri_bridge;
 use crate::types::{ChartInfo, PlaylistDetail, PlaylistSummary, Track};
@@ -21,6 +22,8 @@ pub fn DiscoverPage() -> impl IntoView {
     let loading_tracks = RwSignal::new(false);
     let source_gen = RwSignal::new(0u64);
     let tracks_gen = RwSignal::new(0u64);
+    let page = RwSignal::new(1u32);
+    let page_size = Signal::derive(move || state.settings.get().effective_page_size());
 
     let load_chart_tracks = move |src: String, cid: String| {
         if cid.is_empty() {
@@ -125,17 +128,59 @@ pub fn DiscoverPage() -> impl IntoView {
         SegmentedOption::new("tx", "QQ音乐"),
     ];
 
+    let filtered_playlists = Signal::derive(move || {
+        let all = playlists.get();
+        let q = state.page_search_query.get().trim().to_lowercase();
+        if q.is_empty() {
+            return all;
+        }
+        all.into_iter()
+            .filter(|pl| {
+                pl.name.to_lowercase().contains(&q) || pl.creator.to_lowercase().contains(&q)
+            })
+            .collect::<Vec<_>>()
+    });
+
     let visible_tracks = Signal::derive(move || {
-        if let Some(detail) = active_playlist.get() {
+        let raw = if let Some(detail) = active_playlist.get() {
             detail.tracks
         } else {
             chart_tracks.get()
+        };
+        let q = state.page_search_query.get().trim().to_lowercase();
+        if q.is_empty() {
+            return raw;
         }
+        raw.into_iter()
+            .filter(|t| {
+                t.name.to_lowercase().contains(&q)
+                    || t.artist.to_lowercase().contains(&q)
+                    || t.album.to_lowercase().contains(&q)
+            })
+            .collect()
     });
 
+    Effect::new(move |_| {
+        let _ = source.get();
+        let _ = selected_chart_id.get();
+        let _ = active_playlist.with(|p| p.as_ref().map(|d| d.summary.id.clone()));
+        let _ = state.page_search_query.get();
+        page.set(1);
+    });
+
+    let total_items = Signal::derive(move || visible_tracks.with(|l| l.len()));
+
     let track_items = Signal::derive(move || {
-        let list = visible_tracks.get();
-        state.to_track_items(&list)
+        let ps = page_size.get();
+        let cur_p = page.get();
+        visible_tracks.with(|list| {
+            let (start, end, _, _) = page_bounds(list.len(), cur_p, ps);
+            if start >= end {
+                Vec::new()
+            } else {
+                state.to_track_items_offset(&list[start..end], start)
+            }
+        })
     });
 
     let find_track = move |key: &str| -> Option<Track> {
@@ -226,18 +271,19 @@ pub fn DiscoverPage() -> impl IntoView {
                                         <span class="aria-muted">"正在获取热门歌单..."</span>
                                     </Cluster>
                                 }.into_any()
-                            } else if playlists.with(|p| p.is_empty()) {
+                            } else if filtered_playlists.with(|p| p.is_empty()) {
+                                let has_query = !state.page_search_query.get().trim().is_empty();
                                 view! {
                                     <Empty
                                         icon=media_icons::MUSIC
-                                        title="暂无歌单数据"
-                                        desc="请尝试切换音源平台"
+                                        title=if has_query { "没有匹配的热门歌单" } else { "暂无歌单数据" }
+                                        desc=if has_query { "可清空右上角搜索关键词查看全部歌单" } else { "请尝试切换音源平台" }
                                     />
                                 }.into_any()
                             } else {
                                 view! {
                                     <div class="aria-media-grid">
-                                        {playlists.get().into_iter().map(|pl| {
+                                        {filtered_playlists.get().into_iter().map(|pl| {
                                             let src = pl.source.clone();
                                             let pid = pl.id.clone();
                                             let src2 = pl.source.clone();
@@ -347,6 +393,12 @@ pub fn DiscoverPage() -> impl IntoView {
                                     }
                                 })
                                 empty_text="该榜单暂无曲目"
+                            />
+                            <ListPaginationBar
+                                page=page
+                                total_items=total_items
+                                page_size=page_size
+                                scroll_top=true
                             />
                         </Show>
                     </Pad>

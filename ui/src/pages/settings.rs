@@ -3,6 +3,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen_futures::JsFuture;
 
+use crate::components::pagination_bar::{page_bounds, ListPaginationBar};
 use crate::state::{normalize_accent_static, PlayerState, ACCENT_PRESETS};
 use crate::tauri_bridge;
 use crate::types::{
@@ -225,6 +226,26 @@ impl BackupTabSignals {
     }
 }
 
+const SETTINGS_SEARCH_INDEX: &[(&str, &str, &str, &str)] = &[
+    ("general", "常规与音频", "首选音质", "在线播放与下载默认音质 128k 320k flac 无损"),
+    ("general", "常规与音频", "默认搜索音源", "聚合搜索 网易云 酷我 酷狗 QQ音乐 平台"),
+    ("general", "常规与音频", "列表分页每页曲目数", "分页 每页 曲目 数量 收藏 歌单 防卡顿 50"),
+    ("general", "常规与音频", "下载目录", "下载路径 本地目录 保存路径"),
+    ("storage", "缓存与存储", "收藏与歌单下载缓存", "独立下载缓存 无上限 歌曲文件 免解析 取消收藏自动清理"),
+    ("storage", "缓存与存储", "自动缓存听过的歌曲", "普通缓存 音频缓存 自动缓存 瞬时起播"),
+    ("storage", "缓存与存储", "预缓存队列下一首", "预缓存 切歌零等待 队列下一首"),
+    ("storage", "缓存与存储", "清理与淘汰时保留收藏/歌单", "缓存保护 LRU 淘汰 保留收藏"),
+    ("storage", "缓存与存储", "音频缓存容量上限", "普通缓存上限 MB GB 不限制 LRU"),
+    ("storage", "缓存与存储", "空间占用与清理", "音频缓存 歌词缓存 接口缓存 最近播放 清理 打开缓存目录"),
+    ("appearance", "外观与歌词", "主题外观与强调色", "浅色 深色 跟随系统 强调色 侧边栏背景"),
+    ("appearance", "外观与歌词", "沉浸播放动态背景", "流体弥散 极光潮汐 星云旋涡 声波律动 棱镜折光 动效"),
+    ("appearance", "外观与歌词", "歌词显示与排版", "双语翻译 字号 行间距 景深 模糊 对齐方式"),
+    ("backup", "备份与云同步", "本地备份与恢复", "导出 导入 JSON 歌单 收藏 音源 配置"),
+    ("backup", "备份与云同步", "WebDAV 云端同步", "坚果云 WebDAV 上传 拉取 同步 密码"),
+    ("about", "快捷键与关于", "全局快捷键", "空格 方向键 静音 上一曲 下一曲 音量"),
+    ("about", "快捷键与关于", "检查更新与版本", "软件更新 版本号 GitHub Release"),
+];
+
 #[component]
 pub fn SettingsPage() -> impl IntoView {
     let state = PlayerState::use_state();
@@ -232,8 +253,12 @@ pub fn SettingsPage() -> impl IntoView {
     let dl_dir = RwSignal::new(state.settings.get_untracked().download_dir);
     let busy_clearing = RwSignal::new(false);
     let cache_dialog_open = RwSignal::new(false);
+    let cache_dialog_tab = RwSignal::new("regular".to_string());
     let cached_entries = RwSignal::new(Vec::<CachedAudioEntry>::new());
+    let lib_cached_entries = RwSignal::new(Vec::<CachedAudioEntry>::new());
     let cache_filter = RwSignal::new(String::new());
+    let cache_page = RwSignal::new(1u32);
+    let page_size = Signal::derive(move || state.settings.get().effective_page_size());
     let loading_entries = RwSignal::new(false);
     let backup = BackupTabSignals::new(state);
     let webdav_hydrated = RwSignal::new(!state.settings.get_untracked().webdav_username.is_empty());
@@ -276,13 +301,20 @@ pub fn SettingsPage() -> impl IntoView {
             if let Ok(list) = tauri_bridge::cache_list_entries().await {
                 cached_entries.set(list);
             }
+            if let Ok(lib_list) = tauri_bridge::cache_library_list_entries().await {
+                lib_cached_entries.set(lib_list);
+            }
             loading_entries.set(false);
         });
     };
 
     let filtered_entries = Signal::derive(move || {
         let q = cache_filter.get().trim().to_ascii_lowercase();
-        let all = cached_entries.get();
+        let all = if cache_dialog_tab.get() == "library" {
+            lib_cached_entries.get()
+        } else {
+            cached_entries.get()
+        };
         if q.is_empty() {
             return all;
         }
@@ -291,9 +323,18 @@ pub fn SettingsPage() -> impl IntoView {
                 e.track.name.to_ascii_lowercase().contains(&q)
                     || e.track.artist.to_ascii_lowercase().contains(&q)
                     || e.track.album.to_ascii_lowercase().contains(&q)
+                    || e.file_name.to_ascii_lowercase().contains(&q)
             })
             .collect()
     });
+
+    Effect::new(move |_| {
+        let _ = cache_dialog_tab.get();
+        let _ = cache_filter.get();
+        cache_page.set(1);
+    });
+
+    let cache_total_items = Signal::derive(move || filtered_entries.with(|v| v.len()));
 
     let tabs = vec![
         TabItem::new("general", "常规与音频").icon(IconName::SLIDERS),
@@ -315,6 +356,68 @@ pub fn SettingsPage() -> impl IntoView {
                     />
                 </div>
 
+                {move || {
+                    let q = state.page_search_query.get();
+                    let trimmed = q.trim().to_lowercase();
+                    if trimmed.is_empty() {
+                        return None;
+                    }
+                    let matches: Vec<_> = SETTINGS_SEARCH_INDEX
+                        .iter()
+                        .filter(|(_, cat, title, kw)| {
+                            cat.to_lowercase().contains(&trimmed)
+                                || title.to_lowercase().contains(&trimmed)
+                                || kw.to_lowercase().contains(&trimmed)
+                        })
+                        .copied()
+                        .collect();
+                    let match_count = matches.len();
+                    let badge_label = format!("设置搜索「{}」：{match_count} 项匹配", q.trim());
+                    Some(view! {
+                        <Card>
+                            <Pad>
+                                <Stack>
+                                    <Cluster between=true>
+                                        <Badge
+                                            label=badge_label
+                                            variant=BadgeVariant::Accent
+                                        />
+                                        <Chip
+                                            label="清除搜索"
+                                            icon=IconName::X
+                                            size=Size::Sm
+                                            on_click=Callback::new(move |_| state.page_search_query.set(String::new()))
+                                        />
+                                    </Cluster>
+                                    {if matches.is_empty() {
+                                        view! {
+                                            <div class="aria-muted">"未找到匹配的设置项，可尝试搜索「缓存」「音质」「歌词」「WebDAV」等关键词"</div>
+                                        }.into_any()
+                                    } else {
+                                        view! {
+                                            <div class="aria-chips">
+                                                {matches.into_iter().map(|(tab_id, cat, title, _)| {
+                                                    let tid = tab_id.to_string();
+                                                    view! {
+                                                        <Chip
+                                                            label=format!("{cat} · {title}")
+                                                            size=Size::Sm
+                                                            selected=active_tab.get() == tab_id
+                                                            on_click=Callback::new(move |_| {
+                                                                active_tab.set(tid.clone());
+                                                            })
+                                                        />
+                                                    }
+                                                }).collect_view()}
+                                            </div>
+                                        }.into_any()
+                                    }}
+                                </Stack>
+                            </Pad>
+                        </Card>
+                    })
+                }}
+
                 <Show when=move || active_tab.get() == "general">
                     <GeneralSettingsTab state=state dl_dir=dl_dir />
                 </Show>
@@ -325,7 +428,9 @@ pub fn SettingsPage() -> impl IntoView {
                         busy_clearing=busy_clearing
                         cache_dialog_open=cache_dialog_open
                         cached_entries=cached_entries
-                        on_open_cache_dialog=Callback::new(move |_| {
+                        lib_cached_entries=lib_cached_entries
+                        on_open_cache_dialog=Callback::new(move |tab_name: String| {
+                            cache_dialog_tab.set(tab_name);
                             cache_dialog_open.set(true);
                             load_cached_entries();
                         })
@@ -352,17 +457,27 @@ pub fn SettingsPage() -> impl IntoView {
         <Dialog
             open=Signal::derive(move || cache_dialog_open.get())
             title="已缓存歌曲管理"
-            description="听过的歌曲已自动缓存在本地，可直接离线播放或单独清理"
-            width=600
+            description="管理「收藏/歌单下载缓存（独立歌曲文件、无上限）」与「普通音频缓存」"
+            width=620
             dismissible=true
             on_close=Callback::new(move |_| cache_dialog_open.set(false))
         >
             <Stack>
+                <Tabs
+                    tabs=vec![
+                        TabItem::new("library", "收藏/歌单下载缓存"),
+                        TabItem::new("regular", "普通音频缓存"),
+                    ]
+                    value=Signal::derive(move || cache_dialog_tab.get())
+                    label="缓存类型"
+                    on_change=Callback::new(move |t| cache_dialog_tab.set(t))
+                />
+
                 <Cluster>
                     <Fill>
                         <Field
                             value=cache_filter
-                            placeholder="筛选歌名、歌手或专辑..."
+                            placeholder="筛选歌名、歌手、专辑或文件名..."
                             icon=IconName::SEARCH
                             label="筛选已缓存歌曲"
                             on_input=Callback::new(move |v| cache_filter.set(v))
@@ -388,6 +503,7 @@ pub fn SettingsPage() -> impl IntoView {
 
                 <div class="aria-cache-list">
                     {move || {
+                        let is_lib_tab = cache_dialog_tab.get() == "library";
                         if loading_entries.get() {
                             view! {
                                 <Center>
@@ -403,25 +519,43 @@ pub fn SettingsPage() -> impl IntoView {
                                 view! {
                                     <Empty
                                         icon=IconName::HARD_DRIVE
-                                        title="暂无已缓存歌曲"
-                                        desc="播放任意在线歌曲后将自动出现在这里"
+                                        title=if is_lib_tab { "暂无下载缓存曲目" } else { "暂无普通缓存曲目" }
+                                        desc=if is_lib_tab {
+                                            "收藏歌曲或加入歌单后，将自动以独立歌曲文件缓存在此"
+                                        } else {
+                                            "播放任意在线歌曲后将自动出现在这里"
+                                        }
                                     />
                                 }.into_any()
                             } else {
+                                let ps = page_size.get();
+                                let (start, end, _, _) = page_bounds(list.len(), cache_page.get(), ps);
+                                let slice: Vec<_> = list[start..end].to_vec();
                                 view! {
                                     <div class="l-stack l-stack--2">
-                                        {list.into_iter().map(|entry| {
+                                        {slice.into_iter().map(|entry| {
                                             let track_for_play = entry.track.clone();
                                             let key_for_del = entry.cache_key.clone();
                                             let track_key_for_del = entry.track_key.clone();
-                                            let meta_text = format!(
-                                                "{} · {} · {} · {} · 已播 {} 次",
-                                                entry.track.artist,
-                                                source_label(&entry.track.source),
-                                                entry.actual_quality.to_ascii_uppercase(),
-                                                format_bytes(entry.size_bytes),
-                                                entry.play_count
-                                            );
+                                            let meta_text = if is_lib_tab {
+                                                format!(
+                                                    "{} · {} · {} · {} · {}",
+                                                    entry.track.artist,
+                                                    source_label(&entry.track.source),
+                                                    entry.actual_quality.to_ascii_uppercase(),
+                                                    format_bytes(entry.size_bytes),
+                                                    entry.file_name
+                                                )
+                                            } else {
+                                                format!(
+                                                    "{} · {} · {} · {} · 已播 {} 次",
+                                                    entry.track.artist,
+                                                    source_label(&entry.track.source),
+                                                    entry.actual_quality.to_ascii_uppercase(),
+                                                    format_bytes(entry.size_bytes),
+                                                    entry.play_count
+                                                )
+                                            };
                                             view! {
                                                 <div class="aria-queue-item">
                                                     <CoverArt
@@ -450,15 +584,31 @@ pub fn SettingsPage() -> impl IntoView {
                                                                 let ck = key_for_del.clone();
                                                                 let tk = track_key_for_del.clone();
                                                                 spawn_local(async move {
-                                                                    match tauri_bridge::cache_remove_entry(&ck).await {
-                                                                        Ok(stats) => {
-                                                                            state.cache_stats.set(stats);
-                                                                            cached_entries.update(|all| all.retain(|x| x.cache_key != ck));
-                                                                            state.cached_keys.update(|k| { k.remove(&tk); });
-                                                                            toast("已删除该曲目缓存");
+                                                                    if is_lib_tab {
+                                                                        match tauri_bridge::cache_library_remove_entry(&tk).await {
+                                                                            Ok(stats) => {
+                                                                                state.cache_stats.set(stats);
+                                                                                lib_cached_entries.update(|all| all.retain(|x| x.track_key != tk));
+                                                                                state.library_cached_keys.update(|k| { k.remove(&tk); });
+                                                                                state.refresh_cache_stats();
+                                                                                toast("已删除该曲目下载缓存");
+                                                                            }
+                                                                            Err(e) => {
+                                                                                toast_with(format!("删除失败：{e}"), Tone::Danger, None);
+                                                                            }
                                                                         }
-                                                                        Err(e) => {
-                                                                            toast_with(format!("删除失败：{e}"), Tone::Danger, None);
+                                                                    } else {
+                                                                        match tauri_bridge::cache_remove_entry(&ck).await {
+                                                                            Ok(stats) => {
+                                                                                state.cache_stats.set(stats);
+                                                                                cached_entries.update(|all| all.retain(|x| x.cache_key != ck));
+                                                                                state.cached_keys.update(|k| { k.remove(&tk); });
+                                                                                state.refresh_cache_stats();
+                                                                                toast("已删除该曲目缓存");
+                                                                            }
+                                                                            Err(e) => {
+                                                                                toast_with(format!("删除失败：{e}"), Tone::Danger, None);
+                                                                            }
                                                                         }
                                                                     }
                                                                 });
@@ -474,6 +624,12 @@ pub fn SettingsPage() -> impl IntoView {
                         }
                     }}
                 </div>
+
+                <ListPaginationBar
+                    page=cache_page
+                    total_items=cache_total_items
+                    page_size=page_size
+                />
 
                 <div class="c-dialog__actions">
                     <Button
@@ -534,6 +690,52 @@ fn GeneralSettingsTab(state: PlayerState, dl_dir: RwSignal<String>) -> impl Into
                         })
                     />
                 </Row>
+                <Row
+                    label="列表每页显示曲目数"
+                    hint="控制我的收藏、自建歌单、本地与下载、发现歌单、播放队列等列表的分页大小（默认 50 曲，范围 10–500）"
+                >
+                    <Cluster>
+                        <div class="aria-chips">
+                            {[20u32, 50, 100, 200].into_iter().map(|preset| {
+                                view! {
+                                    {move || {
+                                        let cur = state.settings.get().effective_page_size() as u32;
+                                        view! {
+                                            <Chip
+                                                label=format!("{preset}")
+                                                size=Size::Sm
+                                                selected=cur == preset
+                                                on_click=Callback::new(move |_| {
+                                                    let mut next = state.settings.get_untracked();
+                                                    next.page_size = preset;
+                                                    state.apply_settings(next);
+                                                    toast(format!("列表分页已调整为每页 {preset} 曲"));
+                                                })
+                                            />
+                                        }
+                                    }}
+                                }
+                            }).collect_view()}
+                        </div>
+                        <NumberField
+                            value=Signal::derive(move || state.settings.get().effective_page_size() as f64)
+                            min=10.0
+                            max=500.0
+                            step=1.0
+                            label="列表每页曲目数"
+                            on_change=Callback::new(move |val: f64| {
+                                let clamped = (val.round() as i64).clamp(10, 500) as u32;
+                                let mut next = state.settings.get_untracked();
+                                if next.page_size != clamped {
+                                    next.page_size = clamped;
+                                    state.apply_settings(next);
+                                    toast(format!("列表分页已调整为每页 {clamped} 曲"));
+                                }
+                            })
+                        />
+                        <span class="aria-muted">"曲 / 页"</span>
+                    </Cluster>
+                </Row>
             </Card>
 
             <SectionTitle>"下载路径"</SectionTitle>
@@ -579,7 +781,8 @@ fn StorageSettingsTab(
     busy_clearing: RwSignal<bool>,
     cache_dialog_open: RwSignal<bool>,
     cached_entries: RwSignal<Vec<CachedAudioEntry>>,
-    on_open_cache_dialog: Callback<()>,
+    lib_cached_entries: RwSignal<Vec<CachedAudioEntry>>,
+    on_open_cache_dialog: Callback<String>,
     on_refresh_cache_dialog: Callback<()>,
 ) -> impl IntoView {
     let cache_limit_opts = vec![
@@ -602,25 +805,30 @@ fn StorageSettingsTab(
                 Ok(stats) => {
                     let kept_audio = stats.audio_count;
                     state.cache_stats.set(stats);
-                    if scope == "audio" || scope == "all" {
-                        if kept_audio == 0 {
-                            state.cached_keys.update(|k| k.clear());
-                            cached_entries.set(Vec::new());
-                        } else {
+                    if scope == "library_downloads" {
+                        lib_cached_entries.set(Vec::new());
+                        state.library_cached_keys.update(|k| k.clear());
+                        state.refresh_cache_stats();
+                        toast_with(ok_msg, Tone::Success, None);
+                    } else {
+                        if scope == "audio" || scope == "all" {
+                            if kept_audio == 0 {
+                                cached_entries.set(Vec::new());
+                            }
                             state.refresh_cache_stats();
                             if cache_dialog_open.get_untracked() {
                                 on_refresh_cache_dialog.run(());
                             }
                         }
-                    }
-                    if protect && (scope == "audio" || scope == "all") && kept_audio > 0 {
-                        toast_with(
-                            format!("{ok_msg}（已保留 {kept_audio} 首收藏/歌单缓存）"),
-                            Tone::Success,
-                            None,
-                        );
-                    } else {
-                        toast_with(ok_msg, Tone::Success, None);
+                        if protect && (scope == "audio" || scope == "all") && kept_audio > 0 {
+                            toast_with(
+                                format!("{ok_msg}（已保留 {kept_audio} 首收藏/歌单普通缓存）"),
+                                Tone::Success,
+                                None,
+                            );
+                        } else {
+                            toast_with(ok_msg, Tone::Success, None);
+                        }
                     }
                 }
                 Err(e) => {
@@ -633,11 +841,109 @@ fn StorageSettingsTab(
 
     view! {
         <Stack>
-            <SectionTitle>"缓存策略"</SectionTitle>
+            <SectionTitle>"收藏与歌单下载缓存（独立无上限）"</SectionTitle>
+            <Card>
+                <Row
+                    label="开启收藏/歌单下载缓存"
+                    hint="收藏或加入歌单的歌曲以独立歌曲文件缓存在本地，无容量上限、不自动清理，播放时直接调用文件免解析；仅在取消收藏且不在任何歌单时自动删除"
+                >
+                    <Switch
+                        checked=Signal::derive(move || state.settings.get().library_download_cache_enabled)
+                        label="开启收藏/歌单下载缓存"
+                        on_change=Callback::new(move |v| {
+                            let mut next = state.settings.get_untracked();
+                            next.library_download_cache_enabled = v;
+                            state.apply_settings(next);
+                            state.refresh_cache_stats();
+                            toast(if v {
+                                "已开启收藏/歌单下载缓存"
+                            } else {
+                                "已关闭收藏/歌单下载缓存"
+                            });
+                        })
+                    />
+                </Row>
+                <Row
+                    label="下载缓存歌曲文件"
+                    hint="独立于普通音频缓存，不受缓存容量上限与一键清理影响"
+                >
+                    <Cluster>
+                        {move || {
+                            let s = state.cache_stats.get();
+                            view! {
+                                <Badge
+                                    label=format!("{} 首 · {}（无上限）", s.library_download_count, format_bytes(s.library_download_bytes))
+                                    variant=BadgeVariant::Accent
+                                />
+                            }
+                        }}
+                        {move || {
+                            let syncing = state.syncing_library_cache.get();
+                            let enabled = state.settings.get().library_download_cache_enabled;
+                            view! {
+                                <Button
+                                    label=if syncing { "同步中..." } else { "同步未缓存" }
+                                    icon=IconName::DOWNLOAD
+                                    variant=ButtonVariant::Tonal
+                                    size=Size::Sm
+                                    disabled=syncing || !enabled
+                                    on_click=Callback::new(move |_| state.sync_all_library_download_cache())
+                                />
+                            }
+                        }}
+                        <Button
+                            label="管理"
+                            icon=IconName::LIST
+                            variant=ButtonVariant::Secondary
+                            size=Size::Sm
+                            on_click=Callback::new(move |_| on_open_cache_dialog.run("library".to_string()))
+                        />
+                        <Button
+                            label="打开目录"
+                            icon=IconName::FOLDER_OPEN
+                            variant=ButtonVariant::Secondary
+                            size=Size::Sm
+                            on_click=Callback::new(move |_| {
+                                spawn_local(async move {
+                                    if let Err(e) = tauri_bridge::cache_library_open_dir().await {
+                                        toast_with(format!("无法打开目录：{e}"), Tone::Warning, None);
+                                    }
+                                });
+                            })
+                        />
+                    </Cluster>
+                </Row>
+                {move || {
+                    let dir = state.cache_stats.get().library_download_dir;
+                    (!dir.is_empty()).then(|| view! {
+                        <Pad>
+                            <Cluster between=true>
+                                <div class="aria-muted aria-cache-dir" title=dir.clone()>
+                                    {format!("歌曲文件目录：{dir}")}
+                                </div>
+                                <Button
+                                    label="手动清空下载缓存"
+                                    variant=ButtonVariant::Plain
+                                    size=Size::Sm
+                                    disabled=Signal::derive(move || {
+                                        busy_clearing.get()
+                                            || state.cache_stats.with(|s| s.library_download_count == 0)
+                                    })
+                                    on_click=Callback::new(move |_| {
+                                        run_clear("library_downloads", "已手动清空收藏/歌单下载缓存");
+                                    })
+                                />
+                            </Cluster>
+                        </Pad>
+                    })
+                }}
+            </Card>
+
+            <SectionTitle>"普通缓存策略"</SectionTitle>
             <Card>
                 <Row
                     label="自动缓存听过的歌曲"
-                    hint="播放过的歌曲与歌词自动保存到本地，再次播放免重新解析、瞬时起播"
+                    hint="普通在线试听的歌曲与歌词自动保存到本地缓存，再次播放免重新解析、瞬时起播"
                 >
                     <Switch
                         checked=Signal::derive(move || state.settings.get().cache_enabled)
@@ -667,7 +973,7 @@ fn StorageSettingsTab(
                 </Row>
                 <Row
                     label="清理与淘汰时保留收藏/歌单"
-                    hint="开启后，清理音频缓存或触发容量淘汰时优先保护「我喜欢的音乐」和自建歌单中的本地缓存"
+                    hint="开启后，清理普通音频缓存或触发容量淘汰时优先保护「我喜欢的音乐」和自建歌单的普通缓存"
                 >
                     <Switch
                         checked=Signal::derive(move || state.settings.get().protect_favorite_cache)
@@ -685,13 +991,13 @@ fn StorageSettingsTab(
                     />
                 </Row>
                 <Row
-                    label="音频缓存容量上限"
-                    hint="超出上限时自动按最近最少播放 (LRU) 策略淘汰旧缓存"
+                    label="普通音频缓存容量上限"
+                    hint="超出上限时仅按最近最少播放 (LRU) 淘汰普通缓存，不影响收藏/歌单下载缓存"
                 >
                     <Select
                         options=cache_limit_opts
                         value=Signal::derive(move || state.settings.get().cache_max_mb.to_string())
-                        label="音频缓存容量上限"
+                        label="普通音频缓存容量上限"
                         width=210
                         on_change=Callback::new(move |val: String| {
                             if let Ok(mb) = val.parse::<u64>() {
@@ -706,7 +1012,7 @@ fn StorageSettingsTab(
                 </Row>
             </Card>
 
-            <SectionTitle>"空间占用与清理"</SectionTitle>
+            <SectionTitle>"普通缓存占用与清理"</SectionTitle>
             <Card>
                 <Pad>
                     <Stack>
@@ -728,7 +1034,7 @@ fn StorageSettingsTab(
                                     <Cluster between=true>
                                         <Cluster>
                                             <Icon name=IconName::HARD_DRIVE size=16 />
-                                            <strong>"当前缓存总占用"</strong>
+                                            <strong>"当前普通缓存占用"</strong>
                                         </Cluster>
                                         <span class="aria-mono">{cap_label}</span>
                                     </Cluster>
@@ -736,12 +1042,12 @@ fn StorageSettingsTab(
                                         <Progress
                                             value=pct
                                             max=100.0
-                                            label="缓存空间占用"
+                                            label="普通缓存空间占用"
                                         />
                                     })}
                                     {(!stats.cache_dir.is_empty()).then(|| view! {
                                         <div class="aria-muted aria-cache-dir" title=stats.cache_dir.clone()>
-                                            {format!("缓存路径：{}", stats.cache_dir)}
+                                            {format!("普通缓存路径：{}", stats.cache_dir)}
                                         </div>
                                     })}
                                 </div>
@@ -751,8 +1057,8 @@ fn StorageSettingsTab(
                 </Pad>
 
                 <Row
-                    label="音频缓存"
-                    hint="包含内置音源与 LX 自定义音源自动缓存的音频文件"
+                    label="普通音频缓存"
+                    hint="包含普通试听自动缓存的音频文件（受容量上限限制）"
                 >
                     <Cluster>
                         {move || {
@@ -769,7 +1075,7 @@ fn StorageSettingsTab(
                             icon=IconName::LIST
                             variant=ButtonVariant::Secondary
                             size=Size::Sm
-                            on_click=Callback::new(move |_| on_open_cache_dialog.run(()))
+                            on_click=Callback::new(move |_| on_open_cache_dialog.run("regular".to_string()))
                         />
                         <Button
                             label="清理"
@@ -778,7 +1084,7 @@ fn StorageSettingsTab(
                             disabled=Signal::derive(move || {
                                 busy_clearing.get() || state.cache_stats.with(|s| s.audio_count == 0)
                             })
-                            on_click=Callback::new(move |_| run_clear("audio", "已清理音频缓存"))
+                            on_click=Callback::new(move |_| run_clear("audio", "已清理普通音频缓存"))
                         />
                     </Cluster>
                 </Row>

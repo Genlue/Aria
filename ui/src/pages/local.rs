@@ -3,6 +3,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::components::context_menu::ContextMenuController;
+use crate::components::pagination_bar::{page_bounds, ListPaginationBar};
 use crate::state::PlayerState;
 use crate::tauri_bridge;
 use crate::types::{DownloadRecord, Track};
@@ -16,6 +17,8 @@ pub fn LocalPage() -> impl IntoView {
     let local_tracks = RwSignal::new(Vec::<Track>::new());
     let downloads = RwSignal::new(Vec::<DownloadRecord>::new());
     let scanning = RwSignal::new(false);
+    let page = RwSignal::new(1u32);
+    let page_size = Signal::derive(move || state.settings.get().effective_page_size());
 
     Effect::new(move |_| {
         spawn_local(async move {
@@ -76,16 +79,44 @@ pub fn LocalPage() -> impl IntoView {
     });
 
     let displayed = Signal::derive(move || {
-        if tab.get() == "downloads" {
+        let raw = if tab.get() == "downloads" {
             dl_tracks.get()
         } else {
             local_tracks.get()
+        };
+        let q = state.page_search_query.get().trim().to_lowercase();
+        if q.is_empty() {
+            return raw;
         }
+        raw.into_iter()
+            .filter(|t| {
+                t.name.to_lowercase().contains(&q)
+                    || t.artist.to_lowercase().contains(&q)
+                    || t.album.to_lowercase().contains(&q)
+                    || t.id.to_lowercase().contains(&q)
+            })
+            .collect()
     });
 
+    Effect::new(move |_| {
+        let _ = tab.get();
+        let _ = state.page_search_query.get();
+        page.set(1);
+    });
+
+    let total_items = Signal::derive(move || displayed.with(|l| l.len()));
+
     let items = Signal::derive(move || {
-        let list = displayed.get();
-        state.to_track_items(&list)
+        let ps = page_size.get();
+        let cur_p = page.get();
+        displayed.with(|list| {
+            let (start, end, _, _) = page_bounds(list.len(), cur_p, ps);
+            if start >= end {
+                Vec::new()
+            } else {
+                state.to_track_items_offset(&list[start..end], start)
+            }
+        })
     });
 
     let find_track = move |key: &str| -> Option<Track> {
@@ -214,6 +245,12 @@ pub fn LocalPage() -> impl IntoView {
                                 }
                             })
                             empty_text="暂无本地或已下载曲目"
+                        />
+                        <ListPaginationBar
+                            page=page
+                            total_items=total_items
+                            page_size=page_size
+                            scroll_top=true
                         />
                     </Pad>
                 </Card>

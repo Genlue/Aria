@@ -134,13 +134,25 @@ try {
         Write-Host "[Step 3/4] Skipping Git commit/push (-SkipGit)" -ForegroundColor Yellow
     }
 
-    # 4. Publish GitHub Release with Setup installer
+    # 4. Publish GitHub Release with Setup installer and core assets
     if (-not $SkipGitHubRelease) {
         Write-Host "[Step 4/4] Publishing GitHub Release v$NewVersion..." -ForegroundColor Cyan
         $ReleaseNotes = if (-not [string]::IsNullOrWhiteSpace($Notes)) {
             $Notes
         } else {
-            "Aria v$NewVersion Windows Setup 安装包发布。"
+            "Aria v$NewVersion Windows Release（含 NSIS 安装包、便携主程序、CLI 工具与接入指南）。"
+        }
+
+        $Assets = [System.Collections.Generic.List[string]]::new()
+        $Assets.Add($SetupFile.FullName)
+        foreach ($extraAsset in @(
+            (Join-Path $RootDir "dist\Aria.exe"),
+            (Join-Path $RootDir "dist\aria-cli.exe"),
+            (Join-Path $RootDir "docs\ARIA_CLI_SKILL.md")
+        )) {
+            if (Test-Path $extraAsset) {
+                $Assets.Add($extraAsset)
+            }
         }
 
         # Check if release tag already exists (temporarily relax ErrorActionPreference for native stderr in PS 5.1)
@@ -151,12 +163,12 @@ try {
         $ErrorActionPreference = $prevEap
 
         if ($releaseExists) {
-            gh release upload "v$NewVersion" $SetupFile.FullName --clobber
+            gh release upload "v$NewVersion" @Assets --clobber
             if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
             gh release edit "v$NewVersion" --title "Aria v$NewVersion" --notes $ReleaseNotes
             if ($LASTEXITCODE -ne 0) { throw "gh release edit failed" }
         } else {
-            gh release create "v$NewVersion" $SetupFile.FullName `
+            gh release create "v$NewVersion" @Assets `
                 --title "Aria v$NewVersion" `
                 --notes $ReleaseNotes
             if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }

@@ -1,12 +1,10 @@
 use glass_design::prelude::*;
 use leptos::html;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
 use crate::state::PlayerState;
-use crate::tauri_bridge;
 use crate::types::{
     default_lyric_active_scale, default_lyric_align, default_lyric_blur_strength,
     default_lyric_dim_strength, default_lyric_font_size, default_lyric_line_gap,
@@ -564,24 +562,13 @@ pub fn NowPlayingView() -> impl IntoView {
                     <div class="aria-np-bg__scrim"></div>
                 </div>
 
-                // 悬浮顶栏：保留窗口红绿灯与拖拽区，中央抓握条支持下拉拖拽收起，右侧收拢为一枚液态玻璃胶囊
+                // 悬浮顶栏：左侧留出全局顶层红绿灯占位与收起胶囊，中央抓握条支持下拉拖拽收起，右侧收拢为一枚液态玻璃胶囊
                 <header
                     class="aria-np-topbar"
                     data-tauri-drag-region=move || is_open.get().then_some("deep")
                 >
                     <div class="aria-np-topbar__left" data-no-drag="true">
-                        <TrafficLights
-                            maximized=Signal::derive(move || state.maximized.get())
-                            on_close=Callback::new(|_| spawn_local(tauri_bridge::window_close()))
-                            on_minimize=Callback::new(|_| spawn_local(tauri_bridge::window_minimize()))
-                            on_zoom=Callback::new(move |_| {
-                                spawn_local(async move {
-                                    if let Some(maxed) = tauri_bridge::window_toggle_maximize().await {
-                                        state.maximized.set(maxed);
-                                    }
-                                });
-                            })
-                        />
+                        <div class="aria-lights-spacer" aria-hidden="true"></div>
                         <Capsule size=CapsuleSize::Round class="aria-np-capsule">
                             <IconButton
                                 icon=IconName::CHEVRON_DOWN
@@ -1197,10 +1184,23 @@ pub fn NowPlayingView() -> impl IntoView {
                                                         </span>
                                                     }
                                                 })}
-                                                {move || state.current_is_cached.get().then(|| view! {
-                                                    <span class="aria-np-cached" title="来自本地缓存 · 免解析瞬时播放">
-                                                        "已缓存"
-                                                    </span>
+                                                {move || state.current_is_cached.get().then(|| {
+                                                    let is_lib = state
+                                                        .current_cache_kind
+                                                        .get()
+                                                        .as_deref()
+                                                        == Some("library");
+                                                    let title = if is_lib {
+                                                        "来自收藏/歌单下载缓存 · 直接调用歌曲文件免解析"
+                                                    } else {
+                                                        "来自本地缓存 · 免解析瞬时播放"
+                                                    };
+                                                    let label = if is_lib { "下载缓存" } else { "已缓存" };
+                                                    view! {
+                                                        <span class="aria-np-cached" title=title>
+                                                            {label}
+                                                        </span>
+                                                    }
                                                 })}
                                             </div>
                                         }.into_any()

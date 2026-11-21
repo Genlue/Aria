@@ -2,6 +2,7 @@ use glass_design::prelude::*;
 use leptos::prelude::*;
 
 use crate::components::context_menu::ContextMenuController;
+use crate::components::pagination_bar::{page_bounds, ListPaginationBar};
 use crate::state::PlayerState;
 use crate::types::{format_duration, source_label};
 
@@ -9,6 +10,21 @@ use crate::types::{format_duration, source_label};
 pub fn QueueDrawer() -> impl IntoView {
     let state = PlayerState::use_state();
     let ctx_menu = ContextMenuController::use_controller();
+    let page = RwSignal::new(1u32);
+    let page_size = Signal::derive(move || state.settings.get().effective_page_size());
+    let total_items = Signal::derive(move || state.queue.with(|q| q.len()));
+
+    // 打开队列抽屉时自动跳转到正在播放曲目所在页
+    Effect::new(move |_| {
+        if state.queue_open.get() {
+            let ps = page_size.get_untracked().max(1);
+            if let Some(idx) = state.queue_index.get_untracked() {
+                page.set((idx / ps + 1) as u32);
+            } else {
+                page.set(1);
+            }
+        }
+    });
 
     view! {
         <Drawer
@@ -55,9 +71,13 @@ pub fn QueueDrawer() -> impl IntoView {
                                 />
                             }.into_any()
                         } else {
+                            let ps = page_size.get();
+                            let (start, end, _, _) = page_bounds(list.len(), page.get(), ps);
+                            let slice: Vec<_> = list[start..end].to_vec();
                             view! {
                                 <div class="l-stack l-stack--2">
-                                    {list.into_iter().enumerate().map(|(i, t)| {
+                                    {slice.into_iter().enumerate().map(|(offset, t)| {
+                                        let i = start + offset;
                                         let is_active = active_idx == Some(i);
                                         let dur = format_duration(t.duration_ms);
                                         let src = source_label(&t.source);
@@ -107,6 +127,12 @@ pub fn QueueDrawer() -> impl IntoView {
                             }.into_any()
                         }
                     }}
+
+                    <ListPaginationBar
+                        page=page
+                        total_items=total_items
+                        page_size=page_size
+                    />
                 </Stack>
             </Pad>
         </Drawer>
