@@ -14,7 +14,7 @@ use crate::models::{
     AppSettings, AudioProbeResult, BackupApplySummary, BackupImportMode, BackupInspectResult,
     BackupScopeSelection, CacheStats, CachedAudioEntry, ChartInfo, DownloadRecord, LibraryState,
     LxSourceMeta, LyricData, PlayerRuntimeStatus, PlaylistDetail, PlaylistSummary,
-    ProxyHttpRequest, ProxyHttpResponse, SearchResult, StreamInfo, Track, UpdateInfo,
+    ProxyHttpRequest, ProxyHttpResponse, SearchResult, StreamInfo, Track, TrackPlayStat, UpdateInfo,
     UserPlaylist, WebDavConfig, WebDavDownloadResult, WebDavTestResult, WebDavUploadResult,
 };
 use crate::sources::MusicEngine;
@@ -773,6 +773,29 @@ pub async fn track_download(
 #[tauri::command]
 pub fn downloads_list(state: State<'_, AppState>) -> Result<Vec<DownloadRecord>, String> {
     Ok(state.storage.list_downloads())
+}
+
+/* ---- Play Statistics Commands ---- */
+
+#[tauri::command]
+pub fn stats_record_play(
+    state: State<'_, AppState>,
+    track: Track,
+    played_ms: Option<u64>,
+) -> Result<TrackPlayStat, String> {
+    state
+        .storage
+        .record_play(&track, played_ms.unwrap_or(0))
+}
+
+#[tauri::command]
+pub fn stats_list(state: State<'_, AppState>) -> Result<Vec<TrackPlayStat>, String> {
+    Ok(state.storage.play_stats())
+}
+
+#[tauri::command]
+pub fn stats_clear(state: State<'_, AppState>) -> Result<(), String> {
+    state.storage.clear_play_stats()
 }
 
 /* ---- Cache & Cleanup Commands ---- */

@@ -1,7 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 pub use aria_core::{
-    audio_proxy, backup, cache, http_utils, ipc, local_music, models, sources, storage, updater,
+    audio_proxy, audio_watch, backup, cache, http_utils, ipc, local_music, models, sources, storage,
+    updater,
 };
 mod commands;
 
@@ -70,6 +71,9 @@ fn main() {
             commands::local_list_tracks,
             commands::track_download,
             commands::downloads_list,
+            commands::stats_record_play,
+            commands::stats_list,
+            commands::stats_clear,
             commands::cache_lookup_audio,
             commands::cache_lookup_lyric,
             commands::cache_save_lyric,
@@ -156,6 +160,10 @@ fn main() {
                 http_client,
                 player_status,
             });
+
+            // 监听系统默认音频输出设备变化：耳机拔掉 / 蓝牙断联时通知前端自动暂停
+            audio_watch::spawn(app.handle().clone());
+
             Ok(())
         })
         .build(tauri::generate_context!())

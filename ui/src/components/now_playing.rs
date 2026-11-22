@@ -82,8 +82,17 @@ pub fn NowPlayingView() -> impl IntoView {
     let cover_wrap_ref = NodeRef::<html::Div>::new();
     let lyrics_stage_ref = NodeRef::<html::Div>::new();
 
-    // 默认采用 Apple Music 标志性的大封面模式，支持一键切换黑胶唱片模式
-    let vinyl_mode = RwSignal::new(false);
+    // 封面形态持久化在设置中：重启后保持上次选择（正方形封面 / 黑胶唱片）
+    let vinyl_mode = Signal::derive(move || state.settings.get().np_cover_mode == "vinyl");
+    let toggle_cover_mode = move || {
+        let mut next = state.settings.get_untracked();
+        next.np_cover_mode = if next.np_cover_mode == "vinyl" {
+            "square".to_string()
+        } else {
+            "vinyl".to_string()
+        };
+        state.apply_settings(next);
+    };
     // 支持「左右歌词分栏」与「纯粹居中封面」两种沉浸形态
     let show_lyrics = RwSignal::new(true);
     // 柔和频谱氛围条
@@ -611,7 +620,7 @@ pub fn NowPlayingView() -> impl IntoView {
                                         variant=if is_vinyl { IconButtonVariant::Tonal } else { IconButtonVariant::Plain }
                                         toggle=true
                                         active=is_vinyl
-                                        on_click=Callback::new(move |_| vinyl_mode.update(|v| *v = !*v))
+                                        on_click=Callback::new(move |_| toggle_cover_mode())
                                     />
                                 }
                             }}
@@ -1184,6 +1193,18 @@ pub fn NowPlayingView() -> impl IntoView {
                                                         </span>
                                                     }
                                                 })}
+                                                <span class="aria-np-lossless" title="该歌曲累计播放次数">
+                                                    {move || {
+                                                        let count = state
+                                                            .current_track
+                                                            .with(|t| {
+                                                                t.as_ref()
+                                                                    .map(|x| state.play_count_of(&x.key()))
+                                                                    .unwrap_or(0)
+                                                            });
+                                                        format!("播放 {count} 次")
+                                                    }}
+                                                </span>
                                                 {move || state.current_is_cached.get().then(|| {
                                                     let is_lib = state
                                                         .current_cache_kind

@@ -14,7 +14,7 @@ use crate::state::PlayerState;
 use crate::tauri_bridge;
 use crate::types::{
     format_duration, format_epoch_date, format_total_duration_cn, source_label, AppPage,
-    PlaylistModalRequest, Track, UserPlaylist,
+    PlaylistModalRequest, Track, TrackPlayStat, UserPlaylist,
 };
 
 #[derive(Clone, Copy)]
@@ -865,6 +865,13 @@ pub fn FavoritesPage() -> impl IntoView {
     let base_tracks = Signal::derive(move || {
         if tab.get() == "history" {
             state.history.get()
+        } else if tab.get() == "stats" {
+            state
+                .play_stats
+                .get()
+                .into_iter()
+                .map(|s| s.track)
+                .collect()
         } else {
             let favs = state.favorites.get();
             let mode = fav_sort_mode.get();
@@ -926,6 +933,55 @@ pub fn FavoritesPage() -> impl IntoView {
         displayed_tracks.with_untracked(|list| list.iter().find(|t| t.key() == key).cloned())
     };
 
+    // ---- 播放统计 ----
+    let confirm_clear_stats = RwSignal::new(false);
+    let stats_filtered = Signal::derive(move || {
+        let q = state.page_search_query.get().trim().to_lowercase();
+        state
+            .play_stats
+            .get()
+            .into_iter()
+            .filter(|s: &TrackPlayStat| {
+                if q.is_empty() {
+                    return true;
+                }
+                s.track.name.to_lowercase().contains(&q)
+                    || s.track.artist.to_lowercase().contains(&q)
+                    || s.track.album.to_lowercase().contains(&q)
+                    || source_label(&s.track.source).to_lowercase().contains(&q)
+            })
+            .collect::<Vec<_>>()
+    });
+    let stats_rows = Signal::derive(move || {
+        let list = stats_filtered.get();
+        let ps = page_size.get();
+        let cur_p = page.get();
+        let (start, end, _, _) = page_bounds(list.len(), cur_p, ps);
+        if start >= end {
+            return Vec::new();
+        }
+        list[start..end]
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                TableRow::new(
+                    s.key(),
+                    vec![
+                        format!("{}", start + i + 1),
+                        s.track.name.clone(),
+                        s.track.artist.clone(),
+                        format!("{} 次", s.play_count),
+                        format_total_duration_cn(s.total_played_ms),
+                        format_epoch_date(s.last_played_at),
+                    ],
+                )
+            })
+            .collect::<Vec<_>>()
+    });
+    let stats_total_items = Signal::derive(move || stats_filtered.with(|l| l.len()));
+    let stats_is_empty = move || stats_total_items.get() == 0;
+    let stats_not_empty = move || stats_total_items.get() > 0;
+
     let sort_options = vec![
         SelectOption::new("added_desc", "最近收藏 (默认)"),
         SelectOption::new("added_asc", "最早收藏"),
@@ -948,6 +1004,7 @@ pub fn FavoritesPage() -> impl IntoView {
                         tabs=vec![
                             TabItem::new("favorites", "我喜欢的音乐"),
                             TabItem::new("history", "最近播放"),
+                            TabItem::new("stats", "播放统计"),
                         ]
                         value=Signal::derive(move || tab.get())
                         label="收藏与历史"
@@ -970,20 +1027,31 @@ pub fn FavoritesPage() -> impl IntoView {
                                 })
                             />
                         </Show>
-                        {move || {
-                            let is_multi = selection.active.get();
-                            view! {
-                                <Button
-                                    label=if is_multi { "完成" } else { "批量管理" }
-                                    icon=if is_multi { IconName::CHECK } else { IconName::SQUARE_CHECK }
-                                    variant=if is_multi { ButtonVariant::Tonal } else { ButtonVariant::Secondary }
-                                    disabled=Signal::derive(move || {
-                                        !selection.active.get() && displayed_tracks.with(|l| l.is_empty())
-                                    })
-                                    on_click=Callback::new(move |_| selection.toggle_mode())
-                                />
-                            }
-                        }}
+                        <Show when=move || tab.get() == "stats">
+                            <Button
+                                label="清空统计"
+                                icon=IconName::TRASH
+                                variant=ButtonVariant::Secondary
+                                disabled=Signal::derive(move || state.play_stats.with(|l| l.is_empty()))
+                                on_click=Callback::new(move |_| confirm_clear_stats.set(true))
+                            />
+                        </Show>
+                        <Show when=move || tab.get() != "stats">
+                            {move || {
+                                let is_multi = selection.active.get();
+                                view! {
+                                    <Button
+                                        label=if is_multi { "完成" } else { "批量管理" }
+                                        icon=if is_multi { IconName::CHECK } else { IconName::SQUARE_CHECK }
+                                        variant=if is_multi { ButtonVariant::Tonal } else { ButtonVariant::Secondary }
+                                        disabled=Signal::derive(move || {
+                                            !selection.active.get() && displayed_tracks.with(|l| l.is_empty())
+                                        })
+                                        on_click=Callback::new(move |_| selection.toggle_mode())
+                                    />
+                                }
+                            }}
+                        </Show>
                         <Button
                             label="播放全部"
                             icon=IconName::PLAY
@@ -1032,56 +1100,151 @@ pub fn FavoritesPage() -> impl IntoView {
 
                 <Card>
                     <Pad>
-                        <TrackList
-                            items=items
-                            active_id=MaybeProp::derive(move || state.current_track.get().map(|t| t.key()))
-                            is_playing=Signal::derive(move || state.playing.get())
-                            selectable=Signal::derive(move || selection.active.get())
-                            selected_ids=Signal::derive(move || selection.selected.get())
-                            on_toggle_select=Callback::new(move |(key, shift): (String, bool)| {
-                                let ordered: Vec<String> = displayed_tracks.with_untracked(|list| {
-                                    list.iter().map(|t| t.key()).collect()
-                                });
-                                selection.toggle_key(&key, shift, &ordered);
-                            })
-                            on_play=Callback::new(move |key: String| {
-                                let list = displayed_tracks.get_untracked();
-                                if let Some(idx) = list.iter().position(|t| t.key() == key) {
-                                    state.play_tracks(list, idx);
+                        {move || {
+                            if tab.get() == "stats" {
+                                view! {
+                                    <div class="aria-stats-head">
+                                        <span class="aria-muted">
+                                            "按累计播放次数排序 · 点击任意行立即播放（累计有效收听 30 秒，短音频按一半时长计一次）"
+                                        </span>
+                                        <span class="aria-stats-head__sum">
+                                            {move || {
+                                                let stats = state.play_stats.get();
+                                                let plays: u64 = stats.iter().map(|s| s.play_count).sum();
+                                                format!("共 {} 首 · 累计 {} 次播放", stats.len(), plays)
+                                            }}
+                                        </span>
+                                    </div>
+                                    <Show when=stats_is_empty>
+                                        <div class="aria-stats-empty">
+                                            <Icon name=media_icons::MUSIC size=28 />
+                                            <span>"还没有播放统计 · 多听几首歌就会自动记录"</span>
+                                        </div>
+                                    </Show>
+                                    <Show when=stats_not_empty>
+                                        {move || {
+                                            let rows = stats_rows.get();
+                                            view! {
+                                                <Table
+                                                    columns=vec![
+                                                        TableColumn::new("rank", "#").right(),
+                                                        TableColumn::new("title", "歌曲"),
+                                                        TableColumn::new("artist", "歌手"),
+                                                        TableColumn::new("count", "播放次数").right(),
+                                                        TableColumn::new("total", "累计收听").right(),
+                                                        TableColumn::new("last", "最近播放").right(),
+                                                    ]
+                                                    rows=rows
+                                                    dense=true
+                                                    selected_key=MaybeProp::derive(move || {
+                                                        state.current_track.get().map(|t| t.key())
+                                                    })
+                                                    on_select=Callback::new(move |key: String| {
+                                                        let list: Vec<Track> = stats_filtered
+                                                            .get_untracked()
+                                                            .into_iter()
+                                                            .map(|s| s.track)
+                                                            .collect();
+                                                        if let Some(idx) = list.iter().position(|t| t.key() == key) {
+                                                            state.play_tracks(list, idx);
+                                                        }
+                                                    })
+                                                />
+                                            }
+                                        }}
+                                    </Show>
+                                    <ListPaginationBar
+                                        page=page
+                                        total_items=stats_total_items
+                                        page_size=page_size
+                                        scroll_top=true
+                                    />
                                 }
-                            })
-                            on_like=Callback::new(move |key: String| {
-                                if let Some(t) = find_track(&key) {
-                                    state.toggle_favorite(t);
+                                .into_any()
+                            } else {
+                                view! {
+                                    <TrackList
+                                        items=items
+                                        active_id=MaybeProp::derive(move || state.current_track.get().map(|t| t.key()))
+                                        is_playing=Signal::derive(move || state.playing.get())
+                                        selectable=Signal::derive(move || selection.active.get())
+                                        selected_ids=Signal::derive(move || selection.selected.get())
+                                        on_toggle_select=Callback::new(move |(key, shift): (String, bool)| {
+                                            let ordered: Vec<String> = displayed_tracks.with_untracked(|list| {
+                                                list.iter().map(|t| t.key()).collect()
+                                            });
+                                            selection.toggle_key(&key, shift, &ordered);
+                                        })
+                                        on_play=Callback::new(move |key: String| {
+                                            let list = displayed_tracks.get_untracked();
+                                            if let Some(idx) = list.iter().position(|t| t.key() == key) {
+                                                state.play_tracks(list, idx);
+                                            }
+                                        })
+                                        on_like=Callback::new(move |key: String| {
+                                            if let Some(t) = find_track(&key) {
+                                                state.toggle_favorite(t);
+                                            }
+                                        })
+                                        on_add_queue=Callback::new(move |key: String| {
+                                            if let Some(t) = find_track(&key) {
+                                                state.add_to_queue(t);
+                                            }
+                                        })
+                                        on_more=Callback::new(move |key: String| {
+                                            if let Some(t) = find_track(&key) {
+                                                state.playlist_picker_track.set(Some(t));
+                                            }
+                                        })
+                                        on_context_menu=Callback::new(move |(key, x, y): (String, f64, f64)| {
+                                            let list = displayed_tracks.get_untracked();
+                                            if let Some(idx) = list.iter().position(|t| t.key() == key) {
+                                                let track = list[idx].clone();
+                                                ctx_menu.open_track(track, x, y, Some((list, idx)), None, None);
+                                            }
+                                        })
+                                        empty_text="暂无曲目"
+                                    />
+                                    <ListPaginationBar
+                                        page=page
+                                        total_items=total_items
+                                        page_size=page_size
+                                        scroll_top=true
+                                    />
                                 }
-                            })
-                            on_add_queue=Callback::new(move |key: String| {
-                                if let Some(t) = find_track(&key) {
-                                    state.add_to_queue(t);
-                                }
-                            })
-                            on_more=Callback::new(move |key: String| {
-                                if let Some(t) = find_track(&key) {
-                                    state.playlist_picker_track.set(Some(t));
-                                }
-                            })
-                            on_context_menu=Callback::new(move |(key, x, y): (String, f64, f64)| {
-                                let list = displayed_tracks.get_untracked();
-                                if let Some(idx) = list.iter().position(|t| t.key() == key) {
-                                    let track = list[idx].clone();
-                                    ctx_menu.open_track(track, x, y, Some((list, idx)), None, None);
-                                }
-                            })
-                            empty_text="暂无曲目"
-                        />
-                        <ListPaginationBar
-                            page=page
-                            total_items=total_items
-                            page_size=page_size
-                            scroll_top=true
-                        />
+                                .into_any()
+                            }
+                        }}
                     </Pad>
                 </Card>
+
+                <Dialog
+                    open=Signal::derive(move || confirm_clear_stats.get())
+                    title="清空播放统计？"
+                    description="所有歌曲的播放次数与累计收听时长都会被清空，此操作无法撤销。"
+                    width=380
+                    on_close=Callback::new(move |_| confirm_clear_stats.set(false))
+                    actions=Box::new(move || {
+                        view! {
+                            <Cluster>
+                                <Button
+                                    label="取消"
+                                    variant=ButtonVariant::Plain
+                                    on_click=Callback::new(move |_| confirm_clear_stats.set(false))
+                                />
+                                <Button
+                                    label="清空统计"
+                                    variant=ButtonVariant::Primary
+                                    on_click=Callback::new(move |_| {
+                                        confirm_clear_stats.set(false);
+                                        state.clear_play_stats();
+                                    })
+                                />
+                            </Cluster>
+                        }
+                        .into_any()
+                    })
+                />
 
                 <BatchPlaylistPickerDialog tracks=picker_tracks />
             </Stack>

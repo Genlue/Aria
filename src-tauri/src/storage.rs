@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::models::{
     AppSettings, CopyMoveResult, DownloadRecord, LibraryState, LibrarySummary, LibraryTrackMatch,
-    LxSourceMeta, PlaylistOverview, Track, UserPlaylist,
+    LxSourceMeta, PlayStats, PlaylistOverview, Track, TrackPlayStat, UserPlaylist,
 };
 
 pub fn now_epoch_secs() -> u64 {
@@ -22,6 +22,7 @@ pub struct Storage {
     library: Arc<RwLock<LibraryState>>,
     downloads: Arc<RwLock<Vec<DownloadRecord>>>,
     lx_sources: Arc<RwLock<Vec<LxSourceMeta>>>,
+    play_stats: Arc<RwLock<PlayStats>>,
 }
 
 impl Storage {
@@ -33,10 +34,21 @@ impl Storage {
     }
 
     pub fn new_default() -> Result<Self, String> {
-        Self::new_in_dir(Self::default_base_dir())
+        let base_dir = Self::default_base_dir();
+        // 正式运行时下载目录默认落在系统「音乐/Aria」；其它入口（测试 / --data-dir）
+        // 一律使用数据目录下的 downloads，避免测试把假音频写进用户真实音乐库。
+        let default_download_dir = dirs::audio_dir()
+            .map(|p| p.join("Aria"))
+            .unwrap_or_else(|| base_dir.join("downloads"));
+        Self::build(base_dir, default_download_dir)
     }
 
     pub fn new_in_dir(base_dir: PathBuf) -> Result<Self, String> {
+        let default_download_dir = base_dir.join("downloads");
+        Self::build(base_dir, default_download_dir)
+    }
+
+    fn build(base_dir: PathBuf, default_download_dir: PathBuf) -> Result<Self, String> {
         fs::create_dir_all(&base_dir)
             .map_err(|e| format!("Failed to create storage dir {}: {e}", base_dir.display()))?;
         let lx_dir = base_dir.join("lx_sources");
@@ -46,14 +58,22 @@ impl Storage {
         let library_path = base_dir.join("library.json");
         let mut library: LibraryState = read_json_or_default(&library_path)?;
         if library.settings.download_dir.trim().is_empty() {
-            let dl_dir = dirs::audio_dir()
-                .map(|p| p.join("Aria"))
-                .unwrap_or_else(|| base_dir.join("downloads"));
-            library.settings.download_dir = dl_dir.to_string_lossy().to_string();
+            library.settings.download_dir = default_download_dir.to_string_lossy().to_string();
         }
 
         let downloads_path = base_dir.join("downloads.json");
-        let downloads: Vec<DownloadRecord> = read_json_or_default(&downloads_path)?;
+        let raw_downloads: Vec<DownloadRecord> = read_json_or_default(&downloads_path)?;
+        // 历史版本允许同名曲目重复落盘，这里在加载时做一次归一化：
+        // 同一 track 或同一「歌手 - 歌名」只保留最近一次下载记录，避免「下载里出现两条屋顶」这类脏数据。
+        let (downloads, downloads_changed) = dedupe_downloads(raw_downloads);
+        if downloads_changed {
+            if let Ok(bytes) = serde_json::to_vec_pretty(&downloads) {
+                let _ = atomic_write_bytes(&downloads_path, &bytes);
+            }
+        }
+
+        let stats_path = base_dir.join("stats.json");
+        let play_stats: PlayStats = read_json_or_default(&stats_path)?;
 
         let lx_index_path = lx_dir.join("index.json");
         let lx_sources: Vec<LxSourceMeta> = read_json_or_default(&lx_index_path)?;
@@ -63,6 +83,7 @@ impl Storage {
             library: Arc::new(RwLock::new(library)),
             downloads: Arc::new(RwLock::new(downloads)),
             lx_sources: Arc::new(RwLock::new(lx_sources)),
+            play_stats: Arc::new(RwLock::new(play_stats)),
         })
     }
 
@@ -968,15 +989,95 @@ impl Storage {
             .unwrap_or_default()
     }
 
+    /// 查找某首歌（按 `source:id`）已有的下载记录，用于重复下载时复用同一文件而不是再存一份。
+    pub fn find_download_by_track(&self, track: &Track) -> Option<DownloadRecord> {
+        let key = format!("{}:{}", track.source, track.id);
+        self.downloads
+            .read()
+            .ok()?
+            .iter()
+            .find(|d| format!("{}:{}", d.track.source, d.track.id) == key)
+            .cloned()
+    }
+
     pub fn record_download(&self, record: DownloadRecord) -> Result<DownloadRecord, String> {
         let snapshot = {
             let mut guard = self.downloads.write().map_err(|e| e.to_string())?;
-            guard.retain(|d| d.file_path != record.file_path);
+            let track_key = format!("{}:{}", record.track.source, record.track.id);
+            let display_key = download_display_key(&record.track);
+            // 同一文件、同一曲目、或同一「歌手 - 歌名」只保留最新一条，避免重复下载产生反复出现的重复项。
+            guard.retain(|d| {
+                d.file_path != record.file_path
+                    && format!("{}:{}", d.track.source, d.track.id) != track_key
+                    && download_display_key(&d.track) != display_key
+            });
             guard.insert(0, record.clone());
             guard.clone()
         };
         self.persist_downloads(&snapshot)?;
         Ok(record)
+    }
+
+    /* ---- Play Statistics ---- */
+
+    pub fn play_stats(&self) -> Vec<TrackPlayStat> {
+        let mut list = self
+            .play_stats
+            .read()
+            .map(|g| g.tracks.clone())
+            .unwrap_or_default();
+        sort_play_stats(&mut list);
+        list
+    }
+
+    pub fn record_play(&self, track: &Track, played_ms: u64) -> Result<TrackPlayStat, String> {
+        let snapshot = {
+            let mut guard = self.play_stats.write().map_err(|e| e.to_string())?;
+            let key = format!("{}:{}", track.source, track.id);
+            let now = now_epoch_secs();
+            let entry = if let Some(pos) = guard
+                .tracks
+                .iter()
+                .position(|s| format!("{}:{}", s.track.source, s.track.id) == key)
+            {
+                let mut entry = guard.tracks.remove(pos);
+                // 刷新曲目快照，保证封面 / 歌名等信息是最新的
+                entry.track = track.clone();
+                entry.play_count = entry.play_count.saturating_add(1);
+                entry.total_played_ms = entry.total_played_ms.saturating_add(played_ms);
+                entry.last_played_at = now;
+                entry
+            } else {
+                TrackPlayStat {
+                    track: track.clone(),
+                    play_count: 1,
+                    last_played_at: now,
+                    total_played_ms: played_ms,
+                }
+            };
+            let result = entry.clone();
+            guard.tracks.push(entry);
+            // 限制统计条目上限，避免长期使用后文件无限膨胀
+            const MAX_STATS: usize = 5000;
+            if guard.tracks.len() > MAX_STATS {
+                sort_play_stats(&mut guard.tracks);
+                guard.tracks.truncate(MAX_STATS);
+            }
+            guard.updated_at = now;
+            (guard.clone(), result)
+        };
+        self.persist_play_stats(&snapshot.0)?;
+        Ok(snapshot.1)
+    }
+
+    pub fn clear_play_stats(&self) -> Result<(), String> {
+        let snapshot = {
+            let mut guard = self.play_stats.write().map_err(|e| e.to_string())?;
+            guard.tracks.clear();
+            guard.updated_at = now_epoch_secs();
+            guard.clone()
+        };
+        self.persist_play_stats(&snapshot)
     }
 
     pub fn list_lx_sources(&self) -> Vec<LxSourceMeta> {
@@ -1250,10 +1351,63 @@ impl Storage {
         atomic_write_bytes(&self.base_dir.join("downloads.json"), &bytes)
     }
 
+    fn persist_play_stats(&self, stats: &PlayStats) -> Result<(), String> {
+        let bytes = serde_json::to_vec_pretty(stats).map_err(|e| e.to_string())?;
+        atomic_write_bytes(&self.base_dir.join("stats.json"), &bytes)
+    }
+
     fn persist_lx_sources(&self, sources: &[LxSourceMeta]) -> Result<(), String> {
         let bytes = serde_json::to_vec_pretty(sources).map_err(|e| e.to_string())?;
         atomic_write_bytes(&self.lx_sources_dir().join("index.json"), &bytes)
     }
+}
+
+/// 「歌手 - 歌名」归一化键：用于下载列表按歌曲去重（忽略大小写与首尾空白）。
+fn download_display_key(track: &Track) -> String {
+    format!(
+        "{}|{}",
+        track.artist.trim().to_lowercase(),
+        track.name.trim().to_lowercase()
+    )
+}
+
+/// 清洗历史下载记录：按下载时间倒序，保留每个文件 / 曲目 / 歌曲名的最新一条。
+/// 返回清洗后的列表以及是否发生了变更。
+fn dedupe_downloads(records: Vec<DownloadRecord>) -> (Vec<DownloadRecord>, bool) {
+    let before = records.len();
+    let mut sorted = records;
+    sorted.sort_by(|a, b| b.downloaded_at.cmp(&a.downloaded_at).then_with(|| b.id.cmp(&a.id)));
+
+    let mut seen_paths = HashSet::new();
+    let mut seen_tracks = HashSet::new();
+    let mut seen_names = HashSet::new();
+    let mut out = Vec::with_capacity(sorted.len());
+    for rec in sorted {
+        let path_key = rec.file_path.trim().to_lowercase();
+        let track_key = format!("{}:{}", rec.track.source, rec.track.id);
+        let name_key = download_display_key(&rec.track);
+        if !seen_paths.insert(path_key) {
+            continue;
+        }
+        if !seen_tracks.insert(track_key) {
+            continue;
+        }
+        if !seen_names.insert(name_key) {
+            continue;
+        }
+        out.push(rec);
+    }
+    let changed = out.len() != before;
+    (out, changed)
+}
+
+fn sort_play_stats(list: &mut [TrackPlayStat]) {
+    list.sort_by(|a, b| {
+        b.play_count
+            .cmp(&a.play_count)
+            .then_with(|| b.last_played_at.cmp(&a.last_played_at))
+            .then_with(|| a.track.name.cmp(&b.track.name))
+    });
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]

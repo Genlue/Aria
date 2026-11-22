@@ -12,6 +12,62 @@ use crate::storage::{now_epoch_secs, Storage};
 
 const AUDIO_EXTENSIONS: &[&str] = &["mp3", "flac", "wav", "m4a", "ogg", "opus"];
 
+/// 解析下载落盘路径。
+///
+/// 同一首歌重复下载时必须复用同一个文件，而不是生成 `歌名_<id>` 副本——
+/// 否则「已下载歌曲」里会出现两条一模一样的记录（例如两条「周杰伦 - 屋顶」）。
+fn resolve_download_target(
+    dl_dir: &Path,
+    storage: &Storage,
+    track: &Track,
+    ext: &str,
+) -> PathBuf {
+    // 1. 该曲目已有下载记录且扩展名一致：直接覆盖原文件
+    if let Some(rec) = storage.find_download_by_track(track) {
+        let existing = PathBuf::from(&rec.file_path);
+        let same_ext = existing
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case(ext))
+            .unwrap_or(false);
+        let same_dir = existing.parent().map(|p| p == dl_dir).unwrap_or(false);
+        if same_ext && same_dir {
+            return existing;
+        }
+    }
+
+    let base_name = sanitize_filename(&format!("{} - {}", track.artist, track.name));
+    let primary = dl_dir.join(format!("{base_name}.{ext}"));
+    if !primary.exists() {
+        return primary;
+    }
+
+    // 2. 同名文件存在但没有归属别的曲目（历史遗留 / 记录已丢失）：直接覆盖，避免再生成副本
+    let track_key = format!("{}:{}", track.source, track.id);
+    let occupied_by_other = storage.list_downloads().iter().any(|d| {
+        PathBuf::from(&d.file_path) == primary
+            && format!("{}:{}", d.track.source, d.track.id) != track_key
+    });
+    if !occupied_by_other {
+        return primary;
+    }
+
+    // 3. 同名文件已被别的曲目占用：加音源后缀，避免相互覆盖
+    let source_suffix = if track.source.trim().is_empty() {
+        "alt".to_string()
+    } else {
+        sanitize_filename(&track.source)
+    };
+    let by_source = dl_dir.join(format!("{base_name} [{source_suffix}].{ext}"));
+    if !by_source.exists() {
+        return by_source;
+    }
+    dl_dir.join(format!(
+        "{base_name} [{source_suffix}-{}].{ext}",
+        sanitize_filename(&track.id)
+    ))
+}
+
 pub fn is_supported_audio_file(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
@@ -195,11 +251,7 @@ pub async fn copy_cached_to_download(
         .and_then(|e| e.to_str())
         .filter(|s| !s.is_empty())
         .unwrap_or("mp3");
-    let base_name = sanitize_filename(&format!("{} - {}", track.artist, track.name));
-    let mut target_path = dl_dir.join(format!("{base_name}.{ext}"));
-    if target_path.exists() {
-        target_path = dl_dir.join(format!("{base_name}_{}.{}", track.id, ext));
-    }
+    let target_path = resolve_download_target(&dl_dir, storage, track, ext);
 
     let size_bytes = tokio::fs::copy(cached_path, &target_path)
         .await
@@ -275,11 +327,7 @@ pub async fn download_track_to_disk(
         .to_string();
 
     let ext = infer_download_ext(stream_url, &content_type, quality);
-    let base_name = sanitize_filename(&format!("{} - {}", track.artist, track.name));
-    let mut target_path = dl_dir.join(format!("{base_name}.{ext}"));
-    if target_path.exists() {
-        target_path = dl_dir.join(format!("{base_name}_{}.{}", track.id, ext));
-    }
+    let target_path = resolve_download_target(&dl_dir, storage, track, ext);
 
     let tmp_path = target_path.with_extension(format!("{ext}.part"));
     let mut file = tokio::fs::File::create(&tmp_path)

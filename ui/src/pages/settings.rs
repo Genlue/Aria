@@ -238,7 +238,9 @@ const SETTINGS_SEARCH_INDEX: &[(&str, &str, &str, &str)] = &[
     ("storage", "缓存与存储", "音频缓存容量上限", "普通缓存上限 MB GB 不限制 LRU"),
     ("storage", "缓存与存储", "空间占用与清理", "音频缓存 歌词缓存 接口缓存 最近播放 清理 打开缓存目录"),
     ("appearance", "外观与歌词", "主题外观与强调色", "浅色 深色 跟随系统 强调色 侧边栏背景"),
+    ("appearance", "外观与歌词", "玻璃效果", "完整效果 仅模糊 性能优先 折射 毛玻璃 低配 流畅 卡顿"),
     ("appearance", "外观与歌词", "沉浸播放动态背景", "流体弥散 极光潮汐 星云旋涡 声波律动 棱镜折光 动效"),
+    ("appearance", "外观与歌词", "沉浸播放封面形态", "正方形封面 黑胶唱片 碟片 封面 持久化 重启保持"),
     ("appearance", "外观与歌词", "歌词显示与排版", "双语翻译 字号 行间距 景深 模糊 对齐方式"),
     ("backup", "备份与云同步", "本地备份与恢复", "导出 导入 JSON 歌单 收藏 音源 配置"),
     ("backup", "备份与云同步", "WebDAV 云端同步", "坚果云 WebDAV 上传 拉取 同步 密码"),
@@ -1224,6 +1226,10 @@ fn AppearanceSettingsTab(state: PlayerState) -> impl IntoView {
         .map(|&(label, hex)| SwatchItem::new(hex, label))
         .collect();
 
+    // 玻璃效果档位由 GlassDesign 存在 localStorage（glass-design:effects），
+    // 这里只维护一份镜像信号驱动 Segmented，刷新时用 effects() 回读。
+    let glass_effect = RwSignal::new(effects());
+
     view! {
         <Stack>
             <SectionTitle>"主题与侧栏"</SectionTitle>
@@ -1276,6 +1282,27 @@ fn AppearanceSettingsTab(state: PlayerState) -> impl IntoView {
                                 "accent".to_string()
                             };
                             state.apply_settings(next);
+                        })
+                    />
+                </Row>
+                <Row
+                    label="玻璃效果"
+                    hint="完整效果保留 SVG 折射；仅模糊关闭折射只留背景模糊；性能优先改用不透明表面，适合低配设备"
+                >
+                    <Segmented
+                        options=vec![
+                            SegmentedOption::new("auto", "完整效果"),
+                            SegmentedOption::new("blur", "仅模糊"),
+                            SegmentedOption::new("solid", "性能优先"),
+                        ]
+                        value=Signal::derive(move || glass_effect.get().as_str().to_string())
+                        label="玻璃效果"
+                        on_change=Callback::new(move |mode: String| {
+                            // 非法值保持原状，由 GlassDesign 的稳定值解析统一判断。
+                            if let Some(next) = GlassEffects::from_value(&mode) {
+                                glass_effect.set(next);
+                                save_effects_preference(next);
+                            }
                         })
                     />
                 </Row>
@@ -1478,6 +1505,31 @@ fn AppearanceSettingsTab(state: PlayerState) -> impl IntoView {
 
             <SectionTitle>"沉浸播放背景"</SectionTitle>
             <Card>
+                <Row label="封面显示形态" hint="沉浸播放页的专辑封面样式，选择后会记住并在下次启动时保持">
+                    <Segmented
+                        options=vec![
+                            SegmentedOption::new("square", "正方形封面"),
+                            SegmentedOption::new("vinyl", "黑胶唱片"),
+                        ]
+                        value=Signal::derive(move || {
+                            if state.settings.get().np_cover_mode == "vinyl" {
+                                "vinyl".to_string()
+                            } else {
+                                "square".to_string()
+                            }
+                        })
+                        label="沉浸播放封面形态"
+                        on_change=Callback::new(move |mode: String| {
+                            let mut next = state.settings.get_untracked();
+                            next.np_cover_mode = if mode == "vinyl" {
+                                "vinyl".to_string()
+                            } else {
+                                "square".to_string()
+                            };
+                            state.apply_settings(next);
+                        })
+                    />
+                </Row>
                 <Row label="沉浸背景流动模式" hint="让沉浸播放页的弥散封面模糊背景持续流动与呼吸">
                     <Switch
                         checked=Signal::derive(move || state.settings.get().np_bg_flow)

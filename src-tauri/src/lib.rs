@@ -1,4 +1,5 @@
 pub mod audio_proxy;
+pub mod audio_watch;
 pub mod backup;
 pub mod cache;
 pub mod http_utils;

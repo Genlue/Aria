@@ -178,6 +178,9 @@ pub struct AppSettings {
     pub np_bg_intensity: f64,
     #[serde(default = "default_np_bg_speed")]
     pub np_bg_speed: f64,
+    /// 沉浸播放页封面形态：`square`（正方形封面）或 `vinyl`（黑胶唱片）
+    #[serde(default = "default_np_cover_mode")]
+    pub np_cover_mode: String,
     #[serde(default = "default_webdav_url")]
     pub webdav_url: String,
     #[serde(default)]
@@ -278,6 +281,10 @@ fn default_np_bg_speed() -> f64 {
     1.0
 }
 
+fn default_np_cover_mode() -> String {
+    "square".to_string()
+}
+
 fn default_webdav_url() -> String {
     "https://dav.jianguoyun.com/dav/".to_string()
 }
@@ -321,6 +328,7 @@ impl Default for AppSettings {
             np_bg_effect: default_np_bg_effect(),
             np_bg_intensity: default_np_bg_intensity(),
             np_bg_speed: default_np_bg_speed(),
+            np_cover_mode: default_np_cover_mode(),
             webdav_url: default_webdav_url(),
             webdav_username: String::new(),
             webdav_password: String::new(),
@@ -423,6 +431,35 @@ pub struct DownloadRecord {
     pub size_bytes: u64,
     pub quality: String,
     pub downloaded_at: u64,
+}
+
+/// 单曲播放统计：用于统计每首歌的有效播放次数与累计收听时长。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackPlayStat {
+    pub track: Track,
+    #[serde(default)]
+    pub play_count: u64,
+    #[serde(default)]
+    pub last_played_at: u64,
+    #[serde(default)]
+    pub total_played_ms: u64,
+}
+
+impl TrackPlayStat {
+    pub fn key(&self) -> String {
+        format!("{}:{}", self.track.source, self.track.id)
+    }
+}
+
+/// 播放统计持久化文件（`stats.json`）的根结构。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayStats {
+    #[serde(default)]
+    pub tracks: Vec<TrackPlayStat>,
+    #[serde(default)]
+    pub updated_at: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

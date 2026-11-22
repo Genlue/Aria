@@ -333,6 +333,10 @@
   --surface-control-active: rgb(255 255 255 / 0.30);
   --surface-hover: rgb(255 255 255 / 0.10);
   --surface-well: rgb(255 255 255 / 0.09);
+  /* 舞台内玻璃面的不透明兜底（性能优先档、系统“减少透明度”都会用到）。
+     上游 ≥0.10.1 已用 light-dark() 跟随本舞台的 color-scheme 自动取暗色；
+     这里再把色值抬到与 .aria-np-playbtn、玻璃胶囊观感一致的暖灰，而不是主题的 #26262a。 */
+  --surface-elevated: rgb(64 66 78);
   --line: rgb(255 255 255 / 0.14);
   --line-soft: rgb(255 255 255 / 0.08);
   --line-strong: rgb(255 255 255 / 0.24);
@@ -1963,6 +1967,36 @@
   font-size: var(--fs-12);
 }
 
+/* ---- 播放统计 ---- */
+.aria-stats-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: 0 2px var(--s-3);
+  flex-wrap: wrap;
+}
+
+.aria-stats-head__sum {
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--text-primary);
+  opacity: 0.86;
+  font-variant-numeric: tabular-nums;
+}
+
+.aria-stats-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  padding: var(--s-6) 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-13);
+  text-align: center;
+}
+
 .aria-topbar-title {
   font-family: var(--font-display);
   font-size: var(--fs-15);
@@ -2567,4 +2601,40 @@
 
 .aria-pagination-bar__nav .c-pagination__meta {
   margin-inline-start: var(--s-3);
+}
+
+/* ---- 玻璃效果档位（GlassDesign 在 <html> 写 data-gd-effects） ---- */
+/* 库内组件的降级由 GlassDesign 自带 CSS 处理；这里补齐 Aria 自有材质。
+   沉浸舞台的 --surface-elevated 已在 .aria-now-playing 词表里按舞台色调校准，
+   “性能优先”与系统“减少透明度”共用同一套兜底，不会再冒出白色胶囊。 */
+:root[data-gd-effects="solid"] .l-app > .l-nav {
+  background: var(--surface-sunken);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+:root[data-gd-effects="solid"] .aria-np-cover .c-cover__play,
+:root[data-gd-effects="solid"] .aria-np-lossless,
+:root[data-gd-effects="solid"] .aria-np-cached,
+:root[data-gd-effects="solid"] .aria-np-playbtn {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* 去掉模糊后封面上的小面积叠层加深底色，保证文字与图标对比度 */
+:root[data-gd-effects="solid"] .aria-np-cover .c-cover__play {
+  background: rgb(0 0 0 / 0.55);
+}
+
+:root[data-gd-effects="solid"] .aria-np-playbtn {
+  background: rgb(64 66 78 / 0.92);
+}
+
+/* 沉浸页进度/音量条是纯白填充，滑块若跟着沿用暗色兜底会像轨道上缺了一块；
+   性能优先下改为白色实心，并用细描边 + 投影替代原来的折射高光。 */
+:root[data-gd-effects="solid"] .aria-now-playing .c-slider__thumb {
+  background: rgb(255 255 255 / 0.96) !important;
+  box-shadow:
+    0 1px 4px rgb(0 0 0 / 0.42),
+    inset 0 0 0 0.5px rgb(0 0 0 / 0.14);
 }

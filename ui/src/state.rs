@@ -12,7 +12,7 @@ use crate::tauri_bridge::{self, AudioCallbacks};
 use crate::types::{
     format_duration, parse_lrc, source_label, AppPage, AppSettings, BackupApplySummary,
     CacheStats, LxInitResult, LxSourceMeta, LyricData, PlayerRuntimeStatus, PlaylistModalRequest,
-    Track, UpdateInfo, UserPlaylist,
+    Track, TrackPlayStat, UpdateInfo, UserPlaylist,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +86,19 @@ pub struct PlayerState {
     pub history: RwSignal<Vec<Track>>,
     pub settings: RwSignal<AppSettings>,
 
+    /// 每首歌的累计播放次数（key = `source:id`）
+    pub play_counts: RwSignal<HashMap<String, u64>>,
+    /// 播放统计明细（按播放次数倒序）
+    pub play_stats: RwSignal<Vec<TrackPlayStat>>,
+    /// 随机播放的实际播放历史（用于「上一曲」回退到真正上一首）
+    shuffle_history: RwSignal<Vec<String>>,
+    /// 本次播放累计的有效收听时长（毫秒），达到阈值后计一次播放
+    listen_accum_ms: RwSignal<u64>,
+    /// 本次播放是否已经计入统计，避免同一首重复计数
+    listen_counted: RwSignal<bool>,
+    /// 上一次 timeupdate 的播放位置，用于计算真实收听增量（跳过 seek 跳跃）
+    last_tick_ms: RwSignal<u64>,
+
     pub lx_sources: RwSignal<Vec<LxSourceMeta>>,
     pub lx_supported_sources: RwSignal<Vec<String>>,
     pub lx_active_info: RwSignal<Option<LxInitResult>>,
@@ -157,6 +170,13 @@ impl PlayerState {
             playlist_modal: RwSignal::new(None),
             history: RwSignal::new(Vec::new()),
             settings: RwSignal::new(AppSettings::default()),
+
+            play_counts: RwSignal::new(HashMap::new()),
+            play_stats: RwSignal::new(Vec::new()),
+            shuffle_history: RwSignal::new(Vec::new()),
+            listen_accum_ms: RwSignal::new(0),
+            listen_counted: RwSignal::new(false),
+            last_tick_ms: RwSignal::new(0),
 
             lx_sources: RwSignal::new(Vec::new()),
             lx_supported_sources: RwSignal::new(Vec::new()),
@@ -337,6 +357,7 @@ impl PlayerState {
                 if dur > 0 && self.duration_ms.get_untracked() != dur {
                     self.duration_ms.set(dur);
                 }
+                self.track_listen_progress(cur, dur);
                 // Zero-allocation binary search directly on Vec<LyricLine>
                 let next_idx = self.lyrics.with_untracked(|lines| {
                     if lines.is_empty() {
@@ -469,8 +490,41 @@ impl PlayerState {
                     self.app_version.set(ver);
                 }
             }
+            self.reload_play_stats().await;
             self.refresh_cache_stats();
             self.check_update(true);
+        });
+    }
+
+    /// 重新加载播放统计（启动时、或清空统计后调用）。
+    pub async fn reload_play_stats(self) {
+        if let Ok(stats) = tauri_bridge::stats_list().await {
+            let counts = stats
+                .iter()
+                .map(|s| (s.key(), s.play_count))
+                .collect::<HashMap<String, u64>>();
+            self.play_counts.set(counts);
+            self.play_stats.set(stats);
+        }
+    }
+
+    pub fn play_count_of(self, track_key: &str) -> u64 {
+        self.play_counts
+            .with(|m| m.get(track_key).copied().unwrap_or(0))
+    }
+
+    pub fn clear_play_stats(self) {
+        spawn_local(async move {
+            match tauri_bridge::stats_clear().await {
+                Ok(()) => {
+                    self.play_counts.set(HashMap::new());
+                    self.play_stats.set(Vec::new());
+                    toast_with("已清空播放次数统计", Tone::Success, None);
+                }
+                Err(err) => {
+                    toast_with(format!("清空播放统计失败：{err}"), Tone::Danger, None);
+                }
+            }
         });
     }
 
@@ -896,6 +950,7 @@ impl PlayerState {
         }
         let idx = start_idx.min(tracks.len() - 1);
         self.queue.set(tracks);
+        self.shuffle_history.set(Vec::new());
         self.play_at_index(idx);
     }
 
@@ -939,6 +994,7 @@ impl PlayerState {
             }
             let clamped = idx.min(tracks.len() - 1);
             self.queue.set(tracks);
+            self.shuffle_history.set(Vec::new());
             self.play_at_index_with_source(clamped, source_override);
         } else {
             let key = track.key();
@@ -988,6 +1044,10 @@ impl PlayerState {
         self.duration_ms.set(track.duration_ms);
         self.loading.set(true);
         self.playing.set(false);
+        self.listen_accum_ms.set(0);
+        self.listen_counted.set(false);
+        self.last_tick_ms.set(0);
+        self.push_shuffle_history(&track.key());
         self.current_is_cached.set(false);
         self.current_cache_kind.set(None);
         self.active_source_id.set(Some(track.source.clone()));
@@ -1485,6 +1545,109 @@ impl PlayerState {
         }
     }
 
+    /// 累加本次播放的有效收听时长，达到阈值后把播放次数 +1。
+    ///
+    /// 只累计「连续前进」的小步增量（<= 3s），因此拖动进度条、切换音源导致的跳变
+    /// 不会被误算成收听时长；每首歌每次播放最多计一次。
+    fn track_listen_progress(self, cur: u64, dur: u64) {
+        let prev = self.last_tick_ms.get_untracked();
+        self.last_tick_ms.set(cur);
+
+        if !self.playing.get_untracked() || self.listen_counted.get_untracked() {
+            return;
+        }
+        let Some(track) = self.current_track.get_untracked() else {
+            return;
+        };
+        let delta = cur.saturating_sub(prev);
+        if delta == 0 || delta > 3_000 {
+            return;
+        }
+        let accum = self.listen_accum_ms.get_untracked().saturating_add(delta);
+        self.listen_accum_ms.set(accum);
+
+        let effective_dur = if dur > 0 { dur } else { track.duration_ms };
+        if accum < play_count_threshold(effective_dur) {
+            return;
+        }
+        self.listen_counted.set(true);
+
+        let key = track.key();
+        // 乐观更新，UI 立即显示新的播放次数
+        self.play_counts.update(|map| {
+            let slot = map.entry(key.clone()).or_insert(0);
+            *slot = slot.saturating_add(1);
+        });
+        spawn_local(async move {
+            match tauri_bridge::stats_record_play(&track, accum).await {
+                Ok(stat) => {
+                    let stat_key = stat.track.key();
+                    self.play_counts
+                        .update(|map| {
+                            map.insert(stat_key.clone(), stat.play_count);
+                        });
+                    self.play_stats.update(|list| {
+                        if let Some(slot) = list.iter_mut().find(|s| s.key() == stat_key) {
+                            *slot = stat;
+                        } else {
+                            list.push(stat);
+                        }
+                        list.sort_by(|a, b| {
+                            b.play_count
+                                .cmp(&a.play_count)
+                                .then_with(|| b.last_played_at.cmp(&a.last_played_at))
+                        });
+                    });
+                }
+                Err(err) => {
+                    web_sys::console::warn_1(
+                        &wasm_bindgen::JsValue::from_str(&format!("记录播放次数失败：{err}")),
+                    );
+                }
+            }
+        });
+    }
+
+    /// 随机模式下记录一次「真实播放」的历史，支持上一曲回退。
+    fn push_shuffle_history(self, key: &str) {
+        if self.play_mode.get_untracked() != PlayMode::Shuffle {
+            return;
+        }
+        self.shuffle_history.update(|hist| {
+            if hist.last().map(|k| k.as_str() == key).unwrap_or(false) {
+                return;
+            }
+            hist.push(key.to_string());
+            const MAX_HISTORY: usize = 500;
+            if hist.len() > MAX_HISTORY {
+                let drop_n = hist.len() - MAX_HISTORY;
+                hist.drain(0..drop_n);
+            }
+        });
+    }
+
+    /// 从随机播放历史中取出真正意义上的上一首（跳过已不在队列里的曲目）。
+    fn take_shuffle_prev(self, cur_key: Option<&str>) -> Option<String> {
+        let queue_keys: HashSet<String> = self
+            .queue
+            .with_untracked(|q| q.iter().map(|t| t.key()).collect());
+        let mut target = None;
+        self.shuffle_history.update(|hist| {
+            if let Some(cur) = cur_key {
+                if hist.last().map(|k| k.as_str() == cur).unwrap_or(false) {
+                    hist.pop();
+                }
+            }
+            while let Some(prev) = hist.pop() {
+                if queue_keys.contains(&prev) {
+                    target = Some(prev);
+                    break;
+                }
+            }
+        });
+        target
+    }
+
     fn handle_track_ended(self) {
         let mode = self.play_mode.get_untracked();
         let len = self.queue.with_untracked(|q| q.len());
@@ -1494,6 +1657,10 @@ impl PlayerState {
         let cur = self.queue_index.get_untracked().unwrap_or(0);
         match mode {
             PlayMode::LoopOne => {
+                // 单曲循环重新开始时重置计数窗口，让每一轮完整播放都能计入统计
+                self.listen_accum_ms.set(0);
+                self.listen_counted.set(false);
+                self.last_tick_ms.set(0);
                 self.seek_ms(0);
                 let _ = spawn_local(async move {
                     let _ = tauri_bridge::audio_play().await;
@@ -1512,6 +1679,9 @@ impl PlayerState {
             }
             PlayMode::Shuffle => {
                 if len == 1 {
+                    self.listen_accum_ms.set(0);
+                    self.listen_counted.set(false);
+                    self.last_tick_ms.set(0);
                     self.seek_ms(0);
                     spawn_local(async move {
                         let _ = tauri_bridge::audio_play().await;
@@ -1542,6 +1712,11 @@ impl PlayerState {
             }
             _ => (cur + 1) % len,
         };
+        if next == cur {
+            // 队列只有一首歌：下一曲从头重播，而不是把自己暂停掉
+            self.restart_current();
+            return;
+        }
         self.play_at_index(next);
     }
 
@@ -1550,9 +1725,34 @@ impl PlayerState {
         if len == 0 {
             return;
         }
+        // 随机模式：下一曲是随机的，但上一曲必须回到「真正播放过的上一首」
+        if self.play_mode.get_untracked() == PlayMode::Shuffle {
+            let cur_key = self.current_track.with_untracked(|t| t.as_ref().map(|x| x.key()));
+            if let Some(prev_key) = self.take_shuffle_prev(cur_key.as_deref()) {
+                if let Some(idx) = self
+                    .queue
+                    .with_untracked(|q| q.iter().position(|t| t.key() == prev_key))
+                {
+                    self.play_at_index(idx);
+                    return;
+                }
+            }
+        }
         let cur = self.queue_index.get_untracked().unwrap_or(0);
         let prev = if cur == 0 { len - 1 } else { cur - 1 };
+        if prev == cur {
+            self.restart_current();
+            return;
+        }
         self.play_at_index(prev);
+    }
+
+    /// 单曲队列下重播当前曲目（seek 到 0 并继续播放）。
+    fn restart_current(self) {
+        self.seek_ms(0);
+        spawn_local(async move {
+            let _ = tauri_bridge::audio_play().await;
+        });
     }
 
     pub fn seek_ms(self, ms: u64) {
@@ -1587,6 +1787,13 @@ impl PlayerState {
     pub fn cycle_play_mode(self) {
         let next = self.play_mode.get_untracked().next();
         self.play_mode.set(next);
+        // 切换到随机模式时，以当前曲目作为随机历史的起点；切走时清空历史
+        if next == PlayMode::Shuffle {
+            let cur_key = self.current_track.with_untracked(|t| t.as_ref().map(|x| x.key()));
+            self.shuffle_history.set(cur_key.into_iter().collect());
+        } else {
+            self.shuffle_history.set(Vec::new());
+        }
         let mut settings = self.settings.get_untracked();
         settings.play_mode = play_mode_to_str(next).to_string();
         self.settings.set(settings.clone());
@@ -1667,6 +1874,7 @@ impl PlayerState {
     pub fn clear_queue(self) {
         self.queue.set(Vec::new());
         self.queue_index.set(None);
+        self.shuffle_history.set(Vec::new());
     }
 
     pub fn download_track(self, track: Track) {
@@ -2087,6 +2295,38 @@ impl PlayerState {
 
         #[derive(serde::Deserialize)]
         #[serde(rename_all = "camelCase")]
+        struct AudioOutputLostPayload {
+            #[serde(default)]
+            #[allow(dead_code)]
+            device_id: String,
+            #[serde(default)]
+            reason: String,
+        }
+
+        // 耳机拔掉 / 蓝牙断联：系统默认输出设备消失时自动暂停，避免突然外放
+        tauri_bridge::listen_tauri_event("audio-output-lost", move |payload| {
+            let info =
+                serde_wasm_bindgen::from_value::<AudioOutputLostPayload>(payload).ok();
+            let reason = info
+                .as_ref()
+                .map(|i| i.reason.clone())
+                .filter(|r| !r.is_empty())
+                .unwrap_or_else(|| "removed".to_string());
+            if !self.playing.get_untracked() {
+                return;
+            }
+            tauri_bridge::audio_pause();
+            self.playing.set(false);
+            let msg = if reason == "no-output" {
+                "检测到系统已无可用音频输出设备，已自动暂停播放"
+            } else {
+                "耳机 / 蓝牙设备已断开，已自动暂停播放"
+            };
+            toast_with(msg, Tone::Warning, None);
+        });
+
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
         struct PlayerControlPayload {
             action: String,
             #[serde(default)]
@@ -2199,6 +2439,7 @@ impl PlayerState {
             tracks.swap(i, j);
         }
         self.queue.set(tracks);
+        self.shuffle_history.set(Vec::new());
         self.play_at_index(0);
     }
 
@@ -2390,6 +2631,15 @@ impl PlayerState {
             }
         });
     }
+}
+
+/// 计入一次播放所需的「有效收听时长」：取歌曲时长的一半，并限制在 10s ~ 30s。
+/// 时长未知时按 30s 处理，避免短音频被误判为一次完整播放。
+pub fn play_count_threshold(duration_ms: u64) -> u64 {
+    if duration_ms == 0 {
+        return 30_000;
+    }
+    (duration_ms / 2).clamp(10_000, 30_000)
 }
 
 pub fn play_mode_to_str(mode: PlayMode) -> &'static str {

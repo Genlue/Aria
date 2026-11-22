@@ -559,6 +559,11 @@ async fn cache_manager_persists_audio_lyrics_lru_and_cleanup() {
         .expect("copy cached to download");
     assert_eq!(dl.size_bytes, 64 * 1024);
     assert!(std::path::Path::new(&dl.file_path).exists());
+    assert!(
+        std::path::Path::new(&dl.file_path).starts_with(&dir),
+        "test downloads must stay inside the temp data dir, not the real Music folder: {}",
+        dl.file_path
+    );
 
     // 4. Test LRU eviction respecting protected active track
     cache.set_protected_track(Some(make_track_key(&track1)));
@@ -1641,6 +1646,95 @@ async fn library_download_cache_background_download_stores_song_file() {
     assert_eq!(entry.file_name, "周杰伦 - 稻香.flac");
     assert_eq!(entry.size_bytes, payload.len() as u64);
     assert_eq!(std::fs::read(&cached_path).unwrap(), payload);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn downloads_are_deduped_by_track_and_legacy_duplicates_are_cleaned() {
+    let dir = temp_test_dir("downloads_dedupe");
+    let track = sample_track();
+
+    let legacy = vec![
+        DownloadRecord {
+            id: "dl-old-1".to_string(),
+            track: track.clone(),
+            file_path: "C:/Music/Aria/周杰伦 _ 温岚 - 屋顶.flac".to_string(),
+            size_bytes: 1024,
+            quality: "flac".to_string(),
+            downloaded_at: 100,
+        },
+        // 同一首歌换了个文件名又被下载了一次（历史版本会生成 `_<id>` 副本）
+        DownloadRecord {
+            id: "dl-old-2".to_string(),
+            track: track.clone(),
+            file_path: "C:/Music/Aria/周杰伦 _ 温岚 - 屋顶_5257138.flac".to_string(),
+            size_bytes: 1024,
+            quality: "flac".to_string(),
+            downloaded_at: 200,
+        },
+    ];
+    std::fs::write(
+        dir.join("downloads.json"),
+        serde_json::to_vec_pretty(&legacy).unwrap(),
+    )
+    .unwrap();
+
+    let storage = Storage::new_in_dir(dir.clone()).expect("init storage");
+    let downloads = storage.list_downloads();
+    assert_eq!(downloads.len(), 1, "legacy duplicates should collapse to one row");
+    assert_eq!(downloads[0].id, "dl-old-2", "newest record should win");
+
+    // 再次下载同一首歌（即使落盘到新路径）也不应新增记录
+    storage
+        .record_download(DownloadRecord {
+            id: "dl-new".to_string(),
+            track: track.clone(),
+            file_path: "C:/Music/Aria/周杰伦 _ 温岚 - 屋顶 [wy].flac".to_string(),
+            size_bytes: 2048,
+            quality: "flac".to_string(),
+            downloaded_at: 300,
+        })
+        .unwrap();
+    let downloads = storage.list_downloads();
+    assert_eq!(downloads.len(), 1);
+    assert_eq!(downloads[0].id, "dl-new");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn play_stats_accumulate_and_persist() {
+    let dir = temp_test_dir("play_stats");
+    let track = sample_track();
+
+    {
+        let storage = Storage::new_in_dir(dir.clone()).expect("init storage");
+        storage.record_play(&track, 30_000).unwrap();
+        let stat = storage.record_play(&track, 45_000).unwrap();
+        assert_eq!(stat.play_count, 2);
+        assert_eq!(stat.total_played_ms, 75_000);
+        assert!(stat.last_played_at > 0);
+
+        let other = Track {
+            id: "100".to_string(),
+            name: "稻香".to_string(),
+            ..track.clone()
+        };
+        storage.record_play(&other, 20_000).unwrap();
+        let all = storage.play_stats();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].track.name, "屋顶", "higher play count should rank first");
+    }
+
+    let reloaded = Storage::new_in_dir(dir.clone()).expect("reload storage");
+    let stats = reloaded.play_stats();
+    assert_eq!(stats.len(), 2);
+    assert_eq!(stats[0].play_count, 2);
+    assert_eq!(stats[0].total_played_ms, 75_000);
+
+    reloaded.clear_play_stats().unwrap();
+    assert!(reloaded.play_stats().is_empty());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

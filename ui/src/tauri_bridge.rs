@@ -10,8 +10,8 @@ use crate::types::{
     AppSettings, AudioProbeResult, BackupApplySummary, BackupImportMode, BackupInspectResult,
     BackupScopeSelection, CacheStats, CachedAudioEntry, ChartInfo, DownloadRecord, LibraryState,
     LxInitResult, LxResolvedUrl, LxSourceMeta, LyricData, PlayerRuntimeStatus, PlaylistDetail,
-    PlaylistSummary, SearchResult, StreamInfo, Track, UpdateInfo, UserPlaylist, WebDavConfig,
-    WebDavDownloadResult, WebDavTestResult, WebDavUploadResult,
+    PlaylistSummary, SearchResult, StreamInfo, Track, TrackPlayStat, UpdateInfo, UserPlaylist,
+    WebDavConfig, WebDavDownloadResult, WebDavTestResult, WebDavUploadResult,
 };
 
 fn global_window() -> Option<web_sys::Window> {
@@ -1036,6 +1036,41 @@ pub async fn downloads_list() -> Result<Vec<DownloadRecord>, String> {
         return Ok(Vec::new());
     }
     invoke_empty("downloads_list").await
+}
+
+/* ---- Play Statistics ---- */
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StatsRecordArgs<'a> {
+    track: &'a Track,
+    played_ms: Option<u64>,
+}
+
+pub async fn stats_record_play(track: &Track, played_ms: u64) -> Result<TrackPlayStat, String> {
+    invoke(
+        "stats_record_play",
+        &StatsRecordArgs {
+            track,
+            played_ms: Some(played_ms),
+        },
+    )
+    .await
+}
+
+pub async fn stats_list() -> Result<Vec<TrackPlayStat>, String> {
+    if !has_tauri() {
+        return Ok(Vec::new());
+    }
+    invoke_empty("stats_list").await
+}
+
+pub async fn stats_clear() -> Result<(), String> {
+    if !has_tauri() {
+        return Ok(());
+    }
+    let _: serde_json::Value = invoke_empty("stats_clear").await?;
+    Ok(())
 }
 
 /* ---- LX Custom Sources ---- */
