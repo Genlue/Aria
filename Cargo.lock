@@ -110,7 +110,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "aria"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64 0.22.1",
  "clap",
@@ -133,7 +133,7 @@ dependencies = [
 
 [[package]]
 name = "aria-ui"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "glass-design",
  "js-sys",
