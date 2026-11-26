@@ -245,20 +245,45 @@ pub fn DiscoverPage() -> impl IntoView {
                     </Cluster>
                 </div>
 
-                <Cluster between=true>
+                <StickyBar
+                    actions=Box::new(move || view! {
+                        <Cluster>
+                            {move || view! {
+                                <Badge
+                                    label=format!("{} 首", visible_tracks.with(|v| v.len()))
+                                    variant=BadgeVariant::Neutral
+                                />
+                            }}
+                            <Show when=move || active_playlist.get().is_some()>
+                                <Button
+                                    label="返回发现"
+                                    icon=IconName::ARROW_LEFT
+                                    variant=ButtonVariant::Secondary
+                                    size=Size::Sm
+                                    on_click=Callback::new(move |_| active_playlist.set(None))
+                                />
+                            </Show>
+                            <Button
+                                label="播放全部"
+                                icon=IconName::PLAY
+                                variant=ButtonVariant::Primary
+                                size=Size::Sm
+                                disabled=Signal::derive(move || visible_tracks.with(|t| t.is_empty()))
+                                on_click=Callback::new(move |_| {
+                                    let list = visible_tracks.get_untracked();
+                                    state.play_tracks(list, 0);
+                                })
+                            />
+                        </Cluster>
+                    }.into_any())
+                >
                     <Segmented
                         options=source_options
                         value=Signal::derive(move || source.get())
                         label="选择音乐平台"
                         on_change=Callback::new(move |s| source.set(s))
                     />
-                    {move || view! {
-                        <Badge
-                            label=format!("当前曲目数：{}", visible_tracks.with(|v| v.len()))
-                            variant=BadgeVariant::Neutral
-                        />
-                    }}
-                </Cluster>
+                </StickyBar>
 
                 <Show when=move || active_playlist.get().is_none()>
                     <Stack>

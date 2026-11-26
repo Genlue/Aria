@@ -338,123 +338,158 @@ pub fn SettingsPage() -> impl IntoView {
 
     let cache_total_items = Signal::derive(move || filtered_entries.with(|v| v.len()));
 
-    let tabs = vec![
-        TabItem::new("general", "常规与音频").icon(IconName::SLIDERS),
-        TabItem::new("storage", "缓存与存储").icon(IconName::HARD_DRIVE),
-        TabItem::new("appearance", "外观与歌词").icon(IconName::PALETTE),
-        TabItem::new("backup", "备份与云同步").icon(IconName::CLOUD),
-        TabItem::new("about", "快捷键与关于").icon(IconName::INFO),
+    let categories = [
+        ("general", "常规与音频", "播放音质、默认音源、分页与下载目录", IconName::SLIDERS),
+        ("storage", "缓存与存储", "下载缓存、普通音频缓存与空间清理", IconName::HARD_DRIVE),
+        ("appearance", "外观与歌词", "主题外观、玻璃效果、背景动效与歌词排版", IconName::PALETTE),
+        ("backup", "备份与云同步", "本地 JSON 导入导出与 WebDAV 同步", IconName::CLOUD),
+        ("about", "快捷键与关于", "客户端更新与全局快捷键一览", IconName::INFO),
     ];
 
     view! {
-        <Pad>
-            <Stack>
-                <div class="aria-settings-tabs">
-                    <Tabs
-                        tabs=tabs
-                        value=Signal::derive(move || active_tab.get())
-                        label="设置分类"
-                        on_change=Callback::new(move |t| active_tab.set(t))
-                    />
-                </div>
+        <Columns>
+            <Column width=216 tone=ColumnTone::Subtle aria_label="设置分类">
+                <NavGroup>
+                    <NavSection label="设置" />
+                    {categories.into_iter().map(|(id, label, _, icon)| {
+                        let id_sel = id.to_string();
+                        let id_click = id.to_string();
+                        view! {
+                            <NavItem
+                                icon=icon
+                                label=label
+                                selected=Signal::derive(move || active_tab.get() == id_sel)
+                                on_click=Callback::new(move |_| {
+                                    active_tab.set(id_click.clone());
+                                    if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+                                        if let Ok(Some(el)) = doc.query_selector(".aria-settings-detail > .l-column__scroll") {
+                                            el.set_scroll_top(0);
+                                        }
+                                    }
+                                })
+                            />
+                        }
+                    }).collect_view()}
+                </NavGroup>
+            </Column>
 
-                {move || {
-                    let q = state.page_search_query.get();
-                    let trimmed = q.trim().to_lowercase();
-                    if trimmed.is_empty() {
-                        return None;
-                    }
-                    let matches: Vec<_> = SETTINGS_SEARCH_INDEX
-                        .iter()
-                        .filter(|(_, cat, title, kw)| {
-                            cat.to_lowercase().contains(&trimmed)
-                                || title.to_lowercase().contains(&trimmed)
-                                || kw.to_lowercase().contains(&trimmed)
+            <Column tone=ColumnTone::Plain class="aria-settings-detail" aria_label="设置详情">
+                <Stack>
+                    {move || {
+                        let cur = active_tab.get();
+                        let (title, hint) = match cur.as_str() {
+                            "storage" => ("缓存与存储", "管理独立下载缓存、试听缓存容量与清理策略"),
+                            "appearance" => ("外观与歌词", "主题模式、强调色、液态玻璃效果与沉浸播放排版"),
+                            "backup" => ("备份与云同步", "本地 JSON 备份恢复与坚果云 WebDAV 云同步"),
+                            "about" => ("快捷键与关于", "软件版本更新检查与全局快捷键说明"),
+                            _ => ("常规与音频", "默认播放音质、搜索音源、分页数量与下载目录"),
+                        };
+                        view! {
+                            <div class="aria-column-head">
+                                <h1 class="aria-column-head__title">{title}</h1>
+                                <p class="aria-column-head__hint">{hint}</p>
+                            </div>
+                        }
+                    }}
+
+                    {move || {
+                        let q = state.page_search_query.get();
+                        let trimmed = q.trim().to_lowercase();
+                        if trimmed.is_empty() {
+                            return None;
+                        }
+                        let matches: Vec<_> = SETTINGS_SEARCH_INDEX
+                            .iter()
+                            .filter(|(_, cat, title, kw)| {
+                                cat.to_lowercase().contains(&trimmed)
+                                    || title.to_lowercase().contains(&trimmed)
+                                    || kw.to_lowercase().contains(&trimmed)
+                            })
+                            .copied()
+                            .collect();
+                        let match_count = matches.len();
+                        let badge_label = format!("设置搜索「{}」：{match_count} 项匹配", q.trim());
+                        Some(view! {
+                            <Card>
+                                <Pad>
+                                    <Stack>
+                                        <Cluster between=true>
+                                            <Badge
+                                                label=badge_label
+                                                variant=BadgeVariant::Accent
+                                            />
+                                            <Chip
+                                                label="清除搜索"
+                                                icon=IconName::X
+                                                size=Size::Sm
+                                                on_click=Callback::new(move |_| state.page_search_query.set(String::new()))
+                                            />
+                                        </Cluster>
+                                        {if matches.is_empty() {
+                                            view! {
+                                                <div class="aria-muted">"未找到匹配的设置项，可尝试搜索「缓存」「音质」「歌词」「WebDAV」等关键词"</div>
+                                            }.into_any()
+                                        } else {
+                                            view! {
+                                                <div class="aria-chips">
+                                                    {matches.into_iter().map(|(tab_id, cat, title, _)| {
+                                                        let tid = tab_id.to_string();
+                                                        view! {
+                                                            <Chip
+                                                                label=format!("{cat} · {title}")
+                                                                size=Size::Sm
+                                                                selected=active_tab.get() == tab_id
+                                                                on_click=Callback::new(move |_| {
+                                                                    active_tab.set(tid.clone());
+                                                                })
+                                                            />
+                                                        }
+                                                    }).collect_view()}
+                                                </div>
+                                            }.into_any()
+                                        }}
+                                    </Stack>
+                                </Pad>
+                            </Card>
                         })
-                        .copied()
-                        .collect();
-                    let match_count = matches.len();
-                    let badge_label = format!("设置搜索「{}」：{match_count} 项匹配", q.trim());
-                    Some(view! {
-                        <Card>
-                            <Pad>
-                                <Stack>
-                                    <Cluster between=true>
-                                        <Badge
-                                            label=badge_label
-                                            variant=BadgeVariant::Accent
-                                        />
-                                        <Chip
-                                            label="清除搜索"
-                                            icon=IconName::X
-                                            size=Size::Sm
-                                            on_click=Callback::new(move |_| state.page_search_query.set(String::new()))
-                                        />
-                                    </Cluster>
-                                    {if matches.is_empty() {
-                                        view! {
-                                            <div class="aria-muted">"未找到匹配的设置项，可尝试搜索「缓存」「音质」「歌词」「WebDAV」等关键词"</div>
-                                        }.into_any()
-                                    } else {
-                                        view! {
-                                            <div class="aria-chips">
-                                                {matches.into_iter().map(|(tab_id, cat, title, _)| {
-                                                    let tid = tab_id.to_string();
-                                                    view! {
-                                                        <Chip
-                                                            label=format!("{cat} · {title}")
-                                                            size=Size::Sm
-                                                            selected=active_tab.get() == tab_id
-                                                            on_click=Callback::new(move |_| {
-                                                                active_tab.set(tid.clone());
-                                                            })
-                                                        />
-                                                    }
-                                                }).collect_view()}
-                                            </div>
-                                        }.into_any()
-                                    }}
-                                </Stack>
-                            </Pad>
-                        </Card>
-                    })
-                }}
+                    }}
 
-                <Show when=move || active_tab.get() == "general">
-                    <GeneralSettingsTab state=state dl_dir=dl_dir />
-                </Show>
+                    <Show when=move || active_tab.get() == "general">
+                        <GeneralSettingsTab state=state dl_dir=dl_dir />
+                    </Show>
 
-                <Show when=move || active_tab.get() == "storage">
-                    <StorageSettingsTab
-                        state=state
-                        busy_clearing=busy_clearing
-                        cache_dialog_open=cache_dialog_open
-                        cached_entries=cached_entries
-                        lib_cached_entries=lib_cached_entries
-                        on_open_cache_dialog=Callback::new(move |tab_name: String| {
-                            cache_dialog_tab.set(tab_name);
-                            cache_dialog_open.set(true);
-                            load_cached_entries();
-                        })
-                        on_refresh_cache_dialog=Callback::new(move |_| {
-                            load_cached_entries();
-                        })
-                    />
-                </Show>
+                    <Show when=move || active_tab.get() == "storage">
+                        <StorageSettingsTab
+                            state=state
+                            busy_clearing=busy_clearing
+                            cache_dialog_open=cache_dialog_open
+                            cached_entries=cached_entries
+                            lib_cached_entries=lib_cached_entries
+                            on_open_cache_dialog=Callback::new(move |tab_name: String| {
+                                cache_dialog_tab.set(tab_name);
+                                cache_dialog_open.set(true);
+                                load_cached_entries();
+                            })
+                            on_refresh_cache_dialog=Callback::new(move |_| {
+                                load_cached_entries();
+                            })
+                        />
+                    </Show>
 
-                <Show when=move || active_tab.get() == "appearance">
-                    <AppearanceSettingsTab state=state />
-                </Show>
+                    <Show when=move || active_tab.get() == "appearance">
+                        <AppearanceSettingsTab state=state />
+                    </Show>
 
-                <Show when=move || active_tab.get() == "backup">
-                    <BackupSettingsTab state=state backup=backup dl_dir=dl_dir />
-                </Show>
+                    <Show when=move || active_tab.get() == "backup">
+                        <BackupSettingsTab state=state backup=backup dl_dir=dl_dir />
+                    </Show>
 
-                <Show when=move || active_tab.get() == "about">
-                    <AboutSettingsTab state=state />
-                </Show>
-            </Stack>
-        </Pad>
+                    <Show when=move || active_tab.get() == "about">
+                        <AboutSettingsTab state=state />
+                    </Show>
+                </Stack>
+            </Column>
+        </Columns>
 
         <Dialog
             open=Signal::derive(move || cache_dialog_open.get())

@@ -1180,11 +1180,14 @@ pub fn NowPlayingView() -> impl IntoView {
                                             .or_else(|| Some(state.settings.get().quality));
                                         let title_attr = t.name.clone();
                                         let sub_attr = sub.clone();
+                                        let track_detail = t.clone();
+                                        let quality_detail = quality.clone();
+                                        let source_detail = state.active_source_badge(&t.source);
                                         view! {
                                             <h1 class="aria-np-title" title=title_attr>{t.name}</h1>
                                             <p class="aria-np-sub" title=sub_attr>{sub}</p>
                                             <div class="aria-np-badges">
-                                                <Badge label=state.active_source_badge(&t.source) variant=BadgeVariant::Neutral />
+                                                <Badge label=source_detail variant=BadgeVariant::Neutral />
                                                 {quality.filter(|q| !q.is_empty()).map(|q| {
                                                     let label = format_quality_badge(&q);
                                                     view! {
@@ -1193,18 +1196,72 @@ pub fn NowPlayingView() -> impl IntoView {
                                                         </span>
                                                     }
                                                 })}
-                                                <span class="aria-np-lossless" title="该歌曲累计播放次数">
+                                                <ExpandCard
+                                                    trigger_mode=ExpandTrigger::Both
+                                                    origin=ExpandOrigin::BottomStart
+                                                    surface=ExpandSurface::Sheet
+                                                    width=310
+                                                    max_height=320
+                                                    closable=true
+                                                    label="曲目音频与缓存详情"
+                                                    trigger=Box::new(move || {
+                                                        let count = state.current_track.with(|cur| {
+                                                            cur.as_ref()
+                                                                .map(|x| state.play_count_of(&x.key()))
+                                                                .unwrap_or(0)
+                                                        });
+                                                        view! {
+                                                            <span
+                                                                class="aria-np-lossless aria-np-detail-trigger"
+                                                                title="悬停预览 / 点击锁定音频与缓存详情"
+                                                            >
+                                                                {format!("播放 {count} 次 · 详情")}
+                                                            </span>
+                                                        }
+                                                        .into_any()
+                                                    })
+                                                    header=Box::new(move || view! {
+                                                        <Cluster>
+                                                            <Icon name=IconName::INFO size=15 />
+                                                            <strong>"音频与缓存详情"</strong>
+                                                        </Cluster>
+                                                    }.into_any())
+                                                >
                                                     {move || {
-                                                        let count = state
-                                                            .current_track
-                                                            .with(|t| {
-                                                                t.as_ref()
-                                                                    .map(|x| state.play_count_of(&x.key()))
-                                                                    .unwrap_or(0)
-                                                            });
-                                                        format!("播放 {count} 次")
+                                                        let src_text = state.active_source_badge(&track_detail.source);
+                                                        let count_text = format!("{} 次", state.play_count_of(&track_detail.key()));
+                                                        let cache_text = if state.current_is_cached.get() {
+                                                            if state.current_cache_kind.get().as_deref() == Some("library") {
+                                                                "收藏/歌单独立下载缓存（免解析）"
+                                                            } else {
+                                                                "普通本地音频缓存（免解析）"
+                                                            }
+                                                        } else {
+                                                            "在线流媒体直连"
+                                                        };
+                                                        let q_text = quality_detail
+                                                            .as_deref()
+                                                            .filter(|q| !q.is_empty())
+                                                            .map(format_quality_badge)
+                                                            .unwrap_or_else(|| "默认音质".to_string());
+                                                        let alb_text = if track_detail.album.trim().is_empty() {
+                                                            "—".to_string()
+                                                        } else {
+                                                            track_detail.album.clone()
+                                                        };
+                                                        let dur_text = format_duration(track_detail.duration_ms);
+                                                        view! {
+                                                            <PropList title="曲目参数">
+                                                                <PropRow label="当前音源"><span>{src_text}</span></PropRow>
+                                                                <PropRow label="播放音质"><span>{q_text}</span></PropRow>
+                                                                <PropRow label="缓存来源"><span>{cache_text}</span></PropRow>
+                                                                <PropRow label="累计播放"><span>{count_text}</span></PropRow>
+                                                                <PropRow label="所属专辑"><span>{alb_text}</span></PropRow>
+                                                                <PropRow label="时长"><span>{dur_text}</span></PropRow>
+                                                            </PropList>
+                                                        }
                                                     }}
-                                                </span>
+                                                </ExpandCard>
                                                 {move || state.current_is_cached.get().then(|| {
                                                     let is_lib = state
                                                         .current_cache_kind

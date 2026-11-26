@@ -4,24 +4,8 @@
   --aria-playerbar-h: 84px;
 }
 
-/* Liquid Glass backdrop layer (adapts dynamically to theme mode & accent color) */
-#wallpaper[data-source="demo"] {
-  background:
-    radial-gradient(1080px 760px at 14% 10%, rgb(var(--accent-rgb, 10 132 255) / 0.44), transparent 64%),
-    radial-gradient(920px 680px at 84% 14%, color-mix(in srgb, var(--accent, #0a84ff) 32%, rgb(120 130 185 / 0.24)), transparent 60%),
-    radial-gradient(980px 880px at 72% 92%, color-mix(in srgb, var(--accent, #0a84ff) 22%, rgb(46 92 128 / 0.30)), transparent 62%),
-    linear-gradient(158deg, #12141e 0%, #171926 48%, #14151e 100%);
-  background-size: cover;
-  transition: background 280ms var(--ease-out);
-}
-
-[data-theme="light"] #wallpaper[data-source="demo"] {
-  background:
-    radial-gradient(1000px 720px at 16% 8%, rgb(var(--accent-rgb, 10 132 255) / 0.28), transparent 62%),
-    radial-gradient(900px 640px at 84% 14%, color-mix(in srgb, var(--accent, #0a84ff) 16%, rgb(224 232 246 / 0.55)), transparent 58%),
-    radial-gradient(1000px 840px at 72% 92%, rgb(var(--accent-rgb, 10 132 255) / 0.14), transparent 62%),
-    linear-gradient(158deg, #e7edf6 0%, #eff2f7 48%, #eaeef5 100%);
-}
+/* Liquid Glass backdrop (#wallpaper) and accent-tinted frosted sidebar (.l-app > .l-nav)
+   are provided natively by GlassDesign v0.12.0 tokens.css, 17-materials.css, and effects.css. */
 
 .l-main {
   background: color-mix(in srgb, var(--surface-content) 92%, transparent);
@@ -33,52 +17,20 @@
 }
 
 .l-app > .l-nav {
-  border-right: 1px solid var(--line-soft);
-  -webkit-backdrop-filter: blur(34px) saturate(1.5);
-  backdrop-filter: blur(34px) saturate(1.5);
   transition:
     transform var(--nav-dur) var(--nav-ease),
     visibility 0s,
     background 260ms var(--ease-out);
 }
 
-[data-theme="dark"] .l-app > .l-nav {
-  background:
-    radial-gradient(130% 62% at 15% 0%, rgb(var(--accent-rgb, 10 132 255) / 0.24), transparent 70%),
-    radial-gradient(110% 58% at 88% 100%, rgb(var(--accent-rgb, 10 132 255) / 0.13), transparent 72%),
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--surface-window) 78%, rgb(var(--accent-rgb, 10 132 255) / 0.22)) 0%,
-      color-mix(in srgb, var(--surface-sunken) 86%, transparent) 100%
-    );
-}
-
-[data-theme="light"] .l-app > .l-nav {
-  background:
-    radial-gradient(130% 62% at 15% 0%, rgb(var(--accent-rgb, 10 132 255) / 0.16), transparent 70%),
-    radial-gradient(110% 58% at 88% 100%, rgb(var(--accent-rgb, 10 132 255) / 0.08), transparent 72%),
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--surface-window) 84%, rgb(var(--accent-rgb, 10 132 255) / 0.12)) 0%,
-      color-mix(in srgb, var(--surface-sunken) 90%, transparent) 100%
-    );
-}
-
-[data-theme="dark"][data-nav-bg="neutral"] .l-app > .l-nav {
-  background: color-mix(in srgb, var(--surface-sunken) 86%, transparent);
-}
-
-[data-theme="light"][data-nav-bg="neutral"] .l-app > .l-nav {
-  background: color-mix(in srgb, var(--surface-sunken) 90%, transparent);
-}
-
 .l-app > .c-dock {
   z-index: 3;
 }
 
-/* Reserve space at the bottom of the scrollable stage for the PlayerBar,
+/* Reserve space at the bottom of the scrollable stage and Columns scrollers for the PlayerBar,
    and keep top content tight beneath the floating toolbar capsules */
-.aria-shell .l-stage {
+.aria-shell .l-stage,
+.aria-shell .l-column__scroll {
   padding-bottom: calc(var(--aria-playerbar-h) + var(--s-8));
 }
 
@@ -2032,12 +1984,38 @@
   padding-right: 4px;
 }
 
-/* Settings category tabs & Backup scope grid */
-.aria-settings-tabs {
+/* Settings Columns detail header & Backup scope grid */
+.aria-column-head {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  gap: 2px;
   padding-bottom: var(--s-2);
-  border-bottom: 1px solid var(--line-soft);
+}
+
+.aria-column-head__title {
+  font-family: var(--font-display);
+  font-size: var(--fs-22);
+  font-weight: 700;
+  line-height: var(--lh-tight);
+  letter-spacing: var(--tracking-title);
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.aria-column-head__hint {
+  font-size: var(--fs-12);
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+.aria-np-detail-trigger {
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out);
+}
+
+.aria-np-detail-trigger:hover {
+  background: rgb(255 255 255 / 0.22);
+  border-color: rgb(255 255 255 / 0.34);
 }
 
 .aria-backup-scopes {
@@ -2094,23 +2072,25 @@
 }
 
 /* ==========================================================================
-   Custom Playlists Workspace — Master-Detail Split & Card Gallery
+   Custom Playlists Workspace — Columns Master-Detail & Card Gallery
    ========================================================================== */
 
-.aria-pl-workspace {
-  display: grid;
-  grid-template-columns: 276px minmax(0, 1fr);
-  gap: var(--s-6);
-  align-items: start;
-}
-
-.aria-pl-sidebar {
-  position: sticky;
-  top: var(--s-3);
+.aria-pl-col-title {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
   min-width: 0;
 }
 
-.aria-pl-sidebar .c-search {
+.aria-pl-col-title__name {
+  font-family: var(--font-display);
+  font-size: var(--fs-15);
+  font-weight: 700;
+  letter-spacing: var(--tracking-title);
+  color: var(--text-primary);
+}
+
+.aria-pl-list-col .c-search {
   width: 100%;
 }
 
@@ -2118,9 +2098,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--s-2);
-  max-height: calc(100vh - 250px);
-  overflow-y: auto;
-  padding-right: 2px;
 }
 
 .aria-pl-nav-item {
@@ -2488,18 +2465,6 @@
 }
 
 @media (max-width: 900px) {
-  .aria-pl-workspace {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .aria-pl-sidebar {
-    position: static;
-  }
-
-  .aria-pl-nav-list {
-    max-height: 240px;
-  }
-
   .aria-pl-hero {
     grid-template-columns: auto minmax(0, 1fr);
   }
@@ -2507,6 +2472,23 @@
   .aria-pl-hero__actions {
     grid-column: 1 / -1;
     justify-content: flex-start;
+  }
+}
+
+@media (max-width: 760px) {
+  .aria-shell .l-columns {
+    flex-direction: column;
+  }
+
+  .aria-shell .l-columns > .l-column[data-fixed="1"] {
+    flex: 0 0 auto;
+    width: 100%;
+    height: 220px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+
+  .aria-shell .l-columns > .l-column[data-fixed="1"]::after {
+    display: none;
   }
 }
 
@@ -2603,14 +2585,24 @@
   margin-inline-start: var(--s-3);
 }
 
-/* ---- 玻璃效果档位（GlassDesign 在 <html> 写 data-gd-effects） ---- */
-/* 库内组件的降级由 GlassDesign 自带 CSS 处理；这里补齐 Aria 自有材质。
-   沉浸舞台的 --surface-elevated 已在 .aria-now-playing 词表里按舞台色调校准，
-   “性能优先”与系统“减少透明度”共用同一套兜底，不会再冒出白色胶囊。 */
-:root[data-gd-effects="solid"] .l-app > .l-nav {
-  background: var(--surface-sunken);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+/* ---- 玻璃效果档位与连续圆角双轨制（同步 GlassDesign v0.12.0） ---- */
+/* 库内组件（含 .l-nav、StickyBar、ExpandCard）的降级由 GlassDesign effects.css 处理；
+   这里补齐 Aria 自有的沉浸舞台材质降级，并同步 superellipse(1.15) 连续圆角。 */
+@supports (corner-shape: superellipse(1.15)) {
+  .aria-hero,
+  .aria-playlist-card,
+  .aria-queue-item,
+  .aria-backup-scope-card,
+  .aria-pl-nav-item,
+  .aria-pl-picker-row,
+  .aria-pl-cover-picker__item,
+  .aria-np-bg-effect-btn,
+  .aria-kbd,
+  .aria-np-lossless,
+  .aria-np-cached,
+  .aria-np-lyrics .c-lyric__line {
+    corner-shape: var(--corner-shape, superellipse(1.15));
+  }
 }
 
 :root[data-gd-effects="solid"] .aria-np-cover .c-cover__play,
@@ -2637,4 +2629,22 @@
   box-shadow:
     0 1px 4px rgb(0 0 0 / 0.42),
     inset 0 0 0 0.5px rgb(0 0 0 / 0.14);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .aria-np-cover .c-cover__play,
+  .aria-np-lossless,
+  .aria-np-cached,
+  .aria-np-playbtn {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .aria-np-cover .c-cover__play {
+    background: rgb(0 0 0 / 0.55);
+  }
+
+  .aria-np-playbtn {
+    background: rgb(64 66 78 / 0.92);
+  }
 }

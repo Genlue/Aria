@@ -1596,8 +1596,8 @@ dependencies = [
 
 [[package]]
 name = "glass-design"
-version = "0.10.1"
-source = "git+https://github.com/Genlue/GlassDesign?tag=v0.10.1#e8acea592e17fccef38fbcf56dcdfc968eeb5e88"
+version = "0.12.0"
+source = "git+https://github.com/Genlue/GlassDesign?tag=v0.12.0#ba97e8e8f7d7246e05ebe74de1ac97cd3b7de5fc"
 dependencies = [
  "js-sys",
  "leptos",
@@ -1608,7 +1608,7 @@ dependencies = [
 [[package]]
 name = "glass-design-host"
 version = "0.9.0"
-source = "git+https://github.com/Genlue/GlassDesign?tag=v0.9.0#e50904c921f066df698871c31f1ddb3a1a823328"
+source = "git+https://github.com/Genlue/GlassDesign?tag=v0.12.0#ba97e8e8f7d7246e05ebe74de1ac97cd3b7de5fc"
 dependencies = [
  "tauri",
 ]
@@ -3527,7 +3527,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5633,7 +5633,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

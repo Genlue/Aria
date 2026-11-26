@@ -350,6 +350,34 @@ pub fn SourcesPage() -> impl IntoView {
                                                 match rt_opt {
                                                     Some(info) if info.ok => {
                                                         let keys: Vec<String> = info.sources.keys().cloned().collect();
+                                                        let card_name = display_name.clone();
+                                                        let card_ver = if display_ver.is_empty() {
+                                                            "—".to_string()
+                                                        } else {
+                                                            format!("v{display_ver}")
+                                                        };
+                                                        let card_author = meta_opt
+                                                            .as_ref()
+                                                            .map(|m| m.author.as_str())
+                                                            .filter(|s| !s.is_empty())
+                                                            .unwrap_or("未知")
+                                                            .to_string();
+                                                        let card_prio = if is_primary {
+                                                            "主音源 (#1)".to_string()
+                                                        } else {
+                                                            format!("备用 #{}", idx + 1)
+                                                        };
+                                                        let card_platforms = keys
+                                                            .iter()
+                                                            .map(|k| source_label(k))
+                                                            .collect::<Vec<_>>()
+                                                            .join(" / ");
+                                                        let card_desc = meta_opt
+                                                            .as_ref()
+                                                            .map(|m| m.description.as_str())
+                                                            .filter(|s| !s.is_empty())
+                                                            .unwrap_or("标准 LX Music v2 自定义音源")
+                                                            .to_string();
                                                         view! {
                                                             <Stack>
                                                                 <Cluster between=true>
@@ -364,6 +392,34 @@ pub fn SourcesPage() -> impl IntoView {
                                                                         {(!display_ver.is_empty()).then(|| view! {
                                                                             <span class="aria-muted">{format!("v{display_ver}")}</span>
                                                                         })}
+                                                                        <ExpandCard
+                                                                            trigger_mode=ExpandTrigger::Hover
+                                                                            origin=ExpandOrigin::TopStart
+                                                                            surface=ExpandSurface::Panel
+                                                                            width=320
+                                                                            max_height=300
+                                                                            label="音源详情"
+                                                                            trigger=Box::new(move || view! {
+                                                                                <span class="c-chip c-chip--sm" style="cursor:default">
+                                                                                    <Icon name=IconName::INFO size=12 />
+                                                                                    <span>"详情"</span>
+                                                                                </span>
+                                                                            }.into_any())
+                                                                            header=Box::new(move || view! {
+                                                                                <Cluster>
+                                                                                    <Icon name=IconName::PUZZLE size=15 />
+                                                                                    <strong>{card_name.clone()}</strong>
+                                                                                </Cluster>
+                                                                            }.into_any())
+                                                                        >
+                                                                            <PropList title="音源信息">
+                                                                                <PropRow label="版本"><span>{card_ver}</span></PropRow>
+                                                                                <PropRow label="作者"><span>{card_author}</span></PropRow>
+                                                                                <PropRow label="优先级"><span>{card_prio}</span></PropRow>
+                                                                                <PropRow label="支持平台"><span>{card_platforms}</span></PropRow>
+                                                                                <PropRow label="说明"><span>{card_desc}</span></PropRow>
+                                                                            </PropList>
+                                                                        </ExpandCard>
                                                                     </Cluster>
                                                                     <Cluster>
                                                                         {(!is_primary).then(|| view! {

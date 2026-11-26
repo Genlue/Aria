@@ -15,11 +15,17 @@ pub fn page_bounds(total: usize, page: u32, page_size: usize) -> (usize, usize, 
     (start, end, safe_page, total_pages)
 }
 
-/// 翻页后将主滚动舞台平滑回到顶部。
+/// 翻页后将主滚动舞台或当前分栏容器平滑回到顶部。
 pub fn scroll_stage_to_top() {
     if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
-        if let Ok(Some(el)) = doc.query_selector(".l-stage") {
-            el.set_scroll_top(0);
+        if let Ok(nodes) = doc.query_selector_all(".l-stage, .l-column__scroll") {
+            for i in 0..nodes.length() {
+                if let Some(node) = nodes.get(i) {
+                    if let Ok(el) = wasm_bindgen::JsCast::dyn_into::<web_sys::Element>(node) {
+                        el.set_scroll_top(0);
+                    }
+                }
+            }
         }
     }
 }

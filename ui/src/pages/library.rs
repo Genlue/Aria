@@ -999,26 +999,13 @@ pub fn FavoritesPage() -> impl IntoView {
     view! {
         <Pad>
             <Stack>
-                <Cluster between=true>
-                    <Tabs
-                        tabs=vec![
-                            TabItem::new("favorites", "我喜欢的音乐"),
-                            TabItem::new("history", "最近播放"),
-                            TabItem::new("stats", "播放统计"),
-                        ]
-                        value=Signal::derive(move || tab.get())
-                        label="收藏与历史"
-                        on_change=Callback::new(move |t| {
-                            tab.set(t);
-                            selection.clear();
-                        })
-                    />
-                    <Cluster>
+                <StickyBar
+                    actions=Box::new(move || view! {
                         <Show when=move || tab.get() == "favorites">
                             <Select
                                 options=sort_options.clone()
                                 value=fav_sort_mode
-                                width=164
+                                width=156
                                 label="收藏排序方式"
                                 on_change=Callback::new(move |val: String| {
                                     let mut next = state.settings.get_untracked();
@@ -1032,6 +1019,7 @@ pub fn FavoritesPage() -> impl IntoView {
                                 label="清空统计"
                                 icon=IconName::TRASH
                                 variant=ButtonVariant::Secondary
+                                size=Size::Sm
                                 disabled=Signal::derive(move || state.play_stats.with(|l| l.is_empty()))
                                 on_click=Callback::new(move |_| confirm_clear_stats.set(true))
                             />
@@ -1044,6 +1032,7 @@ pub fn FavoritesPage() -> impl IntoView {
                                         label=if is_multi { "完成" } else { "批量管理" }
                                         icon=if is_multi { IconName::CHECK } else { IconName::SQUARE_CHECK }
                                         variant=if is_multi { ButtonVariant::Tonal } else { ButtonVariant::Secondary }
+                                        size=Size::Sm
                                         disabled=Signal::derive(move || {
                                             !selection.active.get() && displayed_tracks.with(|l| l.is_empty())
                                         })
@@ -1056,14 +1045,29 @@ pub fn FavoritesPage() -> impl IntoView {
                             label="播放全部"
                             icon=IconName::PLAY
                             variant=ButtonVariant::Primary
+                            size=Size::Sm
                             disabled=Signal::derive(move || displayed_tracks.with(|l| l.is_empty()))
                             on_click=Callback::new(move |_| {
                                 let list = displayed_tracks.get_untracked();
                                 state.play_tracks(list, 0);
                             })
                         />
-                    </Cluster>
-                </Cluster>
+                    }.into_any())
+                >
+                    <Tabs
+                        tabs=vec![
+                            TabItem::new("favorites", "我喜欢的音乐"),
+                            TabItem::new("history", "最近播放"),
+                            TabItem::new("stats", "播放统计"),
+                        ]
+                        value=Signal::derive(move || tab.get())
+                        label="收藏与历史"
+                        on_change=Callback::new(move |t| {
+                            tab.set(t);
+                            selection.clear();
+                        })
+                    />
+                </StickyBar>
 
                 {move || {
                     let q = state.page_search_query.get();
@@ -2730,113 +2734,114 @@ pub fn PlaylistsPage() -> impl IntoView {
                     </div>
                 </div>
 
+                {(!is_empty).then(|| {
+                    let pid_sort = pid_sort.clone();
+                    view! {
+                        <StickyBar
+                            actions=Box::new(move || {
+                                let pid_sort = pid_sort.clone();
+                                view! {
+                                    <Select
+                                        options=vec![
+                                            SelectOption::new("", "曲目排序…"),
+                                            SelectOption::new("name:asc", "按歌名 (A → Z)"),
+                                            SelectOption::new("name:desc", "按歌名 (Z → A)"),
+                                            SelectOption::new("artist:asc", "按歌手名"),
+                                            SelectOption::new("album:asc", "按专辑名"),
+                                            SelectOption::new("duration:asc", "按时长 (短 → 长)"),
+                                            SelectOption::new("duration:desc", "按时长 (长 → 短)"),
+                                            SelectOption::new("source:asc", "按音源平台"),
+                                            SelectOption::new("reverse", "倒序排列"),
+                                        ]
+                                        value=Signal::derive(|| String::new())
+                                        width=136
+                                        label="曲目排序"
+                                        on_change=Callback::new(move |val: String| {
+                                            if val.is_empty() {
+                                                return;
+                                            }
+                                            let pid = pid_sort.clone();
+                                            match val.as_str() {
+                                                "name:asc" => state.sort_playlist(pid, "name".into(), false, "按歌名 (A → Z) 排序".into()),
+                                                "name:desc" => state.sort_playlist(pid, "name".into(), true, "按歌名 (Z → A) 排序".into()),
+                                                "artist:asc" => state.sort_playlist(pid, "artist".into(), false, "按歌手名排序".into()),
+                                                "album:asc" => state.sort_playlist(pid, "album".into(), false, "按专辑名排序".into()),
+                                                "duration:asc" => state.sort_playlist(pid, "duration".into(), false, "按时长从短到长排序".into()),
+                                                "duration:desc" => state.sort_playlist(pid, "duration".into(), true, "按时长从长到短排序".into()),
+                                                "source:asc" => state.sort_playlist(pid, "source".into(), false, "按音源平台归类".into()),
+                                                "reverse" => state.sort_playlist(pid, "reverse".into(), false, "倒序排列".into()),
+                                                _ => {}
+                                            }
+                                        })
+                                    />
+                                    {move || {
+                                        let is_multi = selection.active.get();
+                                        view! {
+                                            <Button
+                                                label=if is_multi { "完成多选" } else { "批量管理" }
+                                                icon=if is_multi { IconName::CHECK } else { IconName::SQUARE_CHECK }
+                                                variant=if is_multi { ButtonVariant::Tonal } else { ButtonVariant::Secondary }
+                                                size=Size::Sm
+                                                on_click=Callback::new(move |_| selection.toggle_mode())
+                                            />
+                                        }
+                                    }}
+                                }.into_any()
+                            })
+                        >
+                            <SearchField
+                                value=Signal::derive(move || track_query.get())
+                                placeholder="搜索歌单内歌曲..."
+                                width=188
+                                on_input=Callback::new(move |v| track_query.set(v))
+                            />
+                            {move || {
+                                let counts = source_counts.get();
+                                (counts.len() > 1).then(|| {
+                                    let cur_f = track_source_filter.get();
+                                    view! {
+                                        <div class="aria-chips">
+                                            <Chip
+                                                label="全部音源"
+                                                size=Size::Sm
+                                                selected=cur_f == "all"
+                                                on_click=Callback::new(move |_| track_source_filter.set("all".into()))
+                                            />
+                                            {counts.into_iter().map(|(src, cnt)| {
+                                                let src_val = src.clone();
+                                                let is_sel = cur_f == src;
+                                                view! {
+                                                    <Chip
+                                                        label=format!("{} ({})", source_label(&src), cnt)
+                                                        size=Size::Sm
+                                                        selected=is_sel
+                                                        on_click=Callback::new(move |_| {
+                                                            track_source_filter.set(src_val.clone());
+                                                        })
+                                                    />
+                                                }
+                                            }).collect_view()}
+                                        </div>
+                                    }
+                                })
+                            }}
+                        </StickyBar>
+                    }
+                })}
+
+                <Show when=move || selection.active.get()>
+                    <BatchToolbar
+                        selection=selection
+                        tracks=filtered_tracks
+                        picker_tracks=picker_tracks
+                        show_like=true
+                        remove_playlist_id=MaybeProp::derive(move || current_playlist_id.get())
+                    />
+                </Show>
+
                 <Card>
                     <Pad>
                         <Stack>
-                            {(!is_empty).then(|| {
-                                let pid_sort = pid_sort.clone();
-                                view! {
-                                    <Cluster between=true>
-                                        <div class="aria-chips">
-                                            <SearchField
-                                                value=Signal::derive(move || track_query.get())
-                                                placeholder="搜索歌单内歌曲 / 歌手 / 专辑..."
-                                                width=220
-                                                on_input=Callback::new(move |v| track_query.set(v))
-                                            />
-                                            {move || {
-                                                let counts = source_counts.get();
-                                                (counts.len() > 1).then(|| {
-                                                    let cur_f = track_source_filter.get();
-                                                    view! {
-                                                        <div class="aria-chips">
-                                                            <Chip
-                                                                label="全部音源"
-                                                                size=Size::Sm
-                                                                selected=cur_f == "all"
-                                                                on_click=Callback::new(move |_| track_source_filter.set("all".into()))
-                                                            />
-                                                            {counts.into_iter().map(|(src, cnt)| {
-                                                                let src_val = src.clone();
-                                                                let is_sel = cur_f == src;
-                                                                view! {
-                                                                    <Chip
-                                                                        label=format!("{} ({})", source_label(&src), cnt)
-                                                                        size=Size::Sm
-                                                                        selected=is_sel
-                                                                        on_click=Callback::new(move |_| {
-                                                                            track_source_filter.set(src_val.clone());
-                                                                        })
-                                                                    />
-                                                                }
-                                                            }).collect_view()}
-                                                        </div>
-                                                    }
-                                                })
-                                            }}
-                                        </div>
-
-                                        <Cluster>
-                                            <Select
-                                                options=vec![
-                                                    SelectOption::new("", "曲目排序…"),
-                                                    SelectOption::new("name:asc", "按歌名 (A → Z)"),
-                                                    SelectOption::new("name:desc", "按歌名 (Z → A)"),
-                                                    SelectOption::new("artist:asc", "按歌手名"),
-                                                    SelectOption::new("album:asc", "按专辑名"),
-                                                    SelectOption::new("duration:asc", "按时长 (短 → 长)"),
-                                                    SelectOption::new("duration:desc", "按时长 (长 → 短)"),
-                                                    SelectOption::new("source:asc", "按音源平台"),
-                                                    SelectOption::new("reverse", "倒序排列"),
-                                                ]
-                                                value=Signal::derive(|| String::new())
-                                                width=148
-                                                label="曲目排序"
-                                                on_change=Callback::new(move |val: String| {
-                                                    if val.is_empty() {
-                                                        return;
-                                                    }
-                                                    let pid = pid_sort.clone();
-                                                    match val.as_str() {
-                                                        "name:asc" => state.sort_playlist(pid, "name".into(), false, "按歌名 (A → Z) 排序".into()),
-                                                        "name:desc" => state.sort_playlist(pid, "name".into(), true, "按歌名 (Z → A) 排序".into()),
-                                                        "artist:asc" => state.sort_playlist(pid, "artist".into(), false, "按歌手名排序".into()),
-                                                        "album:asc" => state.sort_playlist(pid, "album".into(), false, "按专辑名排序".into()),
-                                                        "duration:asc" => state.sort_playlist(pid, "duration".into(), false, "按时长从短到长排序".into()),
-                                                        "duration:desc" => state.sort_playlist(pid, "duration".into(), true, "按时长从长到短排序".into()),
-                                                        "source:asc" => state.sort_playlist(pid, "source".into(), false, "按音源平台归类".into()),
-                                                        "reverse" => state.sort_playlist(pid, "reverse".into(), false, "倒序排列".into()),
-                                                        _ => {}
-                                                    }
-                                                })
-                                            />
-                                            {move || {
-                                                let is_multi = selection.active.get();
-                                                view! {
-                                                    <Button
-                                                        label=if is_multi { "完成多选" } else { "批量管理" }
-                                                        icon=if is_multi { IconName::CHECK } else { IconName::SQUARE_CHECK }
-                                                        variant=if is_multi { ButtonVariant::Tonal } else { ButtonVariant::Secondary }
-                                                        size=Size::Sm
-                                                        on_click=Callback::new(move |_| selection.toggle_mode())
-                                                    />
-                                                }
-                                            }}
-                                        </Cluster>
-                                    </Cluster>
-                                }
-                            })}
-
-                            <Show when=move || selection.active.get()>
-                                <BatchToolbar
-                                    selection=selection
-                                    tracks=filtered_tracks
-                                    picker_tracks=picker_tracks
-                                    show_like=true
-                                    remove_playlist_id=MaybeProp::derive(move || current_playlist_id.get())
-                                />
-                            </Show>
-
                             {if is_empty {
                                 let fav_tracks = state.favorites.get_untracked();
                                 let has_favs = !fav_tracks.is_empty();
@@ -2961,113 +2966,125 @@ pub fn PlaylistsPage() -> impl IntoView {
         .into_any()
     };
 
-    view! {
-        <Pad>
-            <Stack>
-                // 顶部总览与操作栏
-                <Cluster between=true>
-                    <div class="aria-chips">
-                        <SectionTitle>"自建歌单"</SectionTitle>
-                        {move || {
-                            let pls = state.playlists.get();
-                            let total_songs: usize = pls.iter().map(|p| p.tracks.len()).sum();
-                            view! {
-                                <Badge
-                                    label=format!("{} 个歌单 · 共 {} 首", pls.len(), total_songs)
-                                    variant=BadgeVariant::Neutral
-                                />
-                            }
-                        }}
-                    </div>
-
-                    <Cluster>
-                        <Segmented
-                            options=vec![
-                                SegmentedOption::new("split", "分栏视图").icon(IconName::COLUMNS_2),
-                                SegmentedOption::new("grid", "卡片画廊").icon(IconName::LAYOUT_GRID),
-                            ]
-                            value=Signal::derive(move || view_mode.get())
-                            label="歌单视图模式"
-                            on_change=Callback::new(move |m| view_mode.set(m))
-                        />
-                        <Button
-                            label="导入歌单"
-                            icon=IconName::UPLOAD
-                            variant=ButtonVariant::Secondary
-                            on_click=Callback::new(move |_| {
-                                state.playlist_modal.set(Some(PlaylistModalRequest::Import));
-                            })
-                        />
-                        <Button
-                            label="新建歌单"
-                            icon=IconName::PLUS
-                            variant=ButtonVariant::Primary
-                            on_click=Callback::new(move |_| {
-                                state.playlist_modal.set(Some(PlaylistModalRequest::Create));
-                            })
-                        />
-                    </Cluster>
-                </Cluster>
-
-                {move || {
-                    let all_pls = state.playlists.get();
-                    if all_pls.is_empty() {
-                        return view! {
-                            <Card>
-                                <Pad>
-                                    <div class="aria-pl-empty-tracks">
-                                        <Empty
-                                            icon=IconName::ALBUM
-                                            title="还没有自建歌单"
-                                            desc="创建你的第一张歌单，自由编排跨平台曲目、设置封面与心情简介"
-                                        />
-                                        <Cluster>
-                                            <Button
-                                                label="创建第一个歌单"
-                                                icon=IconName::PLUS
-                                                variant=ButtonVariant::Primary
-                                                on_click=Callback::new(move |_| {
-                                                    state.playlist_modal.set(Some(PlaylistModalRequest::Create));
-                                                })
-                                            />
-                                            <Button
-                                                label="导入已有歌单"
-                                                icon=IconName::UPLOAD
-                                                variant=ButtonVariant::Secondary
-                                                on_click=Callback::new(move |_| {
-                                                    state.playlist_modal.set(Some(PlaylistModalRequest::Import));
-                                                })
-                                            />
-                                        </Cluster>
-                                    </div>
-                                </Pad>
-                            </Card>
-                        }
-                        .into_any();
-                    }
-
-                    let filter_q = playlist_filter.get().trim().to_lowercase();
-                    let visible_pls: Vec<UserPlaylist> = all_pls
-                        .into_iter()
-                        .filter(|p| {
-                            if filter_q.is_empty() {
-                                true
-                            } else {
-                                p.name.to_lowercase().contains(&filter_q)
-                                    || p.description.to_lowercase().contains(&filter_q)
-                            }
-                        })
-                        .collect();
-
-                    let current_id = selected_playlist
-                        .get()
-                        .map(|p| p.id)
-                        .unwrap_or_default();
-
-                    if view_mode.get() == "grid" {
-                        // 卡片画廊模式：上方展示大封面歌单卡片墙，下方展示当前选中歌单详情
+    let render_gallery_header = move || {
+        view! {
+            <Cluster between=true>
+                <div class="aria-chips">
+                    <SectionTitle>"自建歌单"</SectionTitle>
+                    {move || {
+                        let pls = state.playlists.get();
+                        let total_songs: usize = pls.iter().map(|p| p.tracks.len()).sum();
                         view! {
+                            <Badge
+                                label=format!("{} 个歌单 · 共 {} 首", pls.len(), total_songs)
+                                variant=BadgeVariant::Neutral
+                            />
+                        }
+                    }}
+                </div>
+
+                <Cluster>
+                    <Segmented
+                        options=vec![
+                            SegmentedOption::new("split", "分栏视图").icon(IconName::COLUMNS_2),
+                            SegmentedOption::new("grid", "卡片画廊").icon(IconName::LAYOUT_GRID),
+                        ]
+                        value=Signal::derive(move || view_mode.get())
+                        label="歌单视图模式"
+                        on_change=Callback::new(move |m| view_mode.set(m))
+                    />
+                    <Button
+                        label="导入歌单"
+                        icon=IconName::UPLOAD
+                        variant=ButtonVariant::Secondary
+                        on_click=Callback::new(move |_| {
+                            state.playlist_modal.set(Some(PlaylistModalRequest::Import));
+                        })
+                    />
+                    <Button
+                        label="新建歌单"
+                        icon=IconName::PLUS
+                        variant=ButtonVariant::Primary
+                        on_click=Callback::new(move |_| {
+                            state.playlist_modal.set(Some(PlaylistModalRequest::Create));
+                        })
+                    />
+                </Cluster>
+            </Cluster>
+        }
+    };
+
+    view! {
+        {move || {
+            let all_pls = state.playlists.get();
+            if all_pls.is_empty() {
+                return view! {
+                    <ScrollArea>
+                        <Pad>
                             <Stack>
+                                {render_gallery_header()}
+                                <Card>
+                                    <Pad>
+                                        <div class="aria-pl-empty-tracks">
+                                            <Empty
+                                                icon=IconName::ALBUM
+                                                title="还没有自建歌单"
+                                                desc="创建你的第一张歌单，自由编排跨平台曲目、设置封面与心情简介"
+                                            />
+                                            <Cluster>
+                                                <Button
+                                                    label="创建第一个歌单"
+                                                    icon=IconName::PLUS
+                                                    variant=ButtonVariant::Primary
+                                                    on_click=Callback::new(move |_| {
+                                                        state.playlist_modal.set(Some(PlaylistModalRequest::Create));
+                                                    })
+                                                />
+                                                <Button
+                                                    label="导入已有歌单"
+                                                    icon=IconName::UPLOAD
+                                                    variant=ButtonVariant::Secondary
+                                                    on_click=Callback::new(move |_| {
+                                                        state.playlist_modal.set(Some(PlaylistModalRequest::Import));
+                                                    })
+                                                />
+                                            </Cluster>
+                                        </div>
+                                    </Pad>
+                                </Card>
+                            </Stack>
+                        </Pad>
+                    </ScrollArea>
+                }
+                .into_any();
+            }
+
+            let filter_q = playlist_filter.get().trim().to_lowercase();
+            let visible_pls: Vec<UserPlaylist> = all_pls
+                .iter()
+                .filter(|p| {
+                    if filter_q.is_empty() {
+                        true
+                    } else {
+                        p.name.to_lowercase().contains(&filter_q)
+                            || p.description.to_lowercase().contains(&filter_q)
+                    }
+                })
+                .cloned()
+                .collect();
+
+            let current_id = selected_playlist
+                .get()
+                .map(|p| p.id)
+                .unwrap_or_default();
+
+            if view_mode.get() == "grid" {
+                // 卡片画廊模式：上方展示大封面歌单卡片墙，下方展示当前选中歌单详情
+                view! {
+                    <ScrollArea>
+                        <Pad>
+                            <Stack>
+                                {render_gallery_header()}
                                 <div class="aria-media-grid">
                                     {visible_pls.into_iter().map(|pl| {
                                         let pid_click = pl.id.clone();
@@ -3165,150 +3182,185 @@ pub fn PlaylistsPage() -> impl IntoView {
 
                                 {render_playlist_detail()}
                             </Stack>
-                        }
-                        .into_any()
-                    } else {
-                        // 分栏视图（Master-Detail）：左侧歌单列表导航卡 + 右侧选中歌单完整详情
-                        view! {
-                            <div class="aria-pl-workspace">
-                                <aside class="aria-pl-sidebar">
-                                    <Card>
-                                        <Pad>
-                                            <Stack>
-                                                <SearchField
-                                                    value=Signal::derive(move || playlist_filter.get())
-                                                    placeholder="筛选歌单..."
-                                                    on_input=Callback::new(move |v| playlist_filter.set(v))
-                                                />
+                        </Pad>
+                    </ScrollArea>
+                }
+                .into_any()
+            } else {
+                // 上下贯穿双栏视图（Columns + Column）：左栏独立滚动歌单导航 + 右栏选中歌单详情
+                let pls_count = all_pls.len();
+                let total_songs: usize = all_pls.iter().map(|p| p.tracks.len()).sum();
+                view! {
+                    <Columns class="aria-pl-columns">
+                        <Column width=284 tone=ColumnTone::Subtle class="aria-pl-list-col" aria_label="自建歌单列表">
+                            <Stack>
+                                <Cluster between=true>
+                                    <div class="aria-pl-col-title">
+                                        <span class="aria-pl-col-title__name">"自建歌单"</span>
+                                        <Badge
+                                            label=format!("{pls_count} · {total_songs} 首")
+                                            variant=BadgeVariant::Neutral
+                                        />
+                                    </div>
+                                    <Cluster>
+                                        <IconButton
+                                            icon=IconName::LAYOUT_GRID
+                                            label="切换为卡片画廊视图"
+                                            size=Size::Sm
+                                            on_click=Callback::new(move |_| view_mode.set("grid".to_string()))
+                                        />
+                                        <IconButton
+                                            icon=IconName::UPLOAD
+                                            label="导入歌单"
+                                            size=Size::Sm
+                                            on_click=Callback::new(move |_| {
+                                                state.playlist_modal.set(Some(PlaylistModalRequest::Import));
+                                            })
+                                        />
+                                        <IconButton
+                                            icon=IconName::PLUS
+                                            label="新建歌单"
+                                            variant=IconButtonVariant::On
+                                            size=Size::Sm
+                                            on_click=Callback::new(move |_| {
+                                                state.playlist_modal.set(Some(PlaylistModalRequest::Create));
+                                            })
+                                        />
+                                    </Cluster>
+                                </Cluster>
 
-                                                <div class="aria-pl-nav-list" role="listbox" aria-label="自建歌单列表">
-                                                    {if visible_pls.is_empty() {
-                                                        view! {
-                                                            <div class="aria-muted" style="padding: var(--s-4) 0; text-align: center;">
-                                                                "没有匹配的歌单"
-                                                            </div>
-                                                        }.into_any()
-                                                    } else {
-                                                        visible_pls.into_iter().map(|pl| {
-                                                            let pid_click = pl.id.clone();
-                                                            let pid_key = pl.id.clone();
-                                                            let pid_ctx = pl.id.clone();
-                                                            let pid_edit = pl.clone();
-                                                            let pid_more = pl.id.clone();
-                                                            let pid_play = pl.id.clone();
-                                                            let tracks_play = pl.tracks.clone();
-                                                            let is_sel = pl.id == current_id;
-                                                            let pl_for_cover = pl.clone();
-                                                            let pl_for_playing = pl.clone();
-                                                            let meta_line = if pl.tracks.is_empty() && !pl.description.trim().is_empty() {
-                                                                format!("0 首 · {}", pl.description.trim())
-                                                            } else {
-                                                                format!(
-                                                                    "{} 首 · {}",
-                                                                    pl.tracks.len(),
-                                                                    format_total_duration_cn(pl.total_duration_ms())
-                                                                )
-                                                            };
+                                <SearchField
+                                    value=Signal::derive(move || playlist_filter.get())
+                                    placeholder="筛选歌单..."
+                                    on_input=Callback::new(move |v| playlist_filter.set(v))
+                                />
 
-                                                            view! {
-                                                                <div
-                                                                    role="option"
-                                                                    tabindex="0"
-                                                                    aria-selected=is_sel.to_string()
-                                                                    class="aria-pl-nav-item"
-                                                                    data-selected=is_sel.then_some("1")
-                                                                    on:click=move |_| select_playlist(pid_click.clone())
-                                                                    on:keydown=move |ev: web_sys::KeyboardEvent| {
-                                                                        if ev.key() == "Enter" || ev.key() == " " {
-                                                                            ev.prevent_default();
-                                                                            select_playlist(pid_key.clone());
-                                                                        }
-                                                                    }
-                                                                    on:contextmenu=move |ev: web_sys::MouseEvent| {
-                                                                        ev.prevent_default();
-                                                                        ev.stop_propagation();
-                                                                        ctx_menu.open_playlist(
-                                                                            pid_ctx.clone(),
-                                                                            ev.client_x() as f64,
-                                                                            ev.client_y() as f64,
-                                                                        );
-                                                                    }
-                                                                >
-                                                                    <PlaylistCover
-                                                                        playlist=pl_for_cover
-                                                                        size=CoverArtSize::Sm
-                                                                        playing=Signal::derive(move || is_playlist_playing(&pl_for_playing))
-                                                                        on_play=Callback::new(move |_| {
-                                                                            select_playlist(pid_play.clone());
-                                                                            if !tracks_play.is_empty() {
-                                                                                state.play_tracks(tracks_play.clone(), 0);
-                                                                            }
-                                                                        })
-                                                                    />
-                                                                    <div class="aria-pl-nav-item__body">
-                                                                        <div class="aria-pl-nav-item__title-row">
-                                                                            <span class="aria-pl-nav-item__name">{pl.name.clone()}</span>
-                                                                            {pl.pinned.then(|| view! {
-                                                                                <span class="aria-pl-nav-item__pin" title="已置顶">
-                                                                                    <Icon name=IconName::PIN size=12 />
-                                                                                </span>
-                                                                            })}
-                                                                        </div>
-                                                                        <div class="aria-pl-nav-item__meta">{meta_line}</div>
-                                                                    </div>
-                                                                    <div class="aria-pl-nav-item__actions">
-                                                                        <button
-                                                                            type="button"
-                                                                            class="c-iconbtn aria-pl-nav-item__btn"
-                                                                            aria-label="编辑歌单"
-                                                                            title="重命名 / 编辑信息"
-                                                                            on:click=move |ev: web_sys::MouseEvent| {
-                                                                                ev.stop_propagation();
-                                                                                state.playlist_modal.set(Some(PlaylistModalRequest::Edit(pid_edit.clone())));
-                                                                            }
-                                                                        >
-                                                                            <Icon name=IconName::SQUARE_PEN size=13 />
-                                                                        </button>
-                                                                        <button
-                                                                            type="button"
-                                                                            class="c-iconbtn aria-pl-nav-item__btn"
-                                                                            aria-label="更多操作"
-                                                                            title="更多操作（右键亦可打开）"
-                                                                            on:click=move |ev: web_sys::MouseEvent| {
-                                                                                ev.stop_propagation();
-                                                                                ctx_menu.open_playlist(
-                                                                                    pid_more.clone(),
-                                                                                    ev.client_x() as f64,
-                                                                                    ev.client_y() as f64,
-                                                                                );
-                                                                            }
-                                                                        >
-                                                                            <Icon name=IconName::MORE size=14 />
-                                                                        </button>
-                                                                    </div>
-                                                                </div>
+                                <div class="aria-pl-nav-list" role="listbox" aria-label="自建歌单列表">
+                                    {if visible_pls.is_empty() {
+                                        view! {
+                                            <div class="aria-muted" style="padding: var(--s-4) 0; text-align: center;">
+                                                "没有匹配的歌单"
+                                            </div>
+                                        }.into_any()
+                                    } else {
+                                        visible_pls.into_iter().map(|pl| {
+                                            let pid_click = pl.id.clone();
+                                            let pid_key = pl.id.clone();
+                                            let pid_ctx = pl.id.clone();
+                                            let pid_edit = pl.clone();
+                                            let pid_more = pl.id.clone();
+                                            let pid_play = pl.id.clone();
+                                            let tracks_play = pl.tracks.clone();
+                                            let is_sel = pl.id == current_id;
+                                            let pl_for_cover = pl.clone();
+                                            let pl_for_playing = pl.clone();
+                                            let meta_line = if pl.tracks.is_empty() && !pl.description.trim().is_empty() {
+                                                format!("0 首 · {}", pl.description.trim())
+                                            } else {
+                                                format!(
+                                                    "{} 首 · {}",
+                                                    pl.tracks.len(),
+                                                    format_total_duration_cn(pl.total_duration_ms())
+                                                )
+                                            };
+
+                                            view! {
+                                                <div
+                                                    role="option"
+                                                    tabindex="0"
+                                                    aria-selected=is_sel.to_string()
+                                                    class="aria-pl-nav-item"
+                                                    data-selected=is_sel.then_some("1")
+                                                    on:click=move |_| select_playlist(pid_click.clone())
+                                                    on:keydown=move |ev: web_sys::KeyboardEvent| {
+                                                        if ev.key() == "Enter" || ev.key() == " " {
+                                                            ev.prevent_default();
+                                                            select_playlist(pid_key.clone());
+                                                        }
+                                                    }
+                                                    on:contextmenu=move |ev: web_sys::MouseEvent| {
+                                                        ev.prevent_default();
+                                                        ev.stop_propagation();
+                                                        ctx_menu.open_playlist(
+                                                            pid_ctx.clone(),
+                                                            ev.client_x() as f64,
+                                                            ev.client_y() as f64,
+                                                        );
+                                                    }
+                                                >
+                                                    <PlaylistCover
+                                                        playlist=pl_for_cover
+                                                        size=CoverArtSize::Sm
+                                                        playing=Signal::derive(move || is_playlist_playing(&pl_for_playing))
+                                                        on_play=Callback::new(move |_| {
+                                                            select_playlist(pid_play.clone());
+                                                            if !tracks_play.is_empty() {
+                                                                state.play_tracks(tracks_play.clone(), 0);
                                                             }
-                                                        }).collect_view().into_any()
-                                                    }}
+                                                        })
+                                                    />
+                                                    <div class="aria-pl-nav-item__body">
+                                                        <div class="aria-pl-nav-item__title-row">
+                                                            <span class="aria-pl-nav-item__name">{pl.name.clone()}</span>
+                                                            {pl.pinned.then(|| view! {
+                                                                <span class="aria-pl-nav-item__pin" title="已置顶">
+                                                                    <Icon name=IconName::PIN size=12 />
+                                                                </span>
+                                                            })}
+                                                        </div>
+                                                        <div class="aria-pl-nav-item__meta">{meta_line}</div>
+                                                    </div>
+                                                    <div class="aria-pl-nav-item__actions">
+                                                        <button
+                                                            type="button"
+                                                            class="c-iconbtn aria-pl-nav-item__btn"
+                                                            aria-label="编辑歌单"
+                                                            title="重命名 / 编辑信息"
+                                                            on:click=move |ev: web_sys::MouseEvent| {
+                                                                ev.stop_propagation();
+                                                                state.playlist_modal.set(Some(PlaylistModalRequest::Edit(pid_edit.clone())));
+                                                            }
+                                                        >
+                                                            <Icon name=IconName::SQUARE_PEN size=13 />
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            class="c-iconbtn aria-pl-nav-item__btn"
+                                                            aria-label="更多操作"
+                                                            title="更多操作（右键亦可打开）"
+                                                            on:click=move |ev: web_sys::MouseEvent| {
+                                                                ev.stop_propagation();
+                                                                ctx_menu.open_playlist(
+                                                                    pid_more.clone(),
+                                                                    ev.client_x() as f64,
+                                                                    ev.client_y() as f64,
+                                                                );
+                                                            }
+                                                        >
+                                                            <Icon name=IconName::MORE size=14 />
+                                                        </button>
+                                                    </div>
                                                 </div>
-                                            </Stack>
-                                        </Pad>
-                                    </Card>
-                                </aside>
+                                            }
+                                        }).collect_view().into_any()
+                                    }}
+                                </div>
+                            </Stack>
+                        </Column>
 
-                                {render_playlist_detail()}
-                            </div>
-                        }
-                        .into_any()
-                    }
-                }}
+                        <Column tone=ColumnTone::Plain class="aria-pl-detail-col" aria_label="歌单详情">
+                            {render_playlist_detail()}
+                        </Column>
+                    </Columns>
+                }
+                .into_any()
+            }
+        }}
 
-                <BatchPlaylistPickerDialog
-                    tracks=picker_tracks
-                    exclude_playlist_id=MaybeProp::derive(move || current_playlist_id.get())
-                />
-                <PlaylistModalsHost />
-            </Stack>
-        </Pad>
+        <BatchPlaylistPickerDialog
+            tracks=picker_tracks
+            exclude_playlist_id=MaybeProp::derive(move || current_playlist_id.get())
+        />
+        <PlaylistModalsHost />
     }
 }

@@ -134,12 +134,6 @@ fn App() -> impl IntoView {
     });
     on_cleanup(move || kb_listener.remove());
 
-    let theme_options = vec![
-        SegmentedOption::new("light", "").icon(IconName::SUN).title("浅色模式"),
-        SegmentedOption::new("dark", "").icon(IconName::MOON).title("深色模式"),
-        SegmentedOption::new("system", "").icon(IconName::MONITOR).title("跟随系统"),
-    ];
-
     let track_info = Signal::derive(move || state.player_track_info());
 
     // 底部播放栏上拉抽屉手势状态（收起态 → 上拉实时预览 → 松手吸附至完全展开或完全收起）
@@ -347,12 +341,23 @@ fn App() -> impl IntoView {
                 <ToolbarChrome>
                     // 红绿灯已提升至 AppShell 最顶层（.aria-window-lights），此处保留等宽占位维持顶栏横向账本
                     <div class="aria-lights-spacer" aria-hidden="true"></div>
-                    <Capsule size=CapsuleSize::Round class="l-chrome__toggle">
-                        <IconButton
-                            icon=IconName::PANEL_LEFT
-                            label="切换侧边栏"
-                            on_click=Callback::new(move |_| state.nav_hidden.update(|v| *v = !*v))
-                        />
+                    <Capsule class="l-chrome__toggle c-capsule--circle">
+                        {move || {
+                            let hidden = state.nav_hidden.get();
+                            let (icon, label, variant) = if hidden {
+                                (IconName::PANEL_RIGHT, "展开侧边栏", IconButtonVariant::Plain)
+                            } else {
+                                (IconName::PANEL_LEFT, "收起侧边栏", IconButtonVariant::On)
+                            };
+                            view! {
+                                <IconButton
+                                    icon=icon
+                                    label=label
+                                    variant=variant
+                                    on_click=Callback::new(move |_| state.nav_hidden.update(|v| *v = !*v))
+                                />
+                            }
+                        }}
                     </Capsule>
                 </ToolbarChrome>
 
@@ -396,7 +401,7 @@ fn App() -> impl IntoView {
                                             }
                                         })
                                         placeholder=placeholder
-                                        width=182
+                                        width=174
                                         on_input=Callback::new(move |v| {
                                             if is_global_search {
                                                 state.search_query.set(v);
@@ -410,14 +415,11 @@ fn App() -> impl IntoView {
                         }}
                     </Capsule>
 
-                    <Capsule size=CapsuleSize::Auto>
-                        <Segmented
-                            options=theme_options
-                            value=Signal::derive(move || state.settings.get().theme_mode)
-                            label="主题切换"
-                            on_change=Callback::new(move |m| {
+                    <Capsule class="c-capsule--circle">
+                        <ThemeToggle
+                            on_change=Callback::new(move |mode: ThemeMode| {
                                 let mut next = state.settings.get_untracked();
-                                next.theme_mode = m;
+                                next.theme_mode = mode.as_str().to_string();
                                 state.apply_settings(next);
                             })
                         />
@@ -522,17 +524,23 @@ fn App() -> impl IntoView {
             </NavColumn>
 
             <Main>
-                <ScrollArea>
-                    {move || match state.active_page.get() {
-                        AppPage::Discover => view! { <DiscoverPage /> }.into_any(),
-                        AppPage::Search => view! { <SearchPage /> }.into_any(),
-                        AppPage::Favorites => view! { <FavoritesPage /> }.into_any(),
-                        AppPage::Playlists => view! { <PlaylistsPage /> }.into_any(),
-                        AppPage::Local => view! { <LocalPage /> }.into_any(),
-                        AppPage::Sources => view! { <SourcesPage /> }.into_any(),
-                        AppPage::Settings => view! { <SettingsPage /> }.into_any(),
-                    }}
-                </ScrollArea>
+                {move || match state.active_page.get() {
+                    AppPage::Playlists => view! { <PlaylistsPage /> }.into_any(),
+                    AppPage::Settings => view! { <SettingsPage /> }.into_any(),
+                    page => view! {
+                        <ScrollArea>
+                            {match page {
+                                AppPage::Discover => view! { <DiscoverPage /> }.into_any(),
+                                AppPage::Search => view! { <SearchPage /> }.into_any(),
+                                AppPage::Favorites => view! { <FavoritesPage /> }.into_any(),
+                                AppPage::Local => view! { <LocalPage /> }.into_any(),
+                                AppPage::Sources => view! { <SourcesPage /> }.into_any(),
+                                AppPage::Playlists | AppPage::Settings => unreachable!(),
+                            }}
+                        </ScrollArea>
+                    }
+                    .into_any(),
+                }}
                 <div class="c-topveil"></div>
 
                 <div

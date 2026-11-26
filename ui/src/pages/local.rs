@@ -126,7 +126,21 @@ pub fn LocalPage() -> impl IntoView {
     view! {
         <Pad>
             <Stack>
-                <Cluster between=true>
+                <StickyBar
+                    actions=Box::new(move || view! {
+                        <Button
+                            label="播放全部"
+                            icon=IconName::PLAY
+                            variant=ButtonVariant::Primary
+                            size=Size::Sm
+                            disabled=Signal::derive(move || displayed.with(|l| l.is_empty()))
+                            on_click=Callback::new(move |_| {
+                                let list = displayed.get_untracked();
+                                state.play_tracks(list, 0);
+                            })
+                        />
+                    }.into_any())
+                >
                     <Tabs
                         tabs=vec![
                             TabItem::new("local", "本地音乐"),
@@ -136,17 +150,7 @@ pub fn LocalPage() -> impl IntoView {
                         label="本地与下载"
                         on_change=Callback::new(move |t| tab.set(t))
                     />
-                    <Button
-                        label="播放全部"
-                        icon=IconName::PLAY
-                        variant=ButtonVariant::Primary
-                        disabled=Signal::derive(move || displayed.with(|l| l.is_empty()))
-                        on_click=Callback::new(move |_| {
-                            let list = displayed.get_untracked();
-                            state.play_tracks(list, 0);
-                        })
-                    />
-                </Cluster>
+                </StickyBar>
 
                 <Show when=move || tab.get() == "local">
                     <Card>
