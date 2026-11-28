@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import CoreAudio
 import Foundation
@@ -167,7 +168,10 @@ final class AudioPlayerService {
             Task.detached {
                 if let (data, _) = try? await MusicHTTP.session.data(from: url),
                    let img = NSImage(data: data) {
-                    let artwork = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
+                    let size = img.size
+                    let artwork = MPMediaItemArtwork(boundsSize: size) { _ in
+                        NSImage(data: data) ?? NSImage(size: size)
+                    }
                     await MainActor.run {
                         var current = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? info
                         current[MPMediaItemPropertyArtwork] = artwork
