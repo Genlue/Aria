@@ -1,12 +1,38 @@
 import AppKit
 import SwiftUI
 
+final class AriaMacAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if let bundleId = Bundle.main.bundleIdentifier {
+            let curPid = ProcessInfo.processInfo.processIdentifier
+            let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)
+                .filter { $0.processIdentifier != curPid }
+            if let existing = others.first {
+                existing.activate(options: [.activateAllWindows])
+                NSApp.terminate(nil)
+                return
+            }
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            for win in sender.windows {
+                win.makeKeyAndOrderFront(nil)
+            }
+        }
+        sender.activate(ignoringOtherApps: true)
+        return true
+    }
+}
+
 @main
 struct AriaMacApp: App {
+    @NSApplicationDelegateAdaptor(AriaMacAppDelegate.self) private var appDelegate
     @State private var appState = AriaAppState()
 
     var body: some Scene {
-        WindowGroup("Aria") {
+        Window("Aria", id: "main") {
             MainWindowView()
                 .environment(appState)
                 .tint(appState.accentSwiftColor)

@@ -681,7 +681,7 @@
       }
 
       const timeoutPromise = new Promise((resolve) =>
-        setTimeout(() => resolve({ ok: false, timedOut: true, data: { sources: {} } }), 8000)
+        setTimeout(() => resolve({ ok: false, timedOut: true, data: { sources: {} } }), 15000)
       );
       const initResult = await Promise.race([initPromise, timeoutPromise]);
       const sources = (initResult.data && initResult.data.sources) || {};
@@ -785,7 +785,7 @@
             })
           );
           const timeoutPromise = new Promise((_, reject) =>
-            setTimeout(() => reject(new Error('LX source request timeout')), 10000)
+            setTimeout(() => reject(new Error('LX source request timeout')), 15000)
           );
           const res = await Promise.race([callPromise, timeoutPromise]);
           const url = typeof res === 'string'

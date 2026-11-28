@@ -289,12 +289,10 @@ pub async fn download_track_to_disk(
         .await
         .map_err(|e| format!("Failed to create download dir {}: {e}", dl_dir.display()))?;
 
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::limited(10))
-        .timeout(Duration::from_secs(180))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::http_utils::build_direct_client(
+        Duration::from_secs(5),
+        Some(Duration::from_secs(180)),
+    )?;
 
     let mut req = client.get(stream_url);
     let mut has_ua = false;

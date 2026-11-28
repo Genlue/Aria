@@ -54,6 +54,7 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
     var webdavUser by remember(settings.webdavUsername) { mutableStateOf(settings.webdavUsername) }
     var webdavPass by remember(settings.webdavPassword) { mutableStateOf(settings.webdavPassword) }
     var webdavPath by remember(settings.webdavRemotePath) { mutableStateOf(settings.webdavRemotePath) }
+    var mergeRestore by remember { mutableStateOf(true) }
     var webdavMsg by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) { vm.refreshCacheStats() }
@@ -71,7 +72,7 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
         if (uri != null) {
             val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
             if (!json.isNullOrBlank()) {
-                vm.importBackupJson(json)
+                vm.importBackupJson(json, mergeRestore)
             }
         }
     }
@@ -169,6 +170,22 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                         onValueChangeFinished = { vm.persistCurrentSettings() },
                         valueRange = 1.0f..1.25f
                     )
+                    val anchorOffset = settings.lyricAnchorOffset.toFloat().coerceIn(-0.20f, 0.30f)
+                    val anchorLabel = when {
+                        kotlin.math.abs(anchorOffset) < 0.01f -> "默认位置"
+                        anchorOffset < 0f -> "偏高 -${(kotlin.math.abs(anchorOffset) * 100).toInt()}%"
+                        else -> "偏低 +${(anchorOffset * 100).toInt()}%"
+                    }
+                    Text("高亮行高度位置: $anchorLabel", style = MaterialTheme.typography.bodySmall)
+                    Slider(
+                        value = anchorOffset,
+                        onValueChange = { v ->
+                            val stepped = kotlin.math.round(v * 50f) / 50f
+                            vm.previewSettings { it.copy(lyricAnchorOffset = stepped.toDouble()) }
+                        },
+                        onValueChangeFinished = { vm.persistCurrentSettings() },
+                        valueRange = -0.20f..0.30f
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -242,10 +259,29 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                     OutlinedTextField(value = webdavPath, onValueChange = { webdavPath = it }, label = { Text("远程路径") }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
                     val cfg = FfiWebDavConfig(webdavUrl, webdavUser, webdavPass, webdavPath)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("恢复模式", style = MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = mergeRestore,
+                                onClick = { mergeRestore = true },
+                                label = { Text("合并去重") }
+                            )
+                            FilterChip(
+                                selected = !mergeRestore,
+                                onClick = { mergeRestore = false },
+                                label = { Text("覆盖替换") }
+                            )
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { vm.testWebDav(cfg) { webdavMsg = it } }) { Text("测试") }
                         Button(onClick = { vm.uploadWebDav(cfg) { webdavMsg = it } }) { Text("上传") }
-                        OutlinedButton(onClick = { vm.downloadWebDav(cfg) { webdavMsg = it } }) { Text("拉取恢复") }
+                        OutlinedButton(onClick = { vm.downloadWebDav(cfg, mergeRestore) { webdavMsg = it } }) { Text("拉取恢复") }
                     }
                     if (webdavMsg.isNotEmpty()) {
                         Text(webdavMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)

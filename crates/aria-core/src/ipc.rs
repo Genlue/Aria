@@ -1201,6 +1201,15 @@ pub async fn dispatch_action(
             Ok(json!({ "dispatched": true, "control": payload }))
         }
 
+        "window.focus" => {
+            if let Some(ref emit) = ctx.emitter {
+                emit("window-focus", json!({}));
+                Ok(json!({ "focused": true }))
+            } else {
+                Ok(json!({ "focused": false }))
+            }
+        }
+
         _ => Err(format!("Unknown RPC method: {method}")),
     }
 }

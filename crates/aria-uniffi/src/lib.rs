@@ -791,13 +791,10 @@ impl AriaCore {
 
         let audio_proxy = rt.block_on(AudioProxy::start())?;
         let music_engine = MusicEngine::new()?;
-        let http_client = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::limited(10))
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(20))
-            .build()
-            .map_err(|e| err(format!("HTTP client error: {e}")))?;
+        let http_client = http_utils::build_direct_client(
+            Duration::from_secs(5),
+            Some(Duration::from_secs(20)),
+        )?;
 
         Ok(Arc::new(Self {
             rt,
@@ -1112,22 +1109,12 @@ impl AriaCore {
     }
 
     pub fn lx_source_import_url(&self, url: String) -> Result<FfiLxSourceMeta, AriaError> {
-        let script_text = self.rt.block_on(async {
-            let resp = self
-                .http_client
-                .get(&url)
-                .header("User-Agent", "Mozilla/5.0")
-                .timeout(Duration::from_secs(20))
-                .send()
-                .await
-                .map_err(|e| format!("Failed to fetch LX script URL: {e}"))?;
-            if !resp.status().is_success() {
-                return Err(format!("LX script URL returned HTTP {}", resp.status()));
-            }
-            resp.text()
-                .await
-                .map_err(|e| format!("Failed to read LX script text: {e}"))
-        })?;
+        let script_text = self.rt.block_on(http_utils::fetch_text_resilient(
+            &self.http_client,
+            &url,
+            Duration::from_secs(20),
+        ))
+        .map_err(|e| err(format!("Failed to fetch LX script URL: {e}")))?;
         Ok(self
             .storage
             .import_lx_source(&script_text, Some(url))?

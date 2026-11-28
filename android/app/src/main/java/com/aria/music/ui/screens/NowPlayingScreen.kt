@@ -30,8 +30,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
@@ -398,9 +400,13 @@ fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
 
                         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                             val density = LocalDensity.current
-                            val centerOffsetPx = with(density) { (maxHeight * 0.34f).roundToPx() }
+                            val anchorOffset = (settings?.lyricAnchorOffset ?: 0.0).toFloat().coerceIn(-0.20f, 0.30f)
+                            val anchorRatio = (0.34f + anchorOffset).coerceIn(0.14f, 0.68f)
+                            val centerOffsetPx = with(density) { (maxHeight * anchorRatio).roundToPx() }
+                            val topPad = (maxHeight * anchorRatio - 28.dp).coerceAtLeast(24.dp)
+                            val bottomPad = (maxHeight * (1f - anchorRatio)).coerceAtLeast(120.dp)
 
-                            LaunchedEffect(state.activeLyricIndex, pagerState.currentPage) {
+                            LaunchedEffect(state.activeLyricIndex, pagerState.currentPage, centerOffsetPx) {
                                 val idx = state.activeLyricIndex ?: return@LaunchedEffect
                                 if (pagerState.currentPage == 1 && idx in state.lyrics.indices) {
                                     lyricListState.animateScrollToItem(
@@ -412,7 +418,7 @@ fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
 
                             LazyColumn(
                                 state = lyricListState,
-                                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 140.dp),
+                                contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topPad, bottom = bottomPad),
                                 verticalArrangement = Arrangement.spacedBy(lineGap),
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -672,6 +678,7 @@ private fun LyricStyleBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -705,6 +712,23 @@ private fun LyricStyleBottomSheet(
                     )
                 }
             }
+
+            val anchorOffset = settings.lyricAnchorOffset.toFloat().coerceIn(-0.20f, 0.30f)
+            val anchorLabel = when {
+                kotlin.math.abs(anchorOffset) < 0.01f -> "默认位置"
+                anchorOffset < 0f -> "偏高 -${(kotlin.math.abs(anchorOffset) * 100).toInt()}%"
+                else -> "偏低 +${(anchorOffset * 100).toInt()}%"
+            }
+            Text("高亮行高度位置：$anchorLabel", style = MaterialTheme.typography.bodySmall)
+            Slider(
+                value = anchorOffset,
+                onValueChange = { v ->
+                    val stepped = kotlin.math.round(v * 50f) / 50f
+                    vm.previewSettings { it.copy(lyricAnchorOffset = stepped.toDouble()) }
+                },
+                onValueChangeFinished = { vm.persistCurrentSettings() },
+                valueRange = -0.20f..0.30f
+            )
 
             Text("字体大小：${settings.lyricFontSize.toInt()}sp", style = MaterialTheme.typography.bodySmall)
             Slider(

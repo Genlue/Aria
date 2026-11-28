@@ -6,6 +6,8 @@ pub use aria_core::{
 pub use aria_tauri_lib::{audio_watch, updater};
 mod commands;
 
+use std::fs::{File, OpenOptions, TryLockError};
+use std::path::Path;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tauri::{Emitter, Manager};
@@ -18,7 +20,55 @@ use crate::models::PlayerRuntimeStatus;
 use crate::sources::MusicEngine;
 use crate::storage::Storage;
 
+struct SingleInstanceGuard {
+    _file: File,
+}
+
+fn acquire_single_instance_lock(base_dir: &Path) -> Option<SingleInstanceGuard> {
+    let _ = std::fs::create_dir_all(base_dir);
+    let lock_path = base_dir.join("aria.instance.lock");
+    let Ok(file) = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+    else {
+        // If lock file cannot be opened for unexpected permission reasons, don't block startup.
+        return Some(SingleInstanceGuard {
+            _file: OpenOptions::new()
+                .create(true)
+                .write(true)
+                .open(std::env::temp_dir().join("aria.instance.lock"))
+                .ok()?,
+        });
+    };
+
+    match file.try_lock() {
+        Ok(()) => Some(SingleInstanceGuard { _file: file }),
+        Err(TryLockError::WouldBlock) => None,
+        Err(_) => Some(SingleInstanceGuard { _file: file }),
+    }
+}
+
+fn notify_existing_instance_focus(base_dir: &Path) {
+    let _ = tauri::async_runtime::block_on(async move {
+        for _ in 0..8 {
+            if let Some(client) = ipc::connect_if_running(base_dir).await {
+                let _ = client.call("window.focus", serde_json::json!({})).await;
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    });
+}
+
 fn main() {
+    let base_dir = Storage::default_base_dir();
+    let Some(_instance_guard) = acquire_single_instance_lock(&base_dir) else {
+        notify_existing_instance_focus(&base_dir);
+        return;
+    };
+
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             glass_design_host::capture_backdrop,
@@ -122,17 +172,22 @@ fn main() {
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
             let music_engine = MusicEngine::new()
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
-            let http_client = reqwest::Client::builder()
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::limited(10))
-                .connect_timeout(Duration::from_secs(10))
-                .timeout(Duration::from_secs(20))
-                .build()
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            let http_client = http_utils::build_direct_client(
+                Duration::from_secs(5),
+                Some(Duration::from_secs(20)),
+            )
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
             let player_status = Arc::new(RwLock::new(PlayerRuntimeStatus::default()));
 
             let app_handle = app.handle().clone();
             let emitter: EventEmitter = Arc::new(move |event_name: &str, payload: serde_json::Value| {
+                if event_name == "window-focus" {
+                    if let Some(win) = app_handle.get_webview_window("main") {
+                        let _ = win.unminimize();
+                        let _ = win.show();
+                        let _ = win.set_focus();
+                    }
+                }
                 let _ = app_handle.emit(event_name, payload);
             });
             if let Ok(ipc_server) = tauri::async_runtime::block_on(IpcServer::start(

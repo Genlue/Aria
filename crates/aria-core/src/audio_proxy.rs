@@ -31,11 +31,7 @@ impl AudioProxy {
             .map_err(|e| format!("Failed to read audio proxy port: {e}"))?
             .port();
 
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::limited(10))
-            .connect_timeout(Duration::from_secs(8))
-            .build()
+        let client = crate::http_utils::build_direct_client(Duration::from_secs(5), None)
             .map_err(|e| format!("Failed to create proxy HTTP client: {e}"))?;
 
         let proxy = Self {
@@ -156,33 +152,54 @@ impl AudioProxy {
         range_header: Option<&str>,
         is_head: bool,
     ) -> Result<(), String> {
-        let mut req = if is_head {
-            self.client.get(&entry.url)
-        } else {
-            self.client.get(&entry.url)
+        let build_req = |c: &reqwest::Client| {
+            let mut req = if is_head {
+                c.get(&entry.url)
+            } else {
+                c.get(&entry.url)
+            };
+
+            let mut has_ua = false;
+            for (k, v) in &entry.headers {
+                if k.eq_ignore_ascii_case("user-agent") {
+                    has_ua = true;
+                }
+                req = req.header(k.as_str(), v.as_str());
+            }
+            if !has_ua {
+                req = req.header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                );
+            }
+            if let Some(range) = range_header {
+                req = req.header("Range", range);
+            }
+            req
         };
 
-        let mut has_ua = false;
-        for (k, v) in &entry.headers {
-            if k.eq_ignore_ascii_case("user-agent") {
-                has_ua = true;
+        let clients = [
+            &self.client,
+            crate::http_utils::fallback_fresh_http1_client(),
+            crate::http_utils::fallback_system_proxy_client(),
+        ];
+        let mut resp_opt = None;
+        let mut last_err = String::new();
+        for c in clients {
+            match build_req(c).send().await {
+                Ok(r) => {
+                    resp_opt = Some(r);
+                    break;
+                }
+                Err(e) => {
+                    last_err = e.to_string();
+                }
             }
-            req = req.header(k.as_str(), v.as_str());
         }
-        if !has_ua {
-            req = req.header(
-                "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-            );
-        }
-        if let Some(range) = range_header {
-            req = req.header("Range", range);
-        }
-
-        let resp = match req.send().await {
-            Ok(r) => r,
-            Err(e) => {
-                return write_simple_error(writer, 502, &format!("Upstream error: {e}")).await;
+        let resp = match resp_opt {
+            Some(r) => r,
+            None => {
+                return write_simple_error(writer, 502, &format!("Upstream error: {last_err}")).await;
             }
         };
 

@@ -1,9 +1,164 @@
 use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use base64::Engine as _;
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 
 use crate::models::{AudioProbeResult, ProxyHttpRequest, ProxyHttpResponse};
+
+/// DNS resolver that orders IPv4 addresses ahead of IPv6 addresses.
+///
+/// Many proxy TUN virtual NICs (Clash/Mihomo/v2rayN/sing-box) return AAAA or Fake-IPv6
+/// records whose TCP handshake blackholes for the entire `connect_timeout` before falling
+/// back to IPv4, causing 6-10s timeouts in music providers and LX custom sources.
+#[derive(Debug, Default)]
+pub struct Ipv4FirstDnsResolver;
+
+impl Resolve for Ipv4FirstDnsResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        Box::pin(async move {
+            let addrs = tokio::net::lookup_host((name.as_str(), 0)).await?;
+            let mut v4: Vec<SocketAddr> = Vec::new();
+            let mut v6: Vec<SocketAddr> = Vec::new();
+            for addr in addrs {
+                if addr.is_ipv4() {
+                    v4.push(addr);
+                } else {
+                    v6.push(addr);
+                }
+            }
+            v4.extend(v6);
+            let iter: Addrs = Box::new(v4.into_iter());
+            Ok(iter)
+        })
+    }
+}
+
+pub fn build_direct_client(
+    connect_timeout: Duration,
+    request_timeout: Option<Duration>,
+) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
+        .no_proxy()
+        .dns_resolver(Arc::new(Ipv4FirstDnsResolver))
+        .redirect(reqwest::redirect::Policy::limited(10))
+        .connect_timeout(connect_timeout)
+        .pool_idle_timeout(Duration::from_secs(15))
+        .tcp_keepalive(Duration::from_secs(15));
+    if let Some(t) = request_timeout {
+        builder = builder.timeout(t);
+    }
+    builder
+        .build()
+        .map_err(|e| format!("Failed to build direct HTTP client: {e}"))
+}
+
+pub fn build_fresh_http1_client(
+    connect_timeout: Duration,
+    request_timeout: Option<Duration>,
+) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
+        .no_proxy()
+        .http1_only()
+        .pool_max_idle_per_host(0)
+        .dns_resolver(Arc::new(Ipv4FirstDnsResolver))
+        .redirect(reqwest::redirect::Policy::limited(10))
+        .connect_timeout(connect_timeout);
+    if let Some(t) = request_timeout {
+        builder = builder.timeout(t);
+    }
+    builder
+        .build()
+        .map_err(|e| format!("Failed to build fresh HTTP/1.1 client: {e}"))
+}
+
+pub fn build_system_proxy_client(
+    connect_timeout: Duration,
+    request_timeout: Option<Duration>,
+) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
+        .dns_resolver(Arc::new(Ipv4FirstDnsResolver))
+        .redirect(reqwest::redirect::Policy::limited(10))
+        .connect_timeout(connect_timeout)
+        .pool_idle_timeout(Duration::from_secs(15))
+        .tcp_keepalive(Duration::from_secs(15));
+    if let Some(t) = request_timeout {
+        builder = builder.timeout(t);
+    }
+    builder
+        .build()
+        .map_err(|e| format!("Failed to build proxy HTTP client: {e}"))
+}
+
+pub fn fallback_fresh_http1_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        build_fresh_http1_client(Duration::from_secs(5), Some(Duration::from_secs(20)))
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
+
+pub fn fallback_system_proxy_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        build_system_proxy_client(Duration::from_secs(5), Some(Duration::from_secs(20)))
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
+
+pub async fn fetch_text_resilient(
+    primary: &reqwest::Client,
+    url: &str,
+    timeout: Duration,
+) -> Result<String, String> {
+    let clients = [
+        primary,
+        fallback_fresh_http1_client(),
+        fallback_system_proxy_client(),
+    ];
+    let mut last_err = String::new();
+    for c in clients {
+        match c
+            .get(url)
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            )
+            .timeout(timeout)
+            .send()
+            .await
+        {
+            Ok(resp) => {
+                if !resp.status().is_success() {
+                    return Err(format!("HTTP {}", resp.status()));
+                }
+                return resp
+                    .text()
+                    .await
+                    .map_err(|e| format!("Failed to read response text: {e}"));
+            }
+            Err(e) => {
+                last_err = e.to_string();
+            }
+        }
+    }
+    Err(last_err)
+}
+
+fn should_skip_proxy_header(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "connection"
+            | "keep-alive"
+            | "proxy-connection"
+            | "transfer-encoding"
+            | "upgrade"
+            | "te"
+            | "content-length"
+    )
+}
 
 pub async fn probe_audio_stream(
     client: &reqwest::Client,
@@ -21,11 +176,14 @@ pub async fn probe_audio_stream(
         };
     }
 
-    let build_req = |with_range: bool| {
-        let mut req = client.get(trimmed).timeout(Duration::from_secs(6));
+    let build_req = |c: &reqwest::Client, with_range: bool| {
+        let mut req = c.get(trimmed).timeout(Duration::from_secs(6));
         let mut has_ua = false;
         if let Some(hdrs) = headers {
             for (k, v) in hdrs {
+                if should_skip_proxy_header(k) {
+                    continue;
+                }
                 if k.eq_ignore_ascii_case("user-agent") {
                     has_ua = true;
                 }
@@ -44,21 +202,42 @@ pub async fn probe_audio_stream(
         req
     };
 
-    let mut resp = match build_req(true).send().await {
-        Ok(r) => r,
-        Err(e) => {
+    let clients = [
+        client,
+        fallback_fresh_http1_client(),
+        fallback_system_proxy_client(),
+    ];
+    let mut active_client = client;
+    let mut resp_opt = None;
+    let mut last_err = String::new();
+    for c in clients {
+        match build_req(c, true).send().await {
+            Ok(r) => {
+                active_client = c;
+                resp_opt = Some(r);
+                break;
+            }
+            Err(e) => {
+                last_err = e.to_string();
+            }
+        }
+    }
+
+    let mut resp = match resp_opt {
+        Some(r) => r,
+        None => {
             return AudioProbeResult {
                 ok: false,
                 status_code: 0,
                 content_type: String::new(),
                 total_bytes: 0,
-                error: Some(format!("连接失败: {e}")),
+                error: Some(format!("连接失败: {last_err}")),
             };
         }
     };
 
     if resp.status().as_u16() == 416 {
-        resp = match build_req(false).send().await {
+        resp = match build_req(active_client, false).send().await {
             Ok(r) => r,
             Err(e) => {
                 return AudioProbeResult {
@@ -272,32 +451,52 @@ pub async fn execute_http_proxy(
         .map_err(|e| format!("Invalid HTTP method '{method_str}': {e}"))?;
 
     let timeout = Duration::from_millis(req.timeout_ms.unwrap_or(15_000).clamp(1_000, 60_000));
-    let mut builder = client.request(method, &req.url).timeout(timeout);
+    let req_headers = req.headers.unwrap_or_default();
+    let req_body = req.body;
 
-    let mut has_ua = false;
-    if let Some(headers) = req.headers {
-        for (k, v) in headers {
+    let build_req = |c: &reqwest::Client| {
+        let mut builder = c.request(method.clone(), &req.url).timeout(timeout);
+        let mut has_ua = false;
+        for (k, v) in &req_headers {
+            if should_skip_proxy_header(k) {
+                continue;
+            }
             if k.eq_ignore_ascii_case("user-agent") {
                 has_ua = true;
             }
-            builder = builder.header(k, v);
+            builder = builder.header(k.as_str(), v.as_str());
+        }
+        if !has_ua {
+            builder = builder.header(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            );
+        }
+        if let Some(ref body) = req_body {
+            builder = builder.body(body.clone());
+        }
+        builder
+    };
+
+    let clients = [
+        client,
+        fallback_fresh_http1_client(),
+        fallback_system_proxy_client(),
+    ];
+    let mut resp_opt = None;
+    let mut last_err = String::new();
+    for c in clients {
+        match build_req(c).send().await {
+            Ok(r) => {
+                resp_opt = Some(r);
+                break;
+            }
+            Err(e) => {
+                last_err = e.to_string();
+            }
         }
     }
-    if !has_ua {
-        builder = builder.header(
-            "User-Agent",
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        );
-    }
-
-    if let Some(body) = req.body {
-        builder = builder.body(body);
-    }
-
-    let resp = builder
-        .send()
-        .await
-        .map_err(|e| format!("HTTP proxy request failed: {e}"))?;
+    let resp = resp_opt.ok_or_else(|| format!("HTTP proxy request failed: {last_err}"))?;
 
     let status_code = resp.status().as_u16();
     let mut resp_headers = HashMap::new();

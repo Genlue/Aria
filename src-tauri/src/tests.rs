@@ -1395,9 +1395,17 @@ fn ipc_server_roundtrip_emits_events_and_cleans_up() {
         assert_eq!(st["playing"], true);
         assert_eq!(st["currentTrack"]["name"], "屋顶");
 
+        // Check window.focus RPC
+        let focus_res = client
+            .call("window.focus", serde_json::json!({}))
+            .await
+            .expect("window.focus via IPC");
+        assert_eq!(focus_res["focused"], true);
+
         // Verify live UI sync events were emitted
         let events = emitted.lock().unwrap();
         assert!(events.iter().any(|(name, _)| name == "library-updated"));
+        assert!(events.iter().any(|(name, _)| name == "window-focus"));
 
         server.cleanup();
         assert!(read_discovery_file(&dir).is_none());
@@ -1737,4 +1745,60 @@ fn play_stats_accumulate_and_persist() {
     assert!(reloaded.play_stats().is_empty());
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn resilient_http_clients_filter_hop_headers_and_resolve_loopback() {
+    use std::collections::HashMap;
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = sock.read(&mut buf).await;
+                let resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}";
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let client = crate::http_utils::build_direct_client(
+            Duration::from_secs(4),
+            Some(Duration::from_secs(10)),
+        )
+        .expect("build direct client");
+        let _fresh = crate::http_utils::build_fresh_http1_client(
+            Duration::from_secs(4),
+            Some(Duration::from_secs(10)),
+        )
+        .expect("build fresh http1 client");
+        let _sys = crate::http_utils::build_system_proxy_client(
+            Duration::from_secs(4),
+            Some(Duration::from_secs(10)),
+        )
+        .expect("build system proxy client");
+
+        let mut hdrs = HashMap::new();
+        hdrs.insert("Connection".to_string(), "keep-alive".to_string());
+        hdrs.insert("Content-Length".to_string(), "999".to_string());
+        let resp = crate::http_utils::execute_http_proxy(
+            &client,
+            crate::models::ProxyHttpRequest {
+                url: format!("http://127.0.0.1:{port}/test"),
+                method: Some("GET".to_string()),
+                headers: Some(hdrs),
+                body: None,
+                timeout_ms: Some(5000),
+            },
+        )
+        .await
+        .expect("proxy request should succeed");
+        assert_eq!(resp.status_code, 200);
+        assert_eq!(resp.body, "{\"ok\":true}");
+    });
 }

@@ -391,22 +391,9 @@ pub async fn lx_source_import_url(
     state: State<'_, AppState>,
     url: String,
 ) -> Result<LxSourceMeta, String> {
-    let resp = state
-        .http_client
-        .get(&url)
-        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
-        .timeout(Duration::from_secs(20))
-        .send()
+    let script_text = http_utils::fetch_text_resilient(&state.http_client, &url, Duration::from_secs(20))
         .await
         .map_err(|e| format!("Failed to fetch LX script URL: {e}"))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("LX script URL returned HTTP {}", resp.status()));
-    }
-    let script_text = resp
-        .text()
-        .await
-        .map_err(|e| format!("Failed to read LX script text: {e}"))?;
     state.storage.import_lx_source(&script_text, Some(url))
 }
 

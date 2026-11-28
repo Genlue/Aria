@@ -21,11 +21,14 @@ import com.aria.music.data.sourceLabel
 import com.aria.music.data.trackKey
 import com.aria.music.lx.LxInitResult
 import com.aria.music.playback.AriaPlaybackService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -124,6 +127,8 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
     private var mediaController: MediaController? = null
     private var playGeneration: Long = 0L
     private var lxSyncJob: Job? = null
+    private var playStreamJob: Job? = null
+    private var playLyricJob: Job? = null
     private val shuffleHistory = mutableListOf<String>()
     private var listenAccumMs: Long = 0L
     private var lastTickMs: Long = 0L
@@ -418,8 +423,14 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun handleTrackEnded() {
-        if (_ui.value.playMode == PlayMode.LOOP_ONE) {
-            _ui.value.currentTrack?.let { playTrackInternal(it) }
+        val state = _ui.value
+        if (state.isLoadingStream) return
+        val curTrack = state.currentTrack ?: return
+        val activeMediaId = mediaController?.currentMediaItem?.mediaId
+        if (activeMediaId != null && activeMediaId != curTrack.trackKey()) return
+
+        if (state.playMode == PlayMode.LOOP_ONE) {
+            playTrackInternal(curTrack)
         } else {
             playNext()
         }
@@ -432,9 +443,16 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
         quality: String
     ): Triple<String, String, String>? {
         for (sid in orderedIds) {
+            currentCoroutineContext().ensureActive()
             val initRes = _ui.value.lxInitResults[sid] ?: continue
             if (!initRes.ok || !initRes.platforms.contains(platform)) continue
-            val lxRes = lxEngine.requestMusicUrl(platform, track, quality, sid) ?: continue
+            val lxRes = try {
+                lxEngine.requestMusicUrl(platform, track, quality, sid)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            } ?: continue
             val probeOk = runCatching { repo.audioProbeUrl(lxRes.url).ok }.getOrDefault(false)
             if (probeOk) {
                 return Triple(lxRes.url, lxRes.quality, sid)
@@ -445,14 +463,24 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun playTrackInternal(track: FfiTrack) {
         val gen = ++playGeneration
+        playStreamJob?.cancel()
+        playLyricJob?.cancel()
         listenAccumMs = 0L
         lastTickMs = 0L
         listenCounted = false
+
+        // Stop previous media synchronously so an expiring track cannot emit STATE_ENDED
+        // and jump to the next song while the newly selected track is resolving.
+        mediaController?.let { mc ->
+            mc.stop()
+            mc.clearMediaItems()
+        }
 
         _progress.value = PlaybackProgress(0L, track.durationMs.toLong())
         _ui.update {
             it.copy(
                 currentTrack = track,
+                isPlaying = false,
                 isLoadingStream = true,
                 lyrics = emptyList(),
                 activeLyricIndex = null
@@ -470,13 +498,20 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         // Fetch lyrics (cache -> LX -> built-in)
-        viewModelScope.launch {
+        playLyricJob = viewModelScope.launch {
             lxSyncJob?.join()
+            if (playGeneration != gen) return@launch
             val lyricData = repo.cacheLookupLyric(track) ?: run {
                 val activeLx = activeReadyLxIds()
                 var lxFound: uniffi.aria_uniffi.FfiLyricData? = null
                 for (sid in activeLx) {
-                    val res = lxEngine.requestLyric(track.source, track, sid)
+                    val res = try {
+                        lxEngine.requestLyric(track.source, track, sid)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        null
+                    }
                     if (res != null) {
                         lxFound = res
                         runCatching { repo.cacheSaveLyric(track, res) }
@@ -491,9 +526,10 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         // Resolve stream URL (cache -> LX priority list + probe -> cross-source LX fallback + probe -> built-in)
-        viewModelScope.launch {
+        playStreamJob = viewModelScope.launch {
             try {
                 lxSyncJob?.join()
+                if (playGeneration != gen) return@launch
                 val settings = _ui.value.settings
                 val quality = settings?.quality ?: "320k"
                 var playUri: String? = null
@@ -519,6 +555,7 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
                     } else if (activeLx.isNotEmpty()) {
                         val cands = runCatching { repo.findFallbackCandidates(track) }.getOrDefault(emptyList())
                         for (cand in cands) {
+                            if (playGeneration != gen) return@launch
                             val fbHit = tryResolveLxForTrack(activeLx, cand.source, cand, quality)
                             if (fbHit != null) {
                                 val (rawUrl, q, _) = fbHit
@@ -564,6 +601,8 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
                         activeSourceLabel = sourceLabel(actualSource)
                     )
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Throwable) {
                 if (playGeneration != gen) return@launch
                 _ui.update { it.copy(isLoadingStream = false) }
@@ -695,19 +734,26 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun syncActiveLxSources(settings: FfiAppSettings) {
+        lxEngine.awaitReady()
         lxEngine.unloadAll()
         val activeIds = settings.activeLxSourceIds ?: settings.activeLxSourceId?.let { listOf(it) } ?: emptyList()
+        _ui.update { it.copy(lxInitResults = emptyMap()) }
         if (activeIds.isEmpty()) {
-            _ui.update { it.copy(lxInitResults = emptyMap()) }
             return
         }
         val pairs = coroutineScope {
             activeIds.map { id ->
                 async {
-                    val script = runCatching { repo.getLxScript(id) }.getOrNull() ?: return@async null
-                    id to lxEngine.loadSource(id, script)
+                    try {
+                        val script = repo.getLxScript(id)
+                        id to lxEngine.loadSource(id, script)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Throwable) {
+                        id to LxInitResult(id, ok = false, error = e.message ?: "加载失败", platforms = emptyList(), updateAlertLog = null)
+                    }
                 }
-            }.awaitAll().filterNotNull()
+            }.awaitAll()
         }
         _ui.update { it.copy(lxInitResults = pairs.toMap()) }
     }
@@ -894,6 +940,7 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
                 lyricFontSize = 24.0,
                 lyricLineGap = 20.0,
                 lyricAlign = "center",
+                lyricAnchorOffset = 0.0,
                 lyricActiveScale = 1.08,
                 lyricDimStrength = 0.65,
                 lyricBlurStrength = 0.0
@@ -942,20 +989,12 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun importBackupJson(json: String) {
+    fun importBackupJson(json: String, merge: Boolean = true) {
         viewModelScope.launch {
-            runCatching { repo.importBackupJson(json, true) }
+            runCatching { repo.importBackupJson(json, merge) }
                 .onSuccess { summary ->
-                    _ui.update {
-                        it.copy(
-                            favorites = summary.library.favorites,
-                            playlists = summary.library.playlists,
-                            settings = summary.library.settings,
-                            lxSources = summary.lxSources
-                        )
-                    }
-                    launchLxSync(summary.library.settings)
-                    showToast("恢复成功：导入 ${summary.importedFavorites} 首收藏，${summary.importedPlaylists} 个歌单")
+                    applyRestoredSummary(summary)
+                    showToast("恢复成功：当前收藏 ${summary.totalFavorites} 首，歌单 ${summary.totalPlaylists} 个")
                 }
                 .onFailure { showToast("恢复失败：${it.message}") }
         }
@@ -980,23 +1019,36 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun downloadWebDav(config: FfiWebDavConfig, onResult: (String) -> Unit) {
+    fun downloadWebDav(config: FfiWebDavConfig, merge: Boolean = true, onResult: (String) -> Unit) {
         viewModelScope.launch {
-            runCatching { repo.webdavDownload(config, true) }
+            runCatching { repo.webdavDownload(config, merge) }
                 .onSuccess { res ->
-                    _ui.update {
-                        it.copy(
-                            favorites = res.summary.library.favorites,
-                            playlists = res.summary.library.playlists,
-                            settings = res.summary.library.settings,
-                            lxSources = res.summary.lxSources
-                        )
-                    }
-                    launchLxSync(res.summary.library.settings)
-                    onResult("云端恢复完成")
+                    applyRestoredSummary(res.summary)
+                    onResult("云端恢复完成：收藏 ${res.summary.totalFavorites} 首，歌单 ${res.summary.totalPlaylists} 个，音源 ${res.summary.totalSources} 个")
                 }
                 .onFailure { onResult("拉取失败：${it.message}") }
         }
+    }
+
+    private fun applyRestoredSummary(summary: uniffi.aria_uniffi.FfiBackupApplySummary) {
+        val lib = summary.library
+        val favKeys = lib.favorites.mapTo(HashSet(lib.favorites.size)) { it.trackKey() }
+        val mode = PlayMode.fromId(lib.settings.playMode)
+        _ui.update {
+            it.copy(
+                favorites = lib.favorites,
+                favoriteKeys = favKeys,
+                playlists = lib.playlists,
+                history = lib.history,
+                settings = lib.settings,
+                playMode = mode,
+                lxSources = summary.lxSources,
+                lxTestResults = emptyMap()
+            )
+        }
+        applyEqualizerBands(lib.settings.eqBands)
+        launchLxSync(lib.settings)
+        refreshCacheStats()
     }
 
     // ---- Sheet Toggles ----

@@ -146,13 +146,11 @@ impl CacheManager {
         let mut library_index: LibraryDownloadIndex = read_library_index(&library_index_path);
         let lib_pruned = prune_missing_library_files(&mut library_index, &library_download_dir);
 
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::limited(10))
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(180))
-            .build()
-            .map_err(|e| format!("Failed to build cache HTTP client: {e}"))?;
+        let client = crate::http_utils::build_direct_client(
+            Duration::from_secs(5),
+            Some(Duration::from_secs(180)),
+        )
+        .map_err(|e| format!("Failed to build cache HTTP client: {e}"))?;
 
         let mgr = Self {
             cache_dir,

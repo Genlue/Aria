@@ -12,7 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import uniffi.aria_uniffi.FfiLyricData
 import uniffi.aria_uniffi.FfiTrack
@@ -66,6 +66,7 @@ class LxRuntimeEngine(
                         }
                     }
                 }
+                resumeTimers()
                 loadUrl("file:///android_asset/lx-sandbox.html")
             }
             webView = wv
@@ -98,7 +99,11 @@ class LxRuntimeEngine(
         }
     }
 
-    private suspend fun evalAsyncTask(jsInvocation: (callId: String) -> String, timeoutMs: Long = 12_000): JSONObject {
+    suspend fun awaitReady() {
+        readyDeferred.await()
+    }
+
+    private suspend fun evalAsyncTask(jsInvocation: (callId: String) -> String, timeoutMs: Long = 16_000): JSONObject {
         readyDeferred.await()
         val callId = "task_${callSeq.getAndIncrement()}"
         val deferred = CompletableDeferred<String>()
@@ -108,8 +113,12 @@ class LxRuntimeEngine(
             webView?.evaluateJavascript(js, null)
         }
         return try {
-            val raw = withTimeout(timeoutMs) { deferred.await() }
-            JSONObject(raw)
+            val raw = withTimeoutOrNull(timeoutMs) { deferred.await() }
+            if (raw == null) {
+                JSONObject().put("ok", false).put("error", "音源脚本执行超时")
+            } else {
+                JSONObject(raw)
+            }
         } finally {
             pendingTasks.remove(callId)
         }
@@ -118,7 +127,7 @@ class LxRuntimeEngine(
     suspend fun loadSource(id: String, scriptText: String): LxInitResult {
         val obj = evalAsyncTask({ callId ->
             "window.AriaAndroidLx.loadSource(${JSONObject.quote(callId)}, ${JSONObject.quote(id)}, ${JSONObject.quote(scriptText)});"
-        }, timeoutMs = 10_000)
+        }, timeoutMs = 16_000)
 
         val platformsArr = obj.optJSONArray("platforms")
         val platforms = buildList {
@@ -141,7 +150,7 @@ class LxRuntimeEngine(
         val trackJson = trackToJsonString(track)
         val obj = evalAsyncTask({ callId ->
             "window.AriaAndroidLx.requestMusicUrl(${JSONObject.quote(callId)}, ${JSONObject.quote(source)}, ${JSONObject.quote(trackJson)}, ${JSONObject.quote(quality)}, ${JSONObject.quote(sourceId)});"
-        }, timeoutMs = 12_000)
+        }, timeoutMs = 16_000)
 
         if (!obj.optBoolean("ok", false)) return null
         val url = obj.optString("url")
