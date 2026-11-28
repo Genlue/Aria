@@ -530,7 +530,7 @@ fn format_lrc_time(sec: f64) -> String {
 /// Split Kuwo `lrclist` into `lyric` and optional `tlyric`.
 /// Kuwo bilingual lyrics interleave `[t_k] orig_k`, `[t_{k+1}] trans_k`, `[t_{k+1}] orig_{k+1}`
 /// (or consecutive pairs sharing the same timestamp).
-pub(crate) fn parse_kuwo_lrclist(entries: &[(f64, String)]) -> LyricData {
+pub fn parse_kuwo_lrclist(entries: &[(f64, String)]) -> LyricData {
     let mut even_pair_same = 0usize;
     let mut odd_pair_same = 0usize;
     for k in 0..(entries.len() / 2) {

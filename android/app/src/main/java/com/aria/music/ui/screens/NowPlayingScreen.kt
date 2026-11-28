@@ -1,0 +1,756 @@
+package com.aria.music.ui.screens
+
+import android.graphics.Bitmap
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.PauseCircle
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.graphics.drawable.toBitmap
+import coil.imageLoader
+import coil.request.ImageRequest
+import coil.request.SuccessResult
+import com.aria.music.data.PlayMode
+import com.aria.music.data.formatDurationMs
+import com.aria.music.data.trackKey
+import com.aria.music.ui.AriaUiState
+import com.aria.music.ui.AriaViewModel
+import com.aria.music.ui.PlaybackProgress
+import com.aria.music.ui.components.CoverArtwork
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.aria_uniffi.FfiAppSettings
+
+/**
+ * Downsamples and applies a fast 2-pass box blur on CPU once per cover change so the ambient
+ * background renders smoothly at 60fps without per-frame RenderEffect blur overhead.
+ */
+private fun fastBlurBitmap(src: Bitmap, radius: Int = 10): Bitmap {
+    val small = Bitmap.createScaledBitmap(src, 88, 88, true)
+    val w = small.width
+    val h = small.height
+    val pixels = IntArray(w * h)
+    val temp = IntArray(w * h)
+    small.getPixels(pixels, 0, w, 0, 0, w, h)
+
+    repeat(2) {
+        for (y in 0 until h) {
+            val rowOffset = y * w
+            for (x in 0 until w) {
+                var r = 0; var g = 0; var b = 0; var count = 0
+                val x0 = (x - radius).coerceAtLeast(0)
+                val x1 = (x + radius).coerceAtMost(w - 1)
+                for (nx in x0..x1) {
+                    val p = pixels[rowOffset + nx]
+                    r += (p shr 16) and 0xFF
+                    g += (p shr 8) and 0xFF
+                    b += p and 0xFF
+                    count++
+                }
+                temp[rowOffset + x] = (0xFF shl 24) or ((r / count) shl 16) or ((g / count) shl 8) or (b / count)
+            }
+        }
+        for (x in 0 until w) {
+            for (y in 0 until h) {
+                var r = 0; var g = 0; var b = 0; var count = 0
+                val y0 = (y - radius).coerceAtLeast(0)
+                val y1 = (y + radius).coerceAtMost(h - 1)
+                for (ny in y0..y1) {
+                    val p = temp[ny * w + x]
+                    r += (p shr 16) and 0xFF
+                    g += (p shr 8) and 0xFF
+                    b += p and 0xFF
+                    count++
+                }
+                pixels[y * w + x] = (0xFF shl 24) or ((r / count) shl 16) or ((g / count) shl 8) or (b / count)
+            }
+        }
+    }
+
+    val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    out.setPixels(pixels, 0, w, 0, 0, w, h)
+    return out
+}
+
+@Composable
+fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
+    val track = state.currentTrack ?: return
+    val pagerState = rememberPagerState(pageCount = { 2 })
+    val lyricListState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val settings = state.settings
+    val isVinyl = settings?.npCoverMode == "vinyl"
+    val context = LocalContext.current
+
+    var blurredCover by remember { mutableStateOf<Bitmap?>(null) }
+    var showLyricStyleSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(track.coverUrl) {
+        val url = track.coverUrl
+        if (url.isNullOrBlank()) {
+            blurredCover = null
+            return@LaunchedEffect
+        }
+        val bmp = withContext(Dispatchers.IO) {
+            runCatching {
+                val req = ImageRequest.Builder(context)
+                    .data(url)
+                    .allowHardware(false)
+                    .size(160)
+                    .build()
+                val res = context.imageLoader.execute(req)
+                if (res is SuccessResult) {
+                    fastBlurBitmap(res.drawable.toBitmap(), radius = 10)
+                } else null
+            }.getOrNull()
+        }
+        blurredCover = bmp
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0A0B10))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+    ) {
+        // Pre-blurred album cover backdrop rendered via GPU bilinear upscaling (zero frame drop)
+        Crossfade(
+            targetState = blurredCover,
+            animationSpec = tween(durationMillis = 500),
+            label = "cover_blur_bg"
+        ) { bmp ->
+            if (bmp != null) {
+                val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
+                Image(
+                    bitmap = imageBitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    filterQuality = FilterQuality.High,
+                    alpha = 0.72f,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
+        // Rich gradient scrim for readability & depth
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xFF0A0B10).copy(alpha = 0.45f),
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            Color(0xFF0A0B10).copy(alpha = 0.70f),
+                            Color(0xFF08090D).copy(alpha = 0.92f)
+                        )
+                    )
+                )
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            // Top bar with Cover / Lyrics pill tabs and Aa lyric customizer
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                IconButton(onClick = { vm.setNowPlayingExpanded(false) }) {
+                    Icon(
+                        Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "收起",
+                        tint = Color.White,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color.White.copy(alpha = 0.10f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            listOf(0 to "封面", 1 to "歌词").forEach { (idx, label) ->
+                                val selected = pagerState.currentPage == idx
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (selected) Color.White.copy(alpha = 0.22f) else Color.Transparent,
+                                    modifier = Modifier.clickable {
+                                        scope.launch { pagerState.animateScrollToPage(idx) }
+                                    }
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = Color.White.copy(alpha = if (selected) 0.96f else 0.62f),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    val meta = listOfNotNull(state.activeSourceLabel, state.activeQuality).joinToString(" · ")
+                    if (meta.isNotBlank()) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.62f)
+                        )
+                    }
+                }
+
+                if (pagerState.currentPage == 1) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color.White.copy(alpha = 0.14f),
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .clickable { showLyricStyleSheet = true }
+                    ) {
+                        Text(
+                            text = "Aa",
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                } else {
+                    IconButton(onClick = {
+                        if (settings != null) {
+                            vm.saveSettings(settings.copy(npCoverMode = if (isVinyl) "square" else "vinyl"))
+                        }
+                    }) {
+                        Icon(Icons.Rounded.Album, contentDescription = "切换封面模式", tint = Color.White)
+                    }
+                }
+            }
+
+            // Pager: Page 0 = Artwork, Page 1 = Full Lyrics
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) { page ->
+                if (page == 0) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        if (isVinyl) {
+                            VinylCoverView(
+                                coverUrl = track.coverUrl,
+                                isPlaying = state.isPlaying,
+                                trackKey = track.trackKey()
+                            )
+                        } else {
+                            CoverArtwork(url = track.coverUrl, size = 286.dp, cornerRadius = 22.dp)
+                        }
+
+                        Spacer(Modifier.height(24.dp))
+                        val curLine = state.activeLyricIndex?.let { state.lyrics.getOrNull(it) }
+                        if (curLine != null) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { scope.launch { pagerState.animateScrollToPage(1) } }
+                            ) {
+                                Text(
+                                    text = curLine.text,
+                                    color = Color.White.copy(alpha = 0.94f),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (settings?.showTranslation != false && !curLine.translation.isNullOrBlank()) {
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        text = curLine.translation,
+                                        color = Color.White.copy(alpha = 0.62f),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    if (state.lyrics.isEmpty()) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("暂无歌词", color = Color.White.copy(alpha = 0.6f))
+                        }
+                    } else {
+                        val fontSize = (settings?.lyricFontSize ?: 24.0).toFloat().coerceIn(16f, 34f)
+                        val lineGap = (settings?.lyricLineGap ?: 20.0).toFloat().coerceIn(8f, 40f).dp
+                        val activeScaleTarget = (settings?.lyricActiveScale ?: 1.08).toFloat().coerceIn(1.0f, 1.25f)
+                        val dimStrength = (settings?.lyricDimStrength ?: 0.65).toFloat().coerceIn(0.1f, 1.4f)
+                        val isLeft = settings?.lyricAlign == "left"
+                        val inactiveAlpha = (0.58f - dimStrength * 0.24f).coerceIn(0.18f, 0.58f)
+                        val showTrans = settings?.showTranslation != false
+
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val density = LocalDensity.current
+                            val centerOffsetPx = with(density) { (maxHeight * 0.34f).roundToPx() }
+
+                            LaunchedEffect(state.activeLyricIndex, pagerState.currentPage) {
+                                val idx = state.activeLyricIndex ?: return@LaunchedEffect
+                                if (pagerState.currentPage == 1 && idx in state.lyrics.indices) {
+                                    lyricListState.animateScrollToItem(
+                                        index = idx,
+                                        scrollOffset = -centerOffsetPx
+                                    )
+                                }
+                            }
+
+                            LazyColumn(
+                                state = lyricListState,
+                                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 140.dp),
+                                verticalArrangement = Arrangement.spacedBy(lineGap),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                                    .drawWithContent {
+                                        drawContent()
+                                        drawRect(
+                                            brush = Brush.verticalGradient(
+                                                0.0f to Color.Transparent,
+                                                0.12f to Color.Black,
+                                                0.84f to Color.Black,
+                                                1.0f to Color.Transparent
+                                            ),
+                                            blendMode = BlendMode.DstIn
+                                        )
+                                    }
+                            ) {
+                                itemsIndexed(
+                                    items = state.lyrics,
+                                    key = { idx, line -> "${idx}_${line.timeMs}" }
+                                ) { idx, line ->
+                                    val active = idx == state.activeLyricIndex
+                                    val scale by animateFloatAsState(
+                                        targetValue = if (active) activeScaleTarget else 1.0f,
+                                        animationSpec = tween(durationMillis = 260),
+                                        label = "lyric_scale"
+                                    )
+                                    val originX = if (isLeft) 0f else 0.5f
+
+                                    Column(
+                                        horizontalAlignment = if (isLeft) Alignment.Start else Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(if (active) Color.White.copy(alpha = 0.08f) else Color.Transparent)
+                                            .clickable { vm.seekTo(line.timeMs) }
+                                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                                            .graphicsLayer {
+                                                scaleX = scale
+                                                scaleY = scale
+                                                transformOrigin = TransformOrigin(originX, 0.5f)
+                                            }
+                                    ) {
+                                        Text(
+                                            text = line.text,
+                                            fontSize = fontSize.sp,
+                                            lineHeight = (fontSize * 1.32f).sp,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                            textAlign = if (isLeft) TextAlign.Start else TextAlign.Center,
+                                            color = if (active) Color.White else Color.White.copy(alpha = inactiveAlpha),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        if (showTrans && !line.translation.isNullOrBlank()) {
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                text = line.translation,
+                                                fontSize = (fontSize * 0.62f).coerceAtLeast(13f).sp,
+                                                lineHeight = (fontSize * 0.85f).coerceAtLeast(18f).sp,
+                                                textAlign = if (isLeft) TextAlign.Start else TextAlign.Center,
+                                                color = if (active) {
+                                                    Color.White.copy(alpha = 0.88f)
+                                                } else {
+                                                    Color.White.copy(alpha = (inactiveAlpha * 0.78f).coerceAtLeast(0.14f))
+                                                },
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bottom Track Title + Progress + Controls
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 14.dp)
+            ) {
+                val isFav = track.trackKey() in state.favoriteKeys
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = track.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = track.artist,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.76f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = { vm.toggleFavorite(track) }) {
+                        Icon(
+                            imageVector = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = "喜欢",
+                            tint = if (isFav) Color(0xFFFF375F) else Color.White
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+                NowPlayingProgressSection(
+                    progressFlow = vm.progress,
+                    onSeek = { vm.seekTo(it) }
+                )
+
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { vm.cyclePlayMode() }) {
+                        Icon(
+                            imageVector = when (state.playMode) {
+                                PlayMode.LOOP_LIST -> Icons.Rounded.Repeat
+                                PlayMode.LOOP_ONE -> Icons.Rounded.RepeatOne
+                                PlayMode.SHUFFLE -> Icons.Rounded.Shuffle
+                            },
+                            contentDescription = "播放模式",
+                            tint = Color.White
+                        )
+                    }
+                    IconButton(onClick = { vm.playPrev() }) {
+                        Icon(Icons.Rounded.SkipPrevious, contentDescription = "上一首", tint = Color.White, modifier = Modifier.size(38.dp))
+                    }
+                    IconButton(onClick = { vm.togglePlay() }, modifier = Modifier.size(68.dp)) {
+                        Icon(
+                            imageVector = if (state.isPlaying) Icons.Rounded.PauseCircle else Icons.Rounded.PlayCircle,
+                            contentDescription = "播放/暂停",
+                            tint = Color.White,
+                            modifier = Modifier.size(64.dp)
+                        )
+                    }
+                    IconButton(onClick = { vm.playNext() }) {
+                        Icon(Icons.Rounded.SkipNext, contentDescription = "下一首", tint = Color.White, modifier = Modifier.size(38.dp))
+                    }
+                    IconButton(onClick = { vm.setShowQueueSheet(true) }) {
+                        Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "播放队列", tint = Color.White)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    TextButton(onClick = { vm.setShowEqSheet(true) }) {
+                        Icon(Icons.Rounded.Equalizer, null, tint = Color.White.copy(alpha = 0.85f))
+                        Spacer(Modifier.size(4.dp))
+                        Text("均衡器", color = Color.White.copy(alpha = 0.85f))
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    TextButton(onClick = { showLyricStyleSheet = true }) {
+                        Text("Aa  歌词样式", color = Color.White.copy(alpha = 0.85f))
+                    }
+                }
+            }
+        }
+    }
+
+    if (showLyricStyleSheet && settings != null) {
+        LyricStyleBottomSheet(
+            settings = settings,
+            onDismiss = { showLyricStyleSheet = false },
+            vm = vm
+        )
+    }
+}
+
+@Composable
+private fun VinylCoverView(
+    coverUrl: String?,
+    isPlaying: Boolean,
+    trackKey: String
+) {
+    val rotation = remember { Animatable(0f) }
+    LaunchedEffect(trackKey) {
+        rotation.snapTo(0f)
+    }
+    LaunchedEffect(isPlaying, trackKey) {
+        if (isPlaying) {
+            while (isActive) {
+                val start = rotation.value % 360f
+                rotation.snapTo(start)
+                rotation.animateTo(
+                    targetValue = start + 360f,
+                    animationSpec = tween(durationMillis = 18_000, easing = LinearEasing)
+                )
+            }
+        }
+    }
+    Box(
+        modifier = Modifier
+            .size(276.dp)
+            .graphicsLayer { rotationZ = rotation.value }
+            .clip(CircleShape)
+            .background(Color(0xFF141418)),
+        contentAlignment = Alignment.Center
+    ) {
+        CoverArtwork(url = coverUrl, size = 186.dp, cornerRadius = 93.dp)
+    }
+}
+
+@Composable
+private fun NowPlayingProgressSection(
+    progressFlow: StateFlow<PlaybackProgress>,
+    onSeek: (Long) -> Unit
+) {
+    val prog by progressFlow.collectAsState()
+    var draggingMs by remember { mutableStateOf<Float?>(null) }
+    val maxDur = prog.durationMs.coerceAtLeast(1L).toFloat()
+    val shownMs = draggingMs ?: prog.currentMs.toFloat().coerceIn(0f, maxDur)
+
+    Slider(
+        value = shownMs,
+        onValueChange = { draggingMs = it },
+        onValueChangeFinished = {
+            draggingMs?.let { onSeek(it.toLong()) }
+            draggingMs = null
+        },
+        valueRange = 0f..maxDur,
+        colors = SliderDefaults.colors(
+            thumbColor = Color.White,
+            activeTrackColor = Color.White,
+            inactiveTrackColor = Color.White.copy(alpha = 0.28f)
+        )
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(formatDurationMs(shownMs.toLong()), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.72f))
+        Text(formatDurationMs(prog.durationMs), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.72f))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LyricStyleBottomSheet(
+    settings: FfiAppSettings,
+    onDismiss: () -> Unit,
+    vm: AriaViewModel
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("歌词排版与样式", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                TextButton(onClick = { vm.resetLyricStyle() }) {
+                    Text("恢复默认")
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("对齐方式", style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = settings.lyricAlign != "left",
+                        onClick = { vm.saveSettings(settings.copy(lyricAlign = "center")) },
+                        label = { Text("居中对齐") }
+                    )
+                    FilterChip(
+                        selected = settings.lyricAlign == "left",
+                        onClick = { vm.saveSettings(settings.copy(lyricAlign = "left")) },
+                        label = { Text("左对齐") }
+                    )
+                }
+            }
+
+            Text("字体大小：${settings.lyricFontSize.toInt()}sp", style = MaterialTheme.typography.bodySmall)
+            Slider(
+                value = settings.lyricFontSize.toFloat().coerceIn(16f, 34f),
+                onValueChange = { v -> vm.previewSettings { it.copy(lyricFontSize = v.toDouble()) } },
+                onValueChangeFinished = { vm.persistCurrentSettings() },
+                valueRange = 16f..34f
+            )
+
+            Text("行间距：${settings.lyricLineGap.toInt()}dp", style = MaterialTheme.typography.bodySmall)
+            Slider(
+                value = settings.lyricLineGap.toFloat().coerceIn(8f, 40f),
+                onValueChange = { v -> vm.previewSettings { it.copy(lyricLineGap = v.toDouble()) } },
+                onValueChangeFinished = { vm.persistCurrentSettings() },
+                valueRange = 8f..40f
+            )
+
+            Text("高亮行放大：${"%.2f".format(settings.lyricActiveScale)}x", style = MaterialTheme.typography.bodySmall)
+            Slider(
+                value = settings.lyricActiveScale.toFloat().coerceIn(1.0f, 1.25f),
+                onValueChange = { v -> vm.previewSettings { it.copy(lyricActiveScale = v.toDouble()) } },
+                onValueChangeFinished = { vm.persistCurrentSettings() },
+                valueRange = 1.0f..1.25f
+            )
+
+            Text("背景行淡化强度：${"%.2f".format(settings.lyricDimStrength)}", style = MaterialTheme.typography.bodySmall)
+            Slider(
+                value = settings.lyricDimStrength.toFloat().coerceIn(0.1f, 1.4f),
+                onValueChange = { v -> vm.previewSettings { it.copy(lyricDimStrength = v.toDouble()) } },
+                onValueChangeFinished = { vm.persistCurrentSettings() },
+                valueRange = 0.1f..1.4f
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("显示双语翻译歌词", style = MaterialTheme.typography.bodyMedium)
+                Switch(
+                    checked = settings.showTranslation,
+                    onCheckedChange = { vm.saveSettings(settings.copy(showTranslation = it)) }
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}

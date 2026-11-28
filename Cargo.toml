@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["ui", "src-tauri"]
+members = ["ui", "src-tauri", "crates/aria-core", "crates/aria-uniffi"]
 
 [profile.release]
 opt-level = "s"

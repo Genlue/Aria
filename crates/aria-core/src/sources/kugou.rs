@@ -580,7 +580,7 @@ fn strip_krc_word_tags(raw: &str) -> String {
     clean_music_text(out.trim())
 }
 
-pub(crate) fn decode_krc_to_lyric(raw_b64: &str) -> Result<LyricData, String> {
+pub fn decode_krc_to_lyric(raw_b64: &str) -> Result<LyricData, String> {
     let encrypted = base64::engine::general_purpose::STANDARD
         .decode(raw_b64.trim())
         .map_err(|e| format!("KRC base64 decode failed: {e}"))?;
@@ -603,7 +603,7 @@ pub(crate) fn decode_krc_to_lyric(raw_b64: &str) -> Result<LyricData, String> {
     parse_krc_text(&krc_text)
 }
 
-pub(crate) fn parse_krc_text(krc_text: &str) -> Result<LyricData, String> {
+pub fn parse_krc_text(krc_text: &str) -> Result<LyricData, String> {
     let mut trans_lines: Vec<String> = Vec::new();
     let mut roma_lines: Vec<String> = Vec::new();
     let mut lyric_lines: Vec<(u64, String)> = Vec::new();

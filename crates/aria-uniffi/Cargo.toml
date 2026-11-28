@@ -1,0 +1,20 @@
+[package]
+name = "aria-uniffi"
+version = "1.2.0"
+edition = "2021"
+
+[lib]
+name = "aria_uniffi"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+aria-core = { path = "../aria-core" }
+uniffi = { version = "0.28", features = ["cli"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip", "deflate", "stream", "cookies"] }
+serde_json = "1"
+thiserror = "2"

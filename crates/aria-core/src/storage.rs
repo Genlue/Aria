@@ -48,6 +48,10 @@ impl Storage {
         Self::build(base_dir, default_download_dir)
     }
 
+    pub fn new_in_dirs(base_dir: PathBuf, default_download_dir: PathBuf) -> Result<Self, String> {
+        Self::build(base_dir, default_download_dir)
+    }
+
     fn build(base_dir: PathBuf, default_download_dir: PathBuf) -> Result<Self, String> {
         fs::create_dir_all(&base_dir)
             .map_err(|e| format!("Failed to create storage dir {}: {e}", base_dir.display()))?;

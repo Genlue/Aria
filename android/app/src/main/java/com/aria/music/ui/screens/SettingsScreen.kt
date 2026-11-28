@@ -1,0 +1,263 @@
+package com.aria.music.ui.screens
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.aria.music.data.formatBytes
+import com.aria.music.ui.AriaUiState
+import com.aria.music.ui.AriaViewModel
+import uniffi.aria_uniffi.FfiWebDavConfig
+
+private val THEME_MODES = listOf("dark" to "深色", "light" to "浅色", "system" to "跟随系统")
+private val ACCENTS = listOf("indigo" to "靛紫", "blue" to "海蓝", "pink" to "品红", "orange" to "琥珀", "green" to "翠绿", "teal" to "青碧", "purple" to "紫罗兰")
+private val QUALITIES = listOf("128k" to "标准 128k", "320k" to "高品 320k", "flac" to "无损 FLAC", "flac24bit" to "母带 Hi-Res")
+
+@Composable
+fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
+    val settings = state.settings ?: return
+    val context = LocalContext.current
+
+    var webdavUrl by remember(settings.webdavUrl) { mutableStateOf(settings.webdavUrl) }
+    var webdavUser by remember(settings.webdavUsername) { mutableStateOf(settings.webdavUsername) }
+    var webdavPass by remember(settings.webdavPassword) { mutableStateOf(settings.webdavPassword) }
+    var webdavPath by remember(settings.webdavRemotePath) { mutableStateOf(settings.webdavRemotePath) }
+    var webdavMsg by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) { vm.refreshCacheStats() }
+
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+        if (uri != null) {
+            vm.exportBackupJson { json ->
+                context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
+                vm.showToast("已导出备份 JSON")
+            }
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            if (!json.isNullOrBlank()) {
+                vm.importBackupJson(json)
+            }
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Spacer(Modifier.height(12.dp))
+            Text("设置", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("外观主题", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(THEME_MODES) { (id, label) ->
+                            FilterChip(
+                                selected = settings.themeMode == id,
+                                onClick = { vm.saveSettings(settings.copy(themeMode = id)) },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(ACCENTS) { (id, label) ->
+                            FilterChip(
+                                selected = settings.accentColor == id,
+                                onClick = { vm.saveSettings(settings.copy(accentColor = id)) },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("音质与歌词", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(QUALITIES) { (id, label) ->
+                            FilterChip(
+                                selected = settings.quality == id,
+                                onClick = { vm.saveSettings(settings.copy(quality = id)) },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("显示双语翻译歌词")
+                        Switch(
+                            checked = settings.showTranslation,
+                            onCheckedChange = { vm.saveSettings(settings.copy(showTranslation = it)) }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("黑胶唱片封面模式")
+                        Switch(
+                            checked = settings.npCoverMode == "vinyl",
+                            onCheckedChange = { vm.saveSettings(settings.copy(npCoverMode = if (it) "vinyl" else "square")) }
+                        )
+                    }
+                    Text("歌词字号: ${settings.lyricFontSize.toInt()}sp", style = MaterialTheme.typography.bodySmall)
+                    Slider(
+                        value = settings.lyricFontSize.toFloat().coerceIn(16f, 34f),
+                        onValueChange = { v -> vm.previewSettings { it.copy(lyricFontSize = v.toDouble()) } },
+                        onValueChangeFinished = { vm.persistCurrentSettings() },
+                        valueRange = 16f..34f
+                    )
+                    Text("歌词行间距: ${settings.lyricLineGap.toInt()}dp", style = MaterialTheme.typography.bodySmall)
+                    Slider(
+                        value = settings.lyricLineGap.toFloat().coerceIn(8f, 40f),
+                        onValueChange = { v -> vm.previewSettings { it.copy(lyricLineGap = v.toDouble()) } },
+                        onValueChangeFinished = { vm.persistCurrentSettings() },
+                        valueRange = 8f..40f
+                    )
+                    Text("高亮行放大: ${"%.2f".format(settings.lyricActiveScale)}x", style = MaterialTheme.typography.bodySmall)
+                    Slider(
+                        value = settings.lyricActiveScale.toFloat().coerceIn(1.0f, 1.25f),
+                        onValueChange = { v -> vm.previewSettings { it.copy(lyricActiveScale = v.toDouble()) } },
+                        onValueChangeFinished = { vm.persistCurrentSettings() },
+                        valueRange = 1.0f..1.25f
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("歌词对齐方式", style = MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = settings.lyricAlign != "left",
+                                onClick = { vm.saveSettings(settings.copy(lyricAlign = "center")) },
+                                label = { Text("居中") }
+                            )
+                            FilterChip(
+                                selected = settings.lyricAlign == "left",
+                                onClick = { vm.saveSettings(settings.copy(lyricAlign = "left")) },
+                                label = { Text("左对齐") }
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(onClick = { vm.setShowEqSheet(true) }) {
+                            Text("打开 10 段均衡器 (${settings.eqPreset.uppercase()})")
+                        }
+                        TextButton(onClick = { vm.resetLyricStyle() }) {
+                            Text("恢复默认排版")
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("存储与缓存", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    val cs = state.cacheStats
+                    Text(
+                        "音频缓存：${cs?.audioCount ?: 0} 首 (${formatBytes((cs?.audioBytes ?: 0UL).toLong())})",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "曲库离线缓存：${cs?.libraryDownloadCount ?: 0} 首 (${formatBytes((cs?.libraryDownloadBytes ?: 0UL).toLong())})",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { vm.clearCache("all") }) { Text("清空普通缓存") }
+                        OutlinedButton(onClick = { vm.clearCache("library_downloads") }) { Text("清空曲库缓存") }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("备份与 WebDAV 同步（坚果云兼容）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    OutlinedTextField(value = webdavUrl, onValueChange = { webdavUrl = it }, label = { Text("服务器地址") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = webdavUser, onValueChange = { webdavUser = it }, label = { Text("用户名（邮箱）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        value = webdavPass,
+                        onValueChange = { webdavPass = it },
+                        label = { Text("应用专用密码") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(value = webdavPath, onValueChange = { webdavPath = it }, label = { Text("远程路径") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+
+                    val cfg = FfiWebDavConfig(webdavUrl, webdavUser, webdavPass, webdavPath)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { vm.testWebDav(cfg) { webdavMsg = it } }) { Text("测试") }
+                        Button(onClick = { vm.uploadWebDav(cfg) { webdavMsg = it } }) { Text("上传") }
+                        OutlinedButton(onClick = { vm.downloadWebDav(cfg) { webdavMsg = it } }) { Text("拉取恢复") }
+                    }
+                    if (webdavMsg.isNotEmpty()) {
+                        Text(webdavMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { exportLauncher.launch("aria-backup.json") }) { Text("导出 JSON") }
+                        OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) }) { Text("导入 JSON") }
+                    }
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(80.dp)) }
+    }
+}

@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Aria LX Sandbox</title></head>
+<body>
+<script src="lx-runtime.js"></script>
+<script>
+window.AriaAndroidLx = {
+  async loadSource(callId, id, scriptText) {
+    try {
+      const res = await window.AriaLxRuntime.loadSource(id, scriptText);
+      window.AriaAndroidBridge.onTaskResult(callId, JSON.stringify({
+        ok: Boolean(res && res.ok),
+        id: res && res.id ? res.id : id,
+        error: res && res.error ? res.error : null,
+        platforms: res && res.sources ? Object.keys(res.sources) : [],
+        updateAlertLog: res && res.updateAlert ? res.updateAlert.log : null
+      }));
+    } catch (e) {
+      window.AriaAndroidBridge.onTaskResult(callId, JSON.stringify({
+        ok: false, id, error: String(e && e.message ? e.message : e), platforms: []
+      }));
+    }
+  },
+  async requestMusicUrl(callId, source, trackJson, quality, sourceId) {
+    try {
+      const track = JSON.parse(trackJson);
+      const res = await window.AriaLxRuntime.requestMusicUrl(source, track, quality, sourceId);
+      window.AriaAndroidBridge.onTaskResult(callId, JSON.stringify({ ok: true, url: res.url, quality: res.quality }));
+    } catch (e) {
+      window.AriaAndroidBridge.onTaskResult(callId, JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e) }));
+    }
+  },
+  async requestLyric(callId, source, trackJson, sourceId) {
+    try {
+      const track = JSON.parse(trackJson);
+      const res = await window.AriaLxRuntime.requestLyric(source, track, sourceId);
+      window.AriaAndroidBridge.onTaskResult(callId, JSON.stringify({ ok: true, data: res }));
+    } catch (e) {
+      window.AriaAndroidBridge.onTaskResult(callId, JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e) }));
+    }
+  }
+};
+</script>
+</body>
+</html>

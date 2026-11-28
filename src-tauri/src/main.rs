@@ -1,9 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 pub use aria_core::{
-    audio_proxy, audio_watch, backup, cache, http_utils, ipc, local_music, models, sources, storage,
-    updater,
+    audio_proxy, backup, cache, http_utils, ipc, local_music, models, sources, storage,
 };
+pub use aria_tauri_lib::{audio_watch, updater};
 mod commands;
 
 use std::sync::{Arc, RwLock};

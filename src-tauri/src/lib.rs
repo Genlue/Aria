@@ -1,13 +1,8 @@
-pub mod audio_proxy;
+pub use aria_core::{
+    audio_proxy, backup, cache, http_utils, ipc, local_music, models, sources, storage,
+};
+
 pub mod audio_watch;
-pub mod backup;
-pub mod cache;
-pub mod http_utils;
-pub mod ipc;
-pub mod local_music;
-pub mod models;
-pub mod sources;
-pub mod storage;
 pub mod updater;
 
 #[cfg(test)]

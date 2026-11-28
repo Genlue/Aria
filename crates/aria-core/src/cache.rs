@@ -120,10 +120,14 @@ pub struct CacheManager {
 
 impl CacheManager {
     pub fn new(base_dir: &Path) -> Result<Self, String> {
-        let cache_dir = base_dir.join("cache");
+        Self::new_with_dirs(&base_dir.join("cache"), &base_dir.join("library_cache"))
+    }
+
+    pub fn new_with_dirs(cache_dir: &Path, library_download_dir: &Path) -> Result<Self, String> {
+        let cache_dir = cache_dir.to_path_buf();
         let audio_dir = cache_dir.join("audio");
         let lyrics_dir = cache_dir.join("lyrics");
-        let library_download_dir = base_dir.join("library_cache");
+        let library_download_dir = library_download_dir.to_path_buf();
         fs::create_dir_all(&audio_dir)
             .map_err(|e| format!("Failed to create audio cache dir: {e}"))?;
         fs::create_dir_all(&lyrics_dir)
@@ -706,7 +710,7 @@ impl CacheManager {
         Ok(entry)
     }
 
-    #[cfg(test)]
+    #[doc(hidden)]
     pub fn store_library_audio_bytes_sync(
         &self,
         track: Track,
@@ -1057,7 +1061,7 @@ impl CacheManager {
     }
 
     /// Directly store audio bytes into cache (used by tests or synchronous cache writes).
-    #[cfg(test)]
+    #[doc(hidden)]
     pub fn store_audio_bytes_sync(
         &self,
         track: Track,
