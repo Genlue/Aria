@@ -14,6 +14,8 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.aria.music.AriaApplication
+import com.aria.music.data.AndroidUpdateInfo
+import com.aria.music.data.AppUpdater
 import com.aria.music.data.LrcParser
 import com.aria.music.data.LyricLine
 import com.aria.music.data.PlayMode
@@ -110,6 +112,14 @@ data class AriaUiState(
     val fallbackPickerTrack: FfiTrack? = null,
     val fallbackCandidates: List<FfiTrack> = emptyList(),
     val loadingFallback: Boolean = false,
+
+    val appVersion: String = "",
+    val updateInfo: AndroidUpdateInfo? = null,
+    val isCheckingUpdate: Boolean = false,
+    val isDownloadingUpdate: Boolean = false,
+    val updateDownloadProgress: Float? = null,
+    val downloadedApkPath: String? = null,
+
     val toastMessage: String? = null
 )
 
@@ -229,6 +239,7 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
             val downloads = repo.listDownloads()
             val cache = repo.getCacheStats()
             val mode = PlayMode.fromId(lib.settings.playMode)
+            val ver = AppUpdater.currentVersion(app)
             _ui.update {
                 it.copy(
                     favorites = lib.favorites,
@@ -240,12 +251,14 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
                     playStats = stats,
                     downloads = downloads,
                     lxSources = sources,
-                    cacheStats = cache
+                    cacheStats = cache,
+                    appVersion = ver
                 )
             }
             launchLxSync(lib.settings)
             loadDiscoverData(_ui.value.discoverSource)
             scanLocalAudio()
+            checkForUpdates(silent = true)
         }
     }
 
@@ -1049,6 +1062,97 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
         applyEqualizerBands(lib.settings.eqBands)
         launchLxSync(lib.settings)
         refreshCacheStats()
+    }
+
+    // ---- App Update ----
+
+    fun checkForUpdates(silent: Boolean = false) {
+        if (_ui.value.isCheckingUpdate) return
+        _ui.update { it.copy(isCheckingUpdate = true) }
+        viewModelScope.launch {
+            runCatching { AppUpdater.checkForUpdates(app, repo) }
+                .onSuccess { info ->
+                    _ui.update {
+                        it.copy(
+                            appVersion = info.currentVersion,
+                            updateInfo = info,
+                            isCheckingUpdate = false
+                        )
+                    }
+                    if (info.hasUpdate) {
+                        showToast("发现新版本 v${info.latestVersion}，可在「设置」中下载更新")
+                    } else if (!silent) {
+                        showToast("当前已是最新版本 (v${info.currentVersion})")
+                    }
+                }
+                .onFailure { err ->
+                    _ui.update { it.copy(isCheckingUpdate = false) }
+                    if (!silent) {
+                        showToast("检查更新失败：${err.message}")
+                    }
+                }
+        }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val state = _ui.value
+        if (state.isDownloadingUpdate) return
+        val existingPath = state.downloadedApkPath
+        if (!existingPath.isNullOrBlank()) {
+            val file = java.io.File(existingPath)
+            if (file.exists()) {
+                runCatching { AppUpdater.launchApkInstaller(app, file) }
+                    .onSuccess { launched ->
+                        if (!launched) {
+                            showToast("请先开启「允许安装未知应用」，返回后再点安装")
+                        }
+                    }
+                    .onFailure { showToast("启动安装失败：${it.message}") }
+                return
+            }
+        }
+
+        val info = state.updateInfo ?: return
+        val dlUrl = info.downloadUrl?.takeIf { it.isNotBlank() }
+        if (dlUrl == null) {
+            openReleasePage(info.htmlUrl)
+            return
+        }
+
+        _ui.update { it.copy(isDownloadingUpdate = true, updateDownloadProgress = 0f) }
+        viewModelScope.launch {
+            runCatching {
+                AppUpdater.downloadApk(app, dlUrl, info.assetName) { prog ->
+                    _ui.update { it.copy(updateDownloadProgress = prog) }
+                }
+            }.onSuccess { apkFile ->
+                _ui.update {
+                    it.copy(
+                        isDownloadingUpdate = false,
+                        updateDownloadProgress = 1f,
+                        downloadedApkPath = apkFile.absolutePath
+                    )
+                }
+                runCatching { AppUpdater.launchApkInstaller(app, apkFile) }
+                    .onSuccess { launched ->
+                        if (!launched) {
+                            showToast("安装包已下载，请先允许安装未知应用后再点击安装")
+                        }
+                    }
+                    .onFailure { showToast("启动安装失败：${it.message}") }
+            }.onFailure { err ->
+                _ui.update { it.copy(isDownloadingUpdate = false, updateDownloadProgress = null) }
+                showToast("下载更新失败：${err.message}")
+            }
+        }
+    }
+
+    fun openReleasePage(url: String? = null) {
+        val target = url?.takeIf { it.isNotBlank() }
+            ?: _ui.value.updateInfo?.htmlUrl
+            ?: "https://github.com/Genlue/Aria/releases"
+        runCatching { AppUpdater.openExternalUrl(app, target) }
+            .onFailure { showToast("无法打开链接：${it.message}") }
     }
 
     // ---- Sheet Toggles ----

@@ -16,7 +16,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -24,6 +26,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -289,6 +293,101 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { exportLauncher.launch("aria-backup.json") }) { Text("导出 JSON") }
                         OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) }) { Text("导入 JSON") }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val curVer = state.appVersion.ifBlank { "1.3.0" }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("软件更新与关于", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "当前版本：v$curVer",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { vm.checkForUpdates(silent = false) },
+                                enabled = !state.isCheckingUpdate && !state.isDownloadingUpdate
+                            ) {
+                                if (state.isCheckingUpdate) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("检查中")
+                                } else {
+                                    Text("检查更新")
+                                }
+                            }
+                            TextButton(onClick = { vm.openReleasePage() }) {
+                                Text("发布页")
+                            }
+                        }
+                    }
+
+                    val upd = state.updateInfo
+                    if (upd != null) {
+                        if (upd.hasUpdate) {
+                            val sizeLabel = if (upd.assetSize > 0L) " (${formatBytes(upd.assetSize)})" else ""
+                            Text(
+                                text = "发现新版本 v${upd.latestVersion}${upd.assetName?.let { " · $it$sizeLabel" } ?: ""}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            if (upd.releaseNotes.isNotBlank()) {
+                                Text(
+                                    text = upd.releaseNotes,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            val prog = state.updateDownloadProgress
+                            if (state.isDownloadingUpdate && prog != null) {
+                                LinearProgressIndicator(
+                                    progress = { prog.coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Text(
+                                    text = "正在下载更新包 ${(prog * 100).toInt()}%…",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { vm.downloadAndInstallUpdate() },
+                                    enabled = !state.isDownloadingUpdate
+                                ) {
+                                    Text(
+                                        when {
+                                            state.isDownloadingUpdate -> "下载中..."
+                                            !state.downloadedApkPath.isNullOrBlank() -> "立即安装 APK"
+                                            !upd.downloadUrl.isNullOrBlank() -> "下载并安装更新"
+                                            else -> "前往下载页"
+                                        }
+                                    )
+                                }
+                                OutlinedButton(onClick = { vm.openReleasePage(upd.htmlUrl) }) {
+                                    Text("浏览器下载")
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "当前已是最新版本 (v${upd.currentVersion})",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
             }
