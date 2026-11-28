@@ -110,13 +110,13 @@ jobs:
       - name: Upload Android & macOS assets to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           TAG="${GITHUB_REF_NAME}"
           VER="${TAG#v}"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "Aria $TAG" --generate-notes
           fi
-          gh release upload "$TAG" \
-            "release-artifacts/Aria-Android-APKs/Aria-${VER}-android.apk" \
-            "release-artifacts/Aria-macOS-DMG/Aria-${VER}-macOS.dmg" \
-            --clobber
+          APK_PATH="$(find release-artifacts -type f -name "Aria-${VER}-android.apk" | head -n1)"
+          DMG_PATH="$(find release-artifacts -type f -name "Aria-${VER}-macOS.dmg" | head -n1)"
+          gh release upload "$TAG" "$APK_PATH" "$DMG_PATH" --clobber
