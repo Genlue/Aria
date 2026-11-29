@@ -57,13 +57,42 @@ final class BackupWebDAVService: Sendable {
             format: "aria-backup",
             version: 1,
             exportedAt: UInt64(Date().timeIntervalSince1970),
-            appVersion: "1.2.0",
+            appVersion: AriaAppInfo.currentVersion,
             scopes: scopeNames,
             lxSources: lxItems,
             activeLxSourceIds: bundleActiveIds,
             settings: settingsOut,
             playlists: playlistsOut,
             favorites: favoritesOut
+        )
+    }
+
+    func inspectBundle(_ bundle: BackupBundle) -> BackupInspectResult {
+        let sourcesCount = bundle.lxSources?
+            .filter { !$0.script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .count ?? 0
+        let playlistsCount = bundle.playlists?.count ?? 0
+        let playlistTracksCount = bundle.playlists?.reduce(0) { $0 + $1.tracks.count } ?? 0
+        let favoritesCount = bundle.favorites?.count ?? 0
+        let hasWebdavCredentials = bundle.settings.map {
+            !$0.webdavUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+            !$0.webdavPassword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        } ?? false
+
+        return BackupInspectResult(
+            format: bundle.format,
+            version: bundle.version,
+            exportedAt: bundle.exportedAt,
+            appVersion: bundle.appVersion,
+            hasSources: bundle.lxSources != nil,
+            sourcesCount: sourcesCount,
+            hasSettings: bundle.settings != nil,
+            hasPlaylists: bundle.playlists != nil,
+            playlistsCount: playlistsCount,
+            playlistTracksCount: playlistTracksCount,
+            hasFavorites: bundle.favorites != nil,
+            favoritesCount: favoritesCount,
+            hasWebdavCredentials: hasWebdavCredentials
         )
     }
 
@@ -84,51 +113,31 @@ final class BackupWebDAVService: Sendable {
     }
 
     func applyBundle(storage: StorageService, bundle: BackupBundle, scopes: BackupScopeSelection, mode: BackupImportMode, preserveCredentials: Bool) throws {
+        let doSources = scopes.sources && bundle.lxSources != nil
         var restoredActive: [String]? = nil
-        if scopes.sources, let items = bundle.lxSources {
-            if mode == .replace {
-                var metas: [LxSourceMeta] = []
-                var scripts: [String: String] = [:]
-                for item in items where !item.script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    metas.append(item.meta)
-                    scripts[item.meta.id] = item.script
-                }
-                try storage.replaceLxSources(metas, scripts: scripts)
-                restoredActive = bundle.activeLxSourceIds ?? metas.filter(\.enabled).map(\.id)
-            } else {
-                var existing = storage.listLxSources()
-                var scripts: [String: String] = [:]
-                for m in existing {
-                    if let s = try? storage.getLxScript(id: m.id) { scripts[m.id] = s }
-                }
-                var active = storage.getSettings().effectiveLxSourceIds
-                for item in items where !item.script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    if let idx = existing.firstIndex(where: { $0.id == item.meta.id }) {
-                        existing[idx] = item.meta
-                        scripts[item.meta.id] = item.script
-                    } else if !scripts.values.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines) == item.script.trimmingCharacters(in: .whitespacesAndNewlines) }) {
-                        existing.append(item.meta)
-                        scripts[item.meta.id] = item.script
-                    }
-                    if item.meta.enabled && !active.contains(item.meta.id) { active.append(item.meta.id) }
-                }
-                try storage.replaceLxSources(existing, scripts: scripts)
-                restoredActive = active
-            }
+        if doSources, let items = bundle.lxSources {
+            restoredActive = try applyLxSources(storage: storage, items: items, bundle: bundle, mode: mode)
         }
 
         _ = try storage.updateLibrary { lib in
             if scopes.settings, var next = bundle.settings {
                 let prev = lib.settings
-                if next.downloadDir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    next.downloadDir = prev.downloadDir
+                if !StorageService.isValidMacOSPath(next.downloadDir) {
+                    next.downloadDir = storage.defaultDownloadDir.path
                 }
-                if preserveCredentials || (next.webdavUsername.isEmpty && next.webdavPassword.isEmpty) {
+                next.localFolders = next.localFolders.filter { StorageService.isValidMacOSPath($0) }
+                let incomingCredsEmpty = next.webdavUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && next.webdavPassword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                if preserveCredentials || incomingCredsEmpty {
                     if !prev.webdavUrl.isEmpty { next.webdavUrl = prev.webdavUrl }
                     next.webdavUsername = prev.webdavUsername
                     next.webdavPassword = prev.webdavPassword
                     if !prev.webdavRemotePath.isEmpty { next.webdavRemotePath = prev.webdavRemotePath }
                     next.webdavLastSyncAt = prev.webdavLastSyncAt
+                }
+                if !doSources {
+                    next.activeLxSourceId = prev.activeLxSourceId
+                    next.activeLxSourceIds = prev.activeLxSourceIds
                 }
                 lib.settings = next
             }
@@ -137,20 +146,7 @@ final class BackupWebDAVService: Sendable {
                 lib.settings.activeLxSourceId = active.first
             }
             if scopes.playlists, let incoming = bundle.playlists {
-                if mode == .replace {
-                    lib.playlists = incoming
-                } else {
-                    for pl in incoming {
-                        if let idx = lib.playlists.firstIndex(where: { $0.id == pl.id || $0.name == pl.name }) {
-                            var seen = Set(lib.playlists[idx].tracks.map(\.key))
-                            for t in pl.tracks where seen.insert(t.key).inserted {
-                                lib.playlists[idx].tracks.append(t)
-                            }
-                        } else {
-                            lib.playlists.append(pl)
-                        }
-                    }
-                }
+                applyPlaylists(target: &lib.playlists, incoming: incoming, mode: mode)
             }
             if scopes.favorites, let incoming = bundle.favorites {
                 if mode == .replace {
@@ -161,6 +157,207 @@ final class BackupWebDAVService: Sendable {
                     for t in incoming where seen.insert(t.key).inserted {
                         lib.favorites.append(t)
                     }
+                }
+            }
+        }
+    }
+
+    private func deriveBundleActiveIds(items: [BackupLxSourceItem], bundle: BackupBundle) -> [String] {
+        if let explicit = bundle.activeLxSourceIds {
+            if !explicit.isEmpty {
+                return explicit
+            }
+            if items.allSatisfy({ !$0.meta.enabled && $0.activeOrder == nil && !$0.isPrimary }) {
+                return []
+            }
+        }
+
+        let ordered = items
+            .compactMap { item -> (Int, String)? in
+                guard let ord = item.activeOrder else { return nil }
+                return (ord, item.meta.id)
+            }
+            .sorted { $0.0 < $1.0 }
+        if !ordered.isEmpty {
+            var seen = Set<String>()
+            return ordered.map(\.1).filter { seen.insert($0).inserted }
+        }
+
+        var out: [String] = []
+        for item in items where item.isPrimary && !out.contains(item.meta.id) {
+            out.append(item.meta.id)
+        }
+        for item in items where item.meta.enabled && !out.contains(item.meta.id) {
+            out.append(item.meta.id)
+        }
+        return out
+    }
+
+    private func applyLxSources(
+        storage: StorageService,
+        items: [BackupLxSourceItem],
+        bundle: BackupBundle,
+        mode: BackupImportMode
+    ) throws -> [String] {
+        let validItems = items.filter { !$0.script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let incomingActiveRaw = deriveBundleActiveIds(items: items, bundle: bundle)
+
+        switch mode {
+        case .replace:
+            var usedIds = Set<String>()
+            var idMap: [String: String] = [:]
+            var metas: [LxSourceMeta] = []
+            var scripts: [String: String] = [:]
+
+            for item in validItems {
+                let candidateId: String
+                if let validId = try? StorageService.validateLxSourceId(item.meta.id), !usedIds.contains(validId) {
+                    candidateId = validId
+                } else {
+                    candidateId = UUID().uuidString
+                }
+                usedIds.insert(candidateId)
+                idMap[item.meta.id] = candidateId
+
+                var meta = item.meta
+                meta.id = candidateId
+                if meta.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    meta.name = "未命名音源"
+                }
+                metas.append(meta)
+                scripts[candidateId] = item.script
+            }
+
+            var finalActive: [String] = []
+            for rawId in incomingActiveRaw {
+                if let mapped = idMap[rawId], !finalActive.contains(mapped) {
+                    finalActive.append(mapped)
+                }
+            }
+            for i in metas.indices {
+                metas[i].enabled = finalActive.contains(metas[i].id)
+            }
+
+            try storage.replaceLxSources(metas, scripts: scripts)
+            return finalActive
+
+        case .merge:
+            var existing = storage.listLxSources()
+            var scripts: [String: String] = [:]
+            for m in existing {
+                if let s = try? storage.getLxScript(id: m.id) {
+                    scripts[m.id] = s
+                }
+            }
+
+            var usedIds = Set(existing.map(\.id))
+            var idMap: [String: String] = [:]
+
+            for item in validItems {
+                let normIncoming = item.script.trimmingCharacters(in: .whitespacesAndNewlines)
+
+                // 1. Match by existing ID
+                if let validItemId = try? StorageService.validateLxSourceId(item.meta.id),
+                   let idx = existing.firstIndex(where: { $0.id == validItemId }) {
+                    let targetId = existing[idx].id
+                    let changed = scripts[targetId]?.trimmingCharacters(in: .whitespacesAndNewlines) != normIncoming
+                    if changed {
+                        scripts[targetId] = item.script
+                        if !item.meta.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            existing[idx].name = item.meta.name
+                        }
+                        existing[idx].version = item.meta.version
+                        existing[idx].author = item.meta.author
+                        existing[idx].description = item.meta.description
+                        existing[idx].homepage = item.meta.homepage
+                        existing[idx].originUrl = item.meta.originUrl
+                    }
+                    idMap[item.meta.id] = targetId
+                    continue
+                }
+
+                // 2. Match by identical script body (map active state/order to existing local ID; never inject phantom ID)
+                if let (matchedId, _) = scripts.first(where: {
+                    $0.value.trimmingCharacters(in: .whitespacesAndNewlines) == normIncoming
+                }) {
+                    idMap[item.meta.id] = matchedId
+                    continue
+                }
+
+                // 3. New source with sanitized/unique ID
+                let finalId: String
+                if let validId = try? StorageService.validateLxSourceId(item.meta.id), !usedIds.contains(validId) {
+                    finalId = validId
+                } else {
+                    finalId = UUID().uuidString
+                }
+                usedIds.insert(finalId)
+                idMap[item.meta.id] = finalId
+
+                var meta = item.meta
+                meta.id = finalId
+                if meta.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    meta.name = "未命名音源"
+                }
+                existing.append(meta)
+                scripts[finalId] = item.script
+            }
+
+            var finalActive = storage.getSettings().effectiveLxSourceIds.filter { usedIds.contains($0) }
+            for rawId in incomingActiveRaw {
+                if let mapped = idMap[rawId], !finalActive.contains(mapped) {
+                    finalActive.append(mapped)
+                }
+            }
+            for i in existing.indices {
+                existing[i].enabled = finalActive.contains(existing[i].id)
+            }
+
+            try storage.replaceLxSources(existing, scripts: scripts)
+            return finalActive
+        }
+    }
+
+    private func dedupTracks(_ tracks: [Track]) -> [Track] {
+        var seen = Set<String>()
+        return tracks.filter { seen.insert($0.key).inserted }
+    }
+
+    private func applyPlaylists(target: inout [UserPlaylist], incoming: [UserPlaylist], mode: BackupImportMode) {
+        switch mode {
+        case .replace:
+            var seenIds = Set<String>()
+            target = incoming.map { pl in
+                var copy = pl
+                if copy.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !seenIds.insert(copy.id).inserted {
+                    copy.id = UUID().uuidString
+                    seenIds.insert(copy.id)
+                }
+                copy.tracks = dedupTracks(copy.tracks)
+                return copy
+            }
+        case .merge:
+            var usedIds = Set(target.map(\.id))
+            for pl in incoming {
+                let trimmedName = pl.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                let matchIdx = target.firstIndex(where: { !$0.id.isEmpty && $0.id == pl.id })
+                    ?? (trimmedName.isEmpty ? nil : target.firstIndex(where: {
+                        $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedName
+                    }))
+
+                if let idx = matchIdx {
+                    var seen = Set(target[idx].tracks.map(\.key))
+                    for t in pl.tracks where seen.insert(t.key).inserted {
+                        target[idx].tracks.append(t)
+                    }
+                } else {
+                    var created = pl
+                    if created.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !usedIds.insert(created.id).inserted {
+                        created.id = UUID().uuidString
+                        usedIds.insert(created.id)
+                    }
+                    created.tracks = dedupTracks(created.tracks)
+                    target.append(created)
                 }
             }
         }
@@ -188,6 +385,9 @@ final class BackupWebDAVService: Sendable {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
         let finalSegs = segments.isEmpty ? ["Aria", "aria-backup.json"] : segments
+        if finalSegs.contains(".") || finalSegs.contains("..") {
+            throw MusicSourceError.invalidResponse("远程文件路径不能包含 . 或 ..")
+        }
         let encoded = finalSegs.map { MusicHTTP.urlEncode($0) }
         var parents: [String] = []
         if encoded.count > 1 {
@@ -215,7 +415,8 @@ final class BackupWebDAVService: Sendable {
             throw MusicSourceError.httpError(http.statusCode, "WebDAV 认证或连接失败")
         }
         var exists = false
-        if let (_, fHttp) = try? await MusicHTTP.fetchData(
+        var remoteBytes: UInt64? = nil
+        if let (fData, fHttp) = try? await MusicHTTP.fetchData(
             url: fileUrl,
             method: "PROPFIND",
             headers: ["Authorization": auth, "Depth": "0", "Content-Type": "application/xml; charset=utf-8"],
@@ -223,13 +424,27 @@ final class BackupWebDAVService: Sendable {
             timeout: 10
         ), (200..<300).contains(fHttp.statusCode) {
             exists = true
+            if let xml = String(data: fData, encoding: .utf8) {
+                remoteBytes = Self.extractXmlContentLength(xml)
+            }
         }
         return WebDavTestResult(
             ok: true,
             message: exists ? "连接成功，云端已存在备份文件" : "连接成功，上传时将自动创建备份文件",
             remoteExists: exists,
-            remoteBytes: nil
+            remoteBytes: remoteBytes
         )
+    }
+
+    static func extractXmlContentLength(_ xml: String) -> UInt64? {
+        let pattern = #"(?i)<(?:[a-z0-9_-]+:)?getcontentlength\b[^>]*>\s*(\d+)\s*</(?:[a-z0-9_-]+:)?getcontentlength>"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: xml, range: NSRange(xml.startIndex..., in: xml)),
+              match.numberOfRanges > 1,
+              let range = Range(match.range(at: 1), in: xml) else {
+            return nil
+        }
+        return UInt64(xml[range])
     }
 
     func uploadWebDAV(storage: StorageService, config: WebDavConfig, scopes: BackupScopeSelection, includeCredentials: Bool) async throws -> UInt64 {
@@ -265,7 +480,7 @@ final class BackupWebDAVService: Sendable {
         return ts
     }
 
-    func downloadWebDAV(storage: StorageService, config: WebDavConfig, scopes: BackupScopeSelection, mode: BackupImportMode, preserveCredentials: Bool) async throws -> UInt64 {
+    private func fetchWebDAVBundle(config: WebDavConfig) async throws -> BackupBundle {
         let auth = try authHeader(config)
         let (_, _, fileUrl) = try normalizeUrls(config)
         let (data, http) = try await MusicHTTP.fetchData(url: fileUrl, method: "GET", headers: ["Authorization": auth], timeout: 30)
@@ -273,7 +488,16 @@ final class BackupWebDAVService: Sendable {
             throw MusicSourceError.httpError(http.statusCode, "拉取云端备份失败")
         }
         let raw = String(data: data, encoding: .utf8) ?? ""
-        let bundle = try parseBundle(raw)
+        return try parseBundle(raw)
+    }
+
+    func inspectWebDAV(config: WebDavConfig) async throws -> BackupInspectResult {
+        let bundle = try await fetchWebDAVBundle(config: config)
+        return inspectBundle(bundle)
+    }
+
+    func downloadWebDAV(storage: StorageService, config: WebDavConfig, scopes: BackupScopeSelection, mode: BackupImportMode, preserveCredentials: Bool) async throws -> UInt64 {
+        let bundle = try await fetchWebDAVBundle(config: config)
         try applyBundle(storage: storage, bundle: bundle, scopes: scopes, mode: mode, preserveCredentials: preserveCredentials)
         let ts = UInt64(Date().timeIntervalSince1970)
         _ = try storage.updateLibrary { lib in

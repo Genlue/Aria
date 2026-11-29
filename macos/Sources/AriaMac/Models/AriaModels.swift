@@ -1,5 +1,21 @@
 import Foundation
 
+// MARK: - App Metadata
+
+enum AriaAppInfo {
+    static let repoSlug = "Genlue/Aria"
+    static let repoUrl = "https://github.com/Genlue/Aria"
+    static let fallbackVersion = "1.4.1"
+
+    static var currentVersion: String {
+        if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
+            let trimmed = v.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return fallbackVersion
+    }
+}
+
 // MARK: - JSON AnyCodable Helper
 
 enum JSONValue: Codable, Hashable, Sendable {
@@ -232,7 +248,7 @@ struct UserPlaylist: Codable, Identifiable, Hashable, Sendable {
 struct AppSettings: Codable, Hashable, Sendable {
     var defaultSource: String = "all"
     var quality: String = "320k"
-    var themeMode: String = "dark"
+    var themeMode: String = "system"
     var accentColor: String = "indigo"
     var showTranslation: Bool = true
     var downloadDir: String = ""
@@ -336,6 +352,7 @@ struct CacheStats: Codable, Hashable, Sendable {
     var audioBytes: UInt64 = 0
     var lyricCount: Int = 0
     var lyricBytes: UInt64 = 0
+    var apiEntryCount: Int = 0
     var totalBytes: UInt64 = 0
     var maxBytes: UInt64 = 0
     var cacheDir: String = ""
@@ -344,6 +361,19 @@ struct CacheStats: Codable, Hashable, Sendable {
     var libraryDownloadBytes: UInt64 = 0
     var libraryDownloadDir: String = ""
     var libraryDownloadEnabled: Bool = true
+}
+
+struct UpdateInfo: Codable, Hashable, Sendable {
+    var currentVersion: String
+    var latestVersion: String
+    var hasUpdate: Bool
+    var releaseName: String = ""
+    var releaseNotes: String = ""
+    var publishedAt: String = ""
+    var htmlUrl: String = ""
+    var assetName: String? = nil
+    var downloadUrl: String? = nil
+    var assetSize: UInt64 = 0
 }
 
 // MARK: - Backup & WebDAV DTOs
@@ -371,7 +401,7 @@ struct BackupBundle: Codable, Hashable, Sendable {
     var format: String = "aria-backup"
     var version: UInt32 = 1
     var exportedAt: UInt64 = 0
-    var appVersion: String = "1.2.0"
+    var appVersion: String = AriaAppInfo.currentVersion
     var scopes: [String] = []
     var lxSources: [BackupLxSourceItem]? = nil
     var activeLxSourceIds: [String]? = nil
@@ -416,12 +446,14 @@ enum PlayMode: String, CaseIterable, Codable, Sendable {
     case loopList = "loop_list"
     case loopOne = "loop_one"
     case shuffle = "shuffle"
+    case sequential = "sequential"
 
     var label: String {
         switch self {
         case .loopList: return "列表循环"
         case .loopOne: return "单曲循环"
         case .shuffle: return "随机播放"
+        case .sequential: return "顺序播放"
         }
     }
 
@@ -430,6 +462,7 @@ enum PlayMode: String, CaseIterable, Codable, Sendable {
         case .loopList: return "repeat"
         case .loopOne: return "repeat.1"
         case .shuffle: return "shuffle"
+        case .sequential: return "arrow.right"
         }
     }
 
@@ -437,7 +470,36 @@ enum PlayMode: String, CaseIterable, Codable, Sendable {
         switch self {
         case .loopList: return .loopOne
         case .loopOne: return .shuffle
-        case .shuffle: return .loopList
+        case .shuffle: return .sequential
+        case .sequential: return .loopList
+        }
+    }
+}
+
+enum PlaySourceOverride: Hashable, Sendable {
+    case auto
+    case builtinOnly
+    case lxSource(String)
+}
+
+enum PlaylistSortOption: String, CaseIterable, Identifiable, Codable, Sendable {
+    case nameAsc = "name_asc"
+    case artistAsc = "artist_asc"
+    case albumAsc = "album_asc"
+    case durationDesc = "duration_desc"
+    case source = "source"
+    case reverse = "reverse"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .nameAsc: return "按歌名 (A-Z)"
+        case .artistAsc: return "按歌手 (A-Z)"
+        case .albumAsc: return "按专辑 (A-Z)"
+        case .durationDesc: return "按时长 (长→短)"
+        case .source: return "按平台来源"
+        case .reverse: return "倒序排列"
         }
     }
 }
@@ -511,5 +573,191 @@ enum AriaFormatting {
         } else {
             return "\(bytes) B"
         }
+    }
+
+    static func formatRelativeOrDate(_ timestamp: UInt64) -> String {
+        guard timestamp > 0 else { return "未知" }
+        let date = Date(timeIntervalSince1970: TimeInterval(timestamp))
+        let diff = Date().timeIntervalSince(date)
+        if diff >= 0 {
+            if diff < 60 { return "刚刚" }
+            if diff < 3600 { return "\(Int(diff / 60)) 分钟前" }
+            if diff < 86_400 { return "\(Int(diff / 3600)) 小时前" }
+            if diff < 7 * 86_400 { return "\(Int(diff / 86_400)) 天前" }
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter.string(from: date)
+    }
+}
+
+// MARK: - Defensive Decodable Conformance (Parity with aria-core/src/models.rs)
+
+extension UserPlaylist {
+    enum CodingKeys: String, CodingKey {
+        case id, name, createdAt, updatedAt, description, coverUrl, pinned, tracks
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        createdAt = try c.decodeIfPresent(UInt64.self, forKey: .createdAt) ?? 0
+        updatedAt = try c.decodeIfPresent(UInt64.self, forKey: .updatedAt) ?? 0
+        description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        coverUrl = try c.decodeIfPresent(String.self, forKey: .coverUrl)
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        tracks = try c.decodeIfPresent([Track].self, forKey: .tracks) ?? []
+    }
+}
+
+extension AppSettings {
+    enum CodingKeys: String, CodingKey {
+        case defaultSource, quality, themeMode, accentColor, showTranslation
+        case downloadDir, localFolders, activeLxSourceId, activeLxSourceIds
+        case protectFavoriteCache, libraryDownloadCacheEnabled, favoritesSort, pageSize
+        case cacheEnabled, cacheMaxMb, prefetchNext, volume, playMode, eqPreset, eqBands
+        case lyricFontSize, lyricLineGap, lyricBlurStrength, lyricAlign, lyricAnchorOffset
+        case lyricActiveScale, lyricDimStrength, navBgStyle
+        case npBgFlow, npBgEffect, npBgIntensity, npBgSpeed, npCoverMode
+        case webdavUrl, webdavUsername, webdavPassword, webdavRemotePath, webdavLastSyncAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = AppSettings()
+        defaultSource = try c.decodeIfPresent(String.self, forKey: .defaultSource) ?? d.defaultSource
+        quality = try c.decodeIfPresent(String.self, forKey: .quality) ?? d.quality
+        themeMode = try c.decodeIfPresent(String.self, forKey: .themeMode) ?? d.themeMode
+        accentColor = try c.decodeIfPresent(String.self, forKey: .accentColor) ?? d.accentColor
+        showTranslation = try c.decodeIfPresent(Bool.self, forKey: .showTranslation) ?? d.showTranslation
+        downloadDir = try c.decodeIfPresent(String.self, forKey: .downloadDir) ?? d.downloadDir
+        localFolders = try c.decodeIfPresent([String].self, forKey: .localFolders) ?? d.localFolders
+        activeLxSourceId = try c.decodeIfPresent(String.self, forKey: .activeLxSourceId)
+        activeLxSourceIds = try c.decodeIfPresent([String].self, forKey: .activeLxSourceIds)
+        protectFavoriteCache = try c.decodeIfPresent(Bool.self, forKey: .protectFavoriteCache) ?? d.protectFavoriteCache
+        libraryDownloadCacheEnabled = try c.decodeIfPresent(Bool.self, forKey: .libraryDownloadCacheEnabled) ?? d.libraryDownloadCacheEnabled
+        favoritesSort = try c.decodeIfPresent(String.self, forKey: .favoritesSort) ?? d.favoritesSort
+        pageSize = try c.decodeIfPresent(UInt32.self, forKey: .pageSize) ?? d.pageSize
+        cacheEnabled = try c.decodeIfPresent(Bool.self, forKey: .cacheEnabled) ?? d.cacheEnabled
+        cacheMaxMb = try c.decodeIfPresent(UInt64.self, forKey: .cacheMaxMb) ?? d.cacheMaxMb
+        prefetchNext = try c.decodeIfPresent(Bool.self, forKey: .prefetchNext) ?? d.prefetchNext
+        volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? d.volume
+        playMode = try c.decodeIfPresent(String.self, forKey: .playMode) ?? d.playMode
+        eqPreset = try c.decodeIfPresent(String.self, forKey: .eqPreset) ?? d.eqPreset
+        eqBands = try c.decodeIfPresent([Double].self, forKey: .eqBands) ?? d.eqBands
+        lyricFontSize = try c.decodeIfPresent(Double.self, forKey: .lyricFontSize) ?? d.lyricFontSize
+        lyricLineGap = try c.decodeIfPresent(Double.self, forKey: .lyricLineGap) ?? d.lyricLineGap
+        lyricBlurStrength = try c.decodeIfPresent(Double.self, forKey: .lyricBlurStrength) ?? d.lyricBlurStrength
+        lyricAlign = try c.decodeIfPresent(String.self, forKey: .lyricAlign) ?? d.lyricAlign
+        lyricAnchorOffset = try c.decodeIfPresent(Double.self, forKey: .lyricAnchorOffset) ?? d.lyricAnchorOffset
+        lyricActiveScale = try c.decodeIfPresent(Double.self, forKey: .lyricActiveScale) ?? d.lyricActiveScale
+        lyricDimStrength = try c.decodeIfPresent(Double.self, forKey: .lyricDimStrength) ?? d.lyricDimStrength
+        navBgStyle = try c.decodeIfPresent(String.self, forKey: .navBgStyle) ?? d.navBgStyle
+        npBgFlow = try c.decodeIfPresent(Bool.self, forKey: .npBgFlow) ?? d.npBgFlow
+        npBgEffect = try c.decodeIfPresent(String.self, forKey: .npBgEffect) ?? d.npBgEffect
+        npBgIntensity = try c.decodeIfPresent(Double.self, forKey: .npBgIntensity) ?? d.npBgIntensity
+        npBgSpeed = try c.decodeIfPresent(Double.self, forKey: .npBgSpeed) ?? d.npBgSpeed
+        npCoverMode = try c.decodeIfPresent(String.self, forKey: .npCoverMode) ?? d.npCoverMode
+        webdavUrl = try c.decodeIfPresent(String.self, forKey: .webdavUrl) ?? d.webdavUrl
+        webdavUsername = try c.decodeIfPresent(String.self, forKey: .webdavUsername) ?? d.webdavUsername
+        webdavPassword = try c.decodeIfPresent(String.self, forKey: .webdavPassword) ?? d.webdavPassword
+        webdavRemotePath = try c.decodeIfPresent(String.self, forKey: .webdavRemotePath) ?? d.webdavRemotePath
+        webdavLastSyncAt = try c.decodeIfPresent(UInt64.self, forKey: .webdavLastSyncAt)
+    }
+}
+
+extension LibraryState {
+    enum CodingKeys: String, CodingKey {
+        case favorites, playlists, history, settings
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        favorites = try c.decodeIfPresent([Track].self, forKey: .favorites) ?? []
+        playlists = try c.decodeIfPresent([UserPlaylist].self, forKey: .playlists) ?? []
+        history = try c.decodeIfPresent([Track].self, forKey: .history) ?? []
+        settings = try c.decodeIfPresent(AppSettings.self, forKey: .settings) ?? AppSettings()
+    }
+}
+
+extension LxSourceMeta {
+    enum CodingKeys: String, CodingKey {
+        case id, name, version, author, description, homepage, originUrl, enabled, createdAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        version = try c.decodeIfPresent(String.self, forKey: .version) ?? "1.0.0"
+        author = try c.decodeIfPresent(String.self, forKey: .author) ?? ""
+        description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        homepage = try c.decodeIfPresent(String.self, forKey: .homepage) ?? ""
+        originUrl = try c.decodeIfPresent(String.self, forKey: .originUrl)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        createdAt = try c.decodeIfPresent(UInt64.self, forKey: .createdAt) ?? 0
+    }
+}
+
+extension TrackPlayStat {
+    enum CodingKeys: String, CodingKey {
+        case track, playCount, lastPlayedAt, totalPlayedMs
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        track = try c.decode(Track.self, forKey: .track)
+        playCount = try c.decodeIfPresent(UInt64.self, forKey: .playCount) ?? 0
+        lastPlayedAt = try c.decodeIfPresent(UInt64.self, forKey: .lastPlayedAt) ?? 0
+        totalPlayedMs = try c.decodeIfPresent(UInt64.self, forKey: .totalPlayedMs) ?? 0
+    }
+}
+
+extension PlayStats {
+    enum CodingKeys: String, CodingKey {
+        case tracks, updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tracks = try c.decodeIfPresent([TrackPlayStat].self, forKey: .tracks) ?? []
+        updatedAt = try c.decodeIfPresent(UInt64.self, forKey: .updatedAt) ?? 0
+    }
+}
+
+extension BackupLxSourceItem {
+    enum CodingKeys: String, CodingKey {
+        case meta, script, isPrimary, activeOrder
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        meta = try c.decodeIfPresent(LxSourceMeta.self, forKey: .meta) ?? LxSourceMeta(id: "", name: "")
+        script = try c.decodeIfPresent(String.self, forKey: .script) ?? ""
+        isPrimary = try c.decodeIfPresent(Bool.self, forKey: .isPrimary) ?? false
+        activeOrder = try c.decodeIfPresent(Int.self, forKey: .activeOrder)
+    }
+}
+
+extension BackupBundle {
+    enum CodingKeys: String, CodingKey {
+        case format, version, exportedAt, appVersion, scopes
+        case lxSources, activeLxSourceIds, settings, playlists, favorites
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        format = try c.decodeIfPresent(String.self, forKey: .format) ?? "aria-backup"
+        version = try c.decodeIfPresent(UInt32.self, forKey: .version) ?? 1
+        exportedAt = try c.decodeIfPresent(UInt64.self, forKey: .exportedAt) ?? 0
+        appVersion = try c.decodeIfPresent(String.self, forKey: .appVersion) ?? ""
+        scopes = try c.decodeIfPresent([String].self, forKey: .scopes) ?? []
+        lxSources = try c.decodeIfPresent([BackupLxSourceItem].self, forKey: .lxSources)
+        activeLxSourceIds = try c.decodeIfPresent([String].self, forKey: .activeLxSourceIds)
+        settings = try c.decodeIfPresent(AppSettings.self, forKey: .settings)
+        playlists = try c.decodeIfPresent([UserPlaylist].self, forKey: .playlists)
+        favorites = try c.decodeIfPresent([Track].self, forKey: .favorites)
     }
 }

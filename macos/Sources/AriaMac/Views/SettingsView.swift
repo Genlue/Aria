@@ -4,186 +4,887 @@ import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Environment(AriaAppState.self) private var state
-    @State private var webdavStatus = ""
+
+    // Cache UI
     @State private var cacheStats = CacheStats()
+    @State private var showingCacheManager = false
+
+    // WebDAV drafts & sync state
+    @State private var webdavUrl = ""
+    @State private var webdavUsername = ""
+    @State private var webdavPassword = ""
+    @State private var webdavRemotePath = ""
+    @State private var webdavDraftsLoaded = false
+    @State private var webdavSaveTask: Task<Void, Never>? = nil
+
+    @State private var backupScopes = BackupScopeSelection()
+    @State private var importMode: BackupImportMode = .merge
+    @State private var includeCredentialsInBackup = false
+    @State private var preserveLocalCredentials = true
+
+    @State private var webdavStatus = ""
+    @State private var webdavStatusIsError = false
+    @State private var isWebDAVBusy = false
+    @State private var webdavBusyMessage = ""
+    @State private var inspectedBackup: BackupInspectResult? = nil
+
+    private var webdavDraftSignature: String {
+        "\(webdavUrl)\u{0}\(webdavUsername)\u{0}\(webdavPassword)\u{0}\(webdavRemotePath)"
+    }
 
     var body: some View {
-        @Bindable var bindable = state
         Form {
-            Section("外观与主题") {
-                Picker("主题模式", selection: Binding(
-                    get: { state.settings.themeMode },
-                    set: { var s = state.settings; s.themeMode = $0; state.saveSettings(s) }
-                )) {
-                    Text("深色").tag("dark")
-                    Text("浅色").tag("light")
-                    Text("跟随系统").tag("system")
-                }
-                Picker("强调色", selection: Binding(
-                    get: { state.settings.accentColor },
-                    set: { var s = state.settings; s.accentColor = $0; state.saveSettings(s) }
-                )) {
-                    Text("靛紫").tag("indigo")
-                    Text("海蓝").tag("blue")
-                    Text("品红").tag("pink")
-                    Text("琥珀").tag("orange")
-                    Text("翠绿").tag("green")
-                    Text("青碧").tag("teal")
-                    Text("紫罗兰").tag("purple")
-                }
-            }
-
-            Section("音质与歌词") {
-                Picker("优先音质", selection: Binding(
-                    get: { state.settings.quality },
-                    set: { var s = state.settings; s.quality = $0; state.saveSettings(s) }
-                )) {
-                    Text("标准 (128k)").tag("128k")
-                    Text("高品 (320k)").tag("320k")
-                    Text("无损 (FLAC)").tag("flac")
-                    Text("母带 (Hi-Res)").tag("flac24bit")
-                }
-
-                Toggle("显示翻译歌词", isOn: Binding(
-                    get: { state.settings.showTranslation },
-                    set: { var s = state.settings; s.showTranslation = $0; state.saveSettings(s) }
-                ))
-
-                Picker("播放页封面样式", selection: Binding(
-                    get: { state.settings.npCoverMode },
-                    set: { var s = state.settings; s.npCoverMode = $0; state.saveSettings(s) }
-                )) {
-                    Text("方形封面").tag("square")
-                    Text("黑胶唱片").tag("vinyl")
-                }
-
-                Slider(
-                    value: Binding(
-                        get: { state.settings.lyricFontSize },
-                        set: { var s = state.settings; s.lyricFontSize = $0; state.saveSettings(s) }
-                    ),
-                    in: 18...38, step: 1
-                ) {
-                    Text("歌词字号 (\(Int(state.settings.lyricFontSize))pt)")
-                }
-            }
-
-            Section("缓存管理") {
-                HStack {
-                    Text("普通音频缓存：\(cacheStats.audioCount) 首 (\(AriaFormatting.formatBytes(cacheStats.audioBytes)))")
-                    Spacer()
-                    Button("清空普通缓存") {
-                        state.cache.clear(scope: "all")
-                        refreshCacheStats()
-                    }
-                }
-                HStack {
-                    Text("曲库离线缓存：\(cacheStats.libraryDownloadCount) 首 (\(AriaFormatting.formatBytes(cacheStats.libraryDownloadBytes)))")
-                    Spacer()
-                    Button("清空曲库缓存") {
-                        state.cache.clear(scope: "library_downloads")
-                        refreshCacheStats()
-                    }
-                }
-            }
-
-            Section("备份与 WebDAV 云同步（坚果云兼容）") {
-                TextField("WebDAV 服务器地址", text: $bindable.settings.webdavUrl)
-                TextField("用户名（邮箱）", text: $bindable.settings.webdavUsername)
-                SecureField("应用专用密码", text: $bindable.settings.webdavPassword)
-                TextField("远程路径", text: $bindable.settings.webdavRemotePath)
-
-                HStack {
-                    Button("测试连接") { testWebDAV() }
-                    Button("上传同步到云端") { uploadWebDAV() }
-                    Button("从云端拉取合并") { downloadWebDAV() }
-                    Spacer()
-                    Button("导出 JSON 文件") { exportBackupFile() }
-                    Button("导入 JSON 文件") { importBackupFile() }
-                }
-                if !webdavStatus.isEmpty {
-                    Text(webdavStatus).font(.caption).foregroundStyle(.secondary)
-                }
-            }
+            updaterSection
+            generalAndAppearanceSection
+            cacheAndDownloadsSection
+            backupAndWebDAVSection
+            shortcutsSection
         }
         .formStyle(.grouped)
-        .onAppear { refreshCacheStats() }
+        .onAppear {
+            refreshCacheStats()
+            syncWebDAVDraftsFromState()
+        }
+        .onDisappear {
+            webdavSaveTask?.cancel()
+            if webdavDraftsLoaded {
+                persistWebDAVDrafts(silent: true)
+            }
+        }
+        .onChange(of: webdavDraftSignature) { _, _ in
+            guard webdavDraftsLoaded else { return }
+            scheduleDebouncedWebDAVSave()
+        }
+        .onChange(of: state.isSyncingLibraryCache) { _, isSyncing in
+            if !isSyncing {
+                refreshCacheStats()
+            }
+        }
+        .sheet(isPresented: $showingCacheManager) {
+            CacheEntriesSheet {
+                refreshCacheStats()
+            }
+            .environment(state)
+        }
+    }
+
+    // MARK: - 1. 软件更新与关于
+
+    private var updaterSection: some View {
+        Section("软件更新与关于") {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Aria macOS v\(AriaAppInfo.currentVersion)")
+                        .font(.headline)
+                    if let repoUrl = URL(string: AriaAppInfo.repoUrl) {
+                        Link("GitHub 仓库：\(AriaAppInfo.repoSlug)", destination: repoUrl)
+                            .font(.caption)
+                    }
+                }
+                Spacer()
+                if state.isCheckingUpdate {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                Button("检查更新") {
+                    Task { await state.checkForUpdates(silent: false) }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(state.isCheckingUpdate || state.isDownloadingUpdate)
+            }
+
+            if let err = state.updateErrorMessage, !err.isEmpty {
+                Label(err, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .textSelection(.enabled)
+            }
+
+            if let info = state.updateInfo {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: info.hasUpdate ? "arrow.down.circle.fill" : "checkmark.seal.fill")
+                            .foregroundStyle(info.hasUpdate ? state.accentSwiftColor : .green)
+                        Text(info.hasUpdate ? "发现新版本 v\(info.latestVersion)" : "已是最新版本 (v\(info.latestVersion))")
+                            .font(.subheadline.weight(.medium))
+                        if !info.publishedAt.isEmpty {
+                            Text("· \(String(info.publishedAt.prefix(10)))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+
+                    if state.isDownloadingUpdate {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ProgressView(value: state.updateDownloadProgress, total: 1.0)
+                            Text("正在下载安装包… \(Int(state.updateDownloadProgress * 100))%")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    HStack(spacing: 10) {
+                        if info.hasUpdate {
+                            Button {
+                                state.downloadAndOpenUpdate()
+                            } label: {
+                                Label("下载并安装更新 (.dmg)", systemImage: "arrow.down.doc")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(state.isDownloadingUpdate)
+                        }
+
+                        if let releaseUrl = validHttpUrl(info.htmlUrl) {
+                            Link("前往 Release 页面", destination: releaseUrl)
+                                .font(.callout)
+                        }
+                    }
+
+                    if !info.releaseNotes.isEmpty {
+                        DisclosureGroup("更新说明 (\(info.releaseName.isEmpty ? "v\(info.latestVersion)" : info.releaseName))") {
+                            Text(info.releaseNotes)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                                .padding(.top, 4)
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+    }
+
+    // MARK: - 2. 通用与外观
+
+    private var generalAndAppearanceSection: some View {
+        Section("通用与外观") {
+            Picker("主题模式", selection: settingBinding(\.themeMode)) {
+                Text("深色").tag("dark")
+                Text("浅色").tag("light")
+                Text("跟随系统").tag("system")
+            }
+
+            Picker("强调色", selection: settingBinding(\.accentColor)) {
+                Text("靛紫").tag("indigo")
+                Text("海蓝").tag("blue")
+                Text("品红").tag("pink")
+                Text("琥珀").tag("orange")
+                Text("翠绿").tag("green")
+                Text("青碧").tag("teal")
+                Text("紫罗兰").tag("purple")
+            }
+
+            Picker("优先音质", selection: settingBinding(\.quality)) {
+                Text("标准 (128k)").tag("128k")
+                Text("高品 (320k)").tag("320k")
+                Text("无损 (FLAC)").tag("flac")
+                Text("母带 (Hi-Res)").tag("flac24bit")
+            }
+
+            Picker("默认平台", selection: settingBinding(\.defaultSource)) {
+                Text("全平台").tag("all")
+                Text("网易云").tag("wy")
+                Text("QQ音乐").tag("tx")
+                Text("酷狗").tag("kg")
+                Text("酷我").tag("kw")
+            }
+
+            Picker("每页搜索结果数", selection: settingBinding(\.pageSize)) {
+                Text("20 首").tag(UInt32(20))
+                Text("30 首").tag(UInt32(30))
+                Text("50 首").tag(UInt32(50))
+                Text("100 首").tag(UInt32(100))
+            }
+
+            Toggle("显示翻译歌词", isOn: settingBinding(\.showTranslation))
+
+            Picker("播放页封面样式", selection: settingBinding(\.npCoverMode)) {
+                Text("方形封面").tag("square")
+                Text("黑胶唱片").tag("vinyl")
+            }
+
+            Toggle("播放页流体背景", isOn: settingBinding(\.npBgFlow))
+
+            Picker("歌词对齐方式", selection: settingBinding(\.lyricAlign)) {
+                Text("居左对齐").tag("left")
+                Text("居中对齐").tag("center")
+            }
+
+            Slider(value: settingBinding(\.lyricFontSize), in: 18...38, step: 1) {
+                Text("歌词字号 (\(Int(state.settings.lyricFontSize)) pt)")
+            }
+        }
+    }
+
+    // MARK: - 3. 缓存与下载
+
+    private var cacheAndDownloadsSection: some View {
+        Section("缓存与下载") {
+            Toggle("启用音频与歌词缓存", isOn: settingBinding(\.cacheEnabled))
+            Toggle("曲库歌曲自动离线缓存", isOn: settingBinding(\.libraryDownloadCacheEnabled))
+            Toggle("清理缓存时保护收藏与歌单歌曲", isOn: settingBinding(\.protectFavoriteCache))
+            Toggle("预加载下一首歌曲", isOn: settingBinding(\.prefetchNext))
+
+            Picker("缓存容量上限", selection: settingBinding(\.cacheMaxMb)) {
+                Text("256 MB").tag(UInt64(256))
+                Text("512 MB").tag(UInt64(512))
+                Text("1 GB").tag(UInt64(1024))
+                Text("2 GB").tag(UInt64(2048))
+                Text("4 GB").tag(UInt64(4096))
+                Text("无限制").tag(UInt64(0))
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("缓存占用")
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
+                    if cacheStats.maxBytes > 0 {
+                        Text("\(AriaFormatting.formatBytes(cacheStats.totalBytes)) / \(AriaFormatting.formatBytes(cacheStats.maxBytes))")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("\(AriaFormatting.formatBytes(cacheStats.totalBytes)) / 无限制")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                if cacheStats.maxBytes > 0 {
+                    ProgressView(
+                        value: min(Double(cacheStats.totalBytes), Double(cacheStats.maxBytes)),
+                        total: Double(cacheStats.maxBytes)
+                    )
+                }
+
+                Text("普通音频：\(cacheStats.audioCount) 首 (\(AriaFormatting.formatBytes(cacheStats.audioBytes))) · 歌词：\(cacheStats.lyricCount) 份 (\(AriaFormatting.formatBytes(cacheStats.lyricBytes))) · 曲库离线：\(cacheStats.libraryDownloadCount) 首 (\(AriaFormatting.formatBytes(cacheStats.libraryDownloadBytes)))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 2)
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Button {
+                        state.syncLibraryCache()
+                    } label: {
+                        if state.isSyncingLibraryCache {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text("同步曲库缓存中…")
+                            }
+                        } else {
+                            Text("同步曲库离线缓存")
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(state.isSyncingLibraryCache)
+
+                    Button("管理缓存条目") {
+                        showingCacheManager = true
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button("在 Finder 中打开") {
+                        NSWorkspace.shared.open(state.cache.cacheDir)
+                    }
+                    .buttonStyle(.bordered)
+                }
+
+                HStack(spacing: 8) {
+                    Button("清空普通缓存") {
+                        state.clearCache(scope: "audio")
+                        refreshCacheStats()
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button("清空歌词缓存") {
+                        state.clearCache(scope: "lyrics")
+                        refreshCacheStats()
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button("清空曲库缓存") {
+                        state.clearCache(scope: "library_downloads")
+                        refreshCacheStats()
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("下载目录")
+                        .font(.subheadline)
+                    Text(state.settings.downloadDir)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
+                Spacer()
+                Button("选择下载目录") {
+                    pickDownloadDirectory()
+                }
+                .buttonStyle(.bordered)
+
+                Button("打开目录") {
+                    openDownloadDirectory()
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+    }
+
+    // MARK: - 4. 备份与 WebDAV 云同步
+
+    private var backupAndWebDAVSection: some View {
+        Section("备份与 WebDAV 云同步（坚果云兼容）") {
+            HStack {
+                Text("上次同步：\(state.settings.webdavLastSyncAt.map(AriaFormatting.formatRelativeOrDate) ?? "从未同步")")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("填入坚果云默认地址") {
+                    webdavUrl = "https://dav.jianguoyun.com/dav/"
+                    webdavRemotePath = "Aria/aria-backup.json"
+                    persistWebDAVDrafts(silent: false)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            TextField("WebDAV 服务器地址", text: $webdavUrl)
+                .onSubmit { persistWebDAVDrafts(silent: false) }
+            TextField("用户名（邮箱）", text: $webdavUsername)
+                .onSubmit { persistWebDAVDrafts(silent: false) }
+            SecureField("应用专用密码", text: $webdavPassword)
+                .onSubmit { persistWebDAVDrafts(silent: false) }
+            TextField("远程路径", text: $webdavRemotePath)
+                .onSubmit { persistWebDAVDrafts(silent: false) }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("备份内容范围")
+                    .font(.subheadline.weight(.medium))
+                HStack(spacing: 16) {
+                    Toggle("自定义音源", isOn: $backupScopes.sources)
+                    Toggle("应用设置", isOn: $backupScopes.settings)
+                    Toggle("自建歌单", isOn: $backupScopes.playlists)
+                    Toggle("我喜欢的", isOn: $backupScopes.favorites)
+                }
+                .toggleStyle(.checkbox)
+            }
+
+            Picker("恢复模式", selection: $importMode) {
+                Text("合并保留").tag(BackupImportMode.merge)
+                Text("完全覆盖").tag(BackupImportMode.replace)
+            }
+            .pickerStyle(.segmented)
+
+            Toggle("导出/上传包含 WebDAV 账号密码", isOn: $includeCredentialsInBackup)
+            Toggle("恢复时保留本地凭据", isOn: $preserveLocalCredentials)
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Button("保存配置") {
+                        persistWebDAVDrafts(silent: false)
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button("测试连接") {
+                        testWebDAV()
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button("预览云端备份") {
+                        inspectWebDAV()
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button("上传到云端") {
+                        uploadWebDAV()
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    Button("从云端恢复") {
+                        downloadWebDAV()
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .disabled(isWebDAVBusy)
+
+                HStack(spacing: 8) {
+                    Button("导出 JSON 文件") {
+                        exportBackupFile()
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button("导入 JSON 文件") {
+                        importBackupFile()
+                    }
+                    .buttonStyle(.bordered)
+
+                    Spacer()
+
+                    if isWebDAVBusy {
+                        HStack(spacing: 6) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text(webdavBusyMessage)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .disabled(isWebDAVBusy)
+            }
+
+            if !webdavStatus.isEmpty {
+                Label(
+                    webdavStatus,
+                    systemImage: webdavStatusIsError ? "exclamationmark.triangle.fill" : "info.circle.fill"
+                )
+                .font(.caption)
+                .foregroundStyle(webdavStatusIsError ? .orange : .secondary)
+                .textSelection(.enabled)
+            }
+
+            if let preview = inspectedBackup {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Label("云端备份预览", systemImage: "doc.text.magnifyingglass")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Button("收起") {
+                            inspectedBackup = nil
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                    }
+
+                    Text("版本：v\(preview.appVersion.isEmpty ? "未知" : preview.appVersion) · 导出时间：\(AriaFormatting.formatRelativeOrDate(preview.exportedAt))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    Text("包含：音源 \(preview.sourcesCount) 个 · 歌单 \(preview.playlistsCount) 个（共 \(preview.playlistTracksCount) 首）· 我喜欢 \(preview.favoritesCount) 首 · 应用设置 \(preview.hasSettings ? "有" : "无") · WebDAV 凭据 \(preview.hasWebdavCredentials ? "有" : "无")")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    HStack {
+                        Button("按当前选项恢复此云端备份") {
+                            downloadWebDAV()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(isWebDAVBusy)
+                    }
+                }
+                .padding(10)
+                .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+        }
+    }
+
+    // MARK: - 5. 快捷键参考
+
+    private var shortcutsSection: some View {
+        Section("快捷键参考") {
+            shortcutRow(keys: "Space", description: "播放 / 暂停")
+            shortcutRow(keys: "← / →", description: "快退 / 快进 5 秒")
+            shortcutRow(keys: "↑ / ↓", description: "调节音量")
+            shortcutRow(keys: "M", description: "静音 / 取消静音")
+            shortcutRow(keys: "Esc", description: "收起全屏播放")
+            shortcutRow(keys: "⌘,", description: "打开设置")
+        }
+    }
+
+    private func shortcutRow(keys: String, description: String) -> some View {
+        HStack {
+            Text(description)
+                .font(.subheadline)
+            Spacer()
+            Text(keys)
+                .font(.caption.monospaced().weight(.medium))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func settingBinding<Value>(_ keyPath: WritableKeyPath<AppSettings, Value>) -> Binding<Value> {
+        Binding(
+            get: { state.settings[keyPath: keyPath] },
+            set: { newValue in
+                var updated = state.settings
+                updated[keyPath: keyPath] = newValue
+                state.saveSettings(updated)
+                if keyPath == \.cacheMaxMb || keyPath == \.cacheEnabled || keyPath == \.libraryDownloadCacheEnabled {
+                    refreshCacheStats()
+                }
+            }
+        )
+    }
+
+    private func validHttpUrl(_ raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            return nil
+        }
+        return url
     }
 
     private func refreshCacheStats() {
         cacheStats = state.cache.stats(settings: state.settings)
     }
 
+    private func pickDownloadDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = "选择下载目录"
+        if panel.runModal() == .OK, let url = panel.url {
+            var updated = state.settings
+            updated.downloadDir = url.path
+            state.saveSettings(updated)
+            state.showToast("已更新下载目录")
+        }
+    }
+
+    private func openDownloadDirectory() {
+        let dirUrl = URL(fileURLWithPath: state.settings.downloadDir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: dirUrl, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(dirUrl)
+    }
+
+    private func syncWebDAVDraftsFromState() {
+        webdavDraftsLoaded = false
+        webdavUrl = state.settings.webdavUrl
+        webdavUsername = state.settings.webdavUsername
+        webdavPassword = state.settings.webdavPassword
+        webdavRemotePath = state.settings.webdavRemotePath
+        webdavDraftsLoaded = true
+    }
+
+    private func scheduleDebouncedWebDAVSave() {
+        webdavSaveTask?.cancel()
+        webdavSaveTask = Task {
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard !Task.isCancelled else { return }
+            persistWebDAVDrafts(silent: true)
+        }
+    }
+
+    private func persistWebDAVDrafts(silent: Bool) {
+        webdavSaveTask?.cancel()
+        var updated = state.settings
+        updated.webdavUrl = webdavUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.webdavUsername = webdavUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.webdavPassword = webdavPassword
+        updated.webdavRemotePath = webdavRemotePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        state.saveSettings(updated)
+        if !silent {
+            webdavStatusIsError = false
+            webdavStatus = "已保存 WebDAV 配置"
+            state.showToast("已保存 WebDAV 配置")
+        }
+    }
+
     private func currentWebDAVConfig() -> WebDavConfig {
         WebDavConfig(
-            url: state.settings.webdavUrl,
-            username: state.settings.webdavUsername,
-            password: state.settings.webdavPassword,
-            remotePath: state.settings.webdavRemotePath
+            url: webdavUrl.trimmingCharacters(in: .whitespacesAndNewlines),
+            username: webdavUsername.trimmingCharacters(in: .whitespacesAndNewlines),
+            password: webdavPassword,
+            remotePath: webdavRemotePath.trimmingCharacters(in: .whitespacesAndNewlines)
         )
     }
 
     private func testWebDAV() {
+        persistWebDAVDrafts(silent: true)
+        let config = currentWebDAVConfig()
+        isWebDAVBusy = true
+        webdavBusyMessage = "正在测试 WebDAV 连接…"
         Task {
+            defer {
+                isWebDAVBusy = false
+                webdavBusyMessage = ""
+            }
             do {
-                let res = try await state.backupService.testWebDAV(config: currentWebDAVConfig())
-                webdavStatus = res.message
+                let res = try await state.backupService.testWebDAV(config: config)
+                webdavStatusIsError = false
+                if let bytes = res.remoteBytes {
+                    webdavStatus = "\(res.message)（\(AriaFormatting.formatBytes(bytes))）"
+                } else {
+                    webdavStatus = res.message
+                }
             } catch {
+                webdavStatusIsError = true
                 webdavStatus = "测试失败：\(error.localizedDescription)"
             }
         }
     }
 
-    private func uploadWebDAV() {
+    private func inspectWebDAV() {
+        persistWebDAVDrafts(silent: true)
+        let config = currentWebDAVConfig()
+        isWebDAVBusy = true
+        webdavBusyMessage = "正在读取云端备份信息…"
         Task {
+            defer {
+                isWebDAVBusy = false
+                webdavBusyMessage = ""
+            }
             do {
-                _ = try await state.backupService.uploadWebDAV(
-                    storage: state.storage, config: currentWebDAVConfig(),
-                    scopes: BackupScopeSelection(), includeCredentials: false
+                let preview = try await state.backupService.inspectWebDAV(config: config)
+                inspectedBackup = preview
+                webdavStatusIsError = false
+                webdavStatus = "已读取云端备份预览（歌单 \(preview.playlistsCount) 个，收藏 \(preview.favoritesCount) 首，音源 \(preview.sourcesCount) 个）"
+            } catch {
+                webdavStatusIsError = true
+                webdavStatus = "预览云端备份失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func uploadWebDAV() {
+        persistWebDAVDrafts(silent: true)
+        let config = currentWebDAVConfig()
+        let scopes = backupScopes
+        let includeCreds = includeCredentialsInBackup
+        isWebDAVBusy = true
+        webdavBusyMessage = "正在上传备份到云端…"
+        Task {
+            defer {
+                isWebDAVBusy = false
+                webdavBusyMessage = ""
+            }
+            do {
+                let ts = try await state.backupService.uploadWebDAV(
+                    storage: state.storage,
+                    config: config,
+                    scopes: scopes,
+                    includeCredentials: includeCreds
                 )
                 state.reloadFromStorage()
-                webdavStatus = "已成功上传到 WebDAV"
+                syncWebDAVDraftsFromState()
+                webdavStatusIsError = false
+                webdavStatus = "已成功上传到 WebDAV（\(AriaFormatting.formatRelativeOrDate(ts))）"
+                state.showToast("已上传云端备份")
             } catch {
+                webdavStatusIsError = true
                 webdavStatus = "上传失败：\(error.localizedDescription)"
             }
         }
     }
 
     private func downloadWebDAV() {
+        persistWebDAVDrafts(silent: true)
+        let config = currentWebDAVConfig()
+        let scopes = backupScopes
+        let mode = importMode
+        let preserveCreds = preserveLocalCredentials
+        isWebDAVBusy = true
+        webdavBusyMessage = "正在从云端拉取并恢复…"
         Task {
+            defer {
+                isWebDAVBusy = false
+                webdavBusyMessage = ""
+            }
             do {
-                _ = try await state.backupService.downloadWebDAV(
-                    storage: state.storage, config: currentWebDAVConfig(),
-                    scopes: BackupScopeSelection(), mode: .merge, preserveCredentials: true
+                let ts = try await state.backupService.downloadWebDAV(
+                    storage: state.storage,
+                    config: config,
+                    scopes: scopes,
+                    mode: mode,
+                    preserveCredentials: preserveCreds
                 )
                 state.reloadFromStorage()
-                webdavStatus = "已从 WebDAV 合并恢复"
+                syncWebDAVDraftsFromState()
+                inspectedBackup = nil
+                webdavStatusIsError = false
+                let modeLabel = mode == .replace ? "覆盖" : "合并"
+                webdavStatus = "已从 WebDAV \(modeLabel)恢复（\(AriaFormatting.formatRelativeOrDate(ts))）"
+                state.showToast("已从云端\(modeLabel)恢复数据")
             } catch {
+                webdavStatusIsError = true
                 webdavStatus = "拉取失败：\(error.localizedDescription)"
             }
         }
     }
 
     private func exportBackupFile() {
+        persistWebDAVDrafts(silent: true)
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "aria-backup.json"
         panel.allowedContentTypes = [.json]
-        if panel.runModal() == .OK, let url = panel.url,
-           let json = try? state.backupService.exportJSON(storage: state.storage, scopes: BackupScopeSelection(), includeCredentials: false) {
-            try? json.data(using: .utf8)?.write(to: url, options: .atomic)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        do {
+            let json = try state.backupService.exportJSON(
+                storage: state.storage,
+                scopes: backupScopes,
+                includeCredentials: includeCredentialsInBackup
+            )
+            guard let data = json.data(using: .utf8) else {
+                throw MusicSourceError.invalidResponse("导出 JSON 编码失败")
+            }
+            try data.write(to: url, options: .atomic)
+            webdavStatusIsError = false
+            webdavStatus = "已导出备份文件到：\(url.lastPathComponent)"
             state.showToast("已导出备份文件")
+        } catch {
+            webdavStatusIsError = true
+            webdavStatus = "导出失败：\(error.localizedDescription)"
+            state.showToast("导出失败：\(error.localizedDescription)")
         }
     }
 
     private func importBackupFile() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
-        if panel.runModal() == .OK, let url = panel.url,
-           let text = try? String(contentsOf: url, encoding: .utf8),
-           let bundle = try? state.backupService.parseBundle(text) {
-            try? state.backupService.applyBundle(storage: state.storage, bundle: bundle, scopes: BackupScopeSelection(), mode: .merge, preserveCredentials: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        do {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            let bundle = try state.backupService.parseBundle(text)
+            try state.backupService.applyBundle(
+                storage: state.storage,
+                bundle: bundle,
+                scopes: backupScopes,
+                mode: importMode,
+                preserveCredentials: preserveLocalCredentials
+            )
             state.reloadFromStorage()
+            syncWebDAVDraftsFromState()
+            webdavStatusIsError = false
+            let modeLabel = importMode == .replace ? "覆盖" : "合并"
+            webdavStatus = "已从「\(url.lastPathComponent)」\(modeLabel)恢复备份"
             state.showToast("已恢复备份数据")
+        } catch {
+            webdavStatusIsError = true
+            webdavStatus = "导入失败：\(error.localizedDescription)"
+            state.showToast("导入失败：\(error.localizedDescription)")
         }
+    }
+}
+
+// MARK: - Cache Entries Manager Sheet
+
+private struct CacheEntriesSheet: View {
+    @Environment(AriaAppState.self) private var state
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var entries: [CachedAudioEntry] = []
+    @State private var filterText = ""
+    let onChanged: () -> Void
+
+    private var filteredEntries: [CachedAudioEntry] {
+        let q = filterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return entries }
+        return entries.filter {
+            $0.track.name.lowercased().contains(q)
+                || $0.track.artist.lowercased().contains(q)
+                || $0.actualQuality.lowercased().contains(q)
+        }
+    }
+
+    private var totalBytes: UInt64 {
+        entries.reduce(0) { $0 + $1.sizeBytes }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("管理音频缓存条目")
+                        .font(.title2.bold())
+                    Text("共 \(entries.count) 条 · 占用 \(AriaFormatting.formatBytes(totalBytes))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                TextField("筛选歌曲或音质…", text: $filterText)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 200)
+                Button("完成") {
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+            }
+
+            if filteredEntries.isEmpty {
+                ContentUnavailableView(
+                    entries.isEmpty ? "暂无音频缓存" : "没有匹配的缓存条目",
+                    systemImage: "internaldrive",
+                    description: Text(entries.isEmpty ? "播放歌曲后会自动缓存到本地磁盘" : "请尝试调整筛选关键词")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(filteredEntries) { entry in
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(entry.track.name)
+                                        .font(.body.weight(.medium))
+                                        .lineLimit(1)
+                                    Text(AriaFormatting.sourceLabel(entry.actualSource))
+                                        .font(.caption2)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+                                    Text(entry.actualQuality.uppercased())
+                                        .font(.caption2.weight(.semibold))
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(state.accentSwiftColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 4))
+                                        .foregroundStyle(state.accentSwiftColor)
+                                }
+                                Text("\(entry.track.artist) · 播放 \(entry.playCount) 次 · 上次访问：\(AriaFormatting.formatRelativeOrDate(entry.lastAccessedAt))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+
+                            Spacer()
+
+                            Text(AriaFormatting.formatBytes(entry.sizeBytes))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+
+                            Button(role: .destructive) {
+                                state.cache.deleteAudioEntry(cacheKey: entry.cacheKey)
+                                reloadEntries()
+                                onChanged()
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("删除此缓存条目")
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+                .listStyle(.inset)
+            }
+        }
+        .padding(20)
+        .frame(minWidth: 640, minHeight: 440)
+        .onAppear {
+            reloadEntries()
+        }
+    }
+
+    private func reloadEntries() {
+        entries = state.cache.listAudioEntries()
     }
 }

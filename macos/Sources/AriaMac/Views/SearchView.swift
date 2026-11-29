@@ -16,16 +16,48 @@ struct SearchView: View {
                         Text(label).tag(code)
                     }
                 }
+                .labelsHidden()
                 .pickerStyle(.segmented)
                 .frame(width: 340)
                 .onChange(of: state.searchSource) { _, _ in
-                    if !state.searchQuery.trimmingCharacters(in: .whitespaces).isEmpty {
+                    if !state.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         state.performSearch()
                     }
                 }
             }
             .padding(.horizontal, 24)
-            .padding(.top, 24)
+            .padding(.top, 20)
+
+            HStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    TextField("搜索歌曲、歌手或专辑…", text: $bindable.searchQuery)
+                        .textFieldStyle(.plain)
+                        .onSubmit {
+                            state.performSearch()
+                        }
+                    if !state.searchQuery.isEmpty {
+                        Button {
+                            state.searchQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                Button("搜索") {
+                    state.performSearch()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(state.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || state.isSearching)
+            }
+            .padding(.horizontal, 24)
 
             if state.isSearching {
                 ProgressView("正在全网聚合搜索…")
@@ -34,14 +66,50 @@ struct SearchView: View {
                 ContentUnavailableView(
                     "输入关键词开始搜索",
                     systemImage: "magnifyingglass",
-                    description: Text("支持按歌名、歌手或专辑在顶部搜索框聚合检索四大平台")
+                    description: Text("支持按歌名、歌手或专辑在搜索框聚合检索四大平台")
                 )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
+                HStack(spacing: 12) {
+                    Text("找到 \(state.searchResults.count) / \(state.searchTotal) 首")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button {
+                        state.playTracks(state.searchResults, startAt: 0)
+                    } label: {
+                        Label("播放全部", systemImage: "play.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .padding(.horizontal, 24)
+
                 List {
                     ForEach(Array(state.searchResults.enumerated()), id: \.element.key) { idx, track in
                         TrackRowView(track: track, index: idx) {
                             state.playTracks(state.searchResults, startAt: idx)
                         }
+                    }
+
+                    if state.hasMoreSearchResults {
+                        HStack(spacing: 8) {
+                            Spacer()
+                            if state.isLoadingMoreSearch {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("正在加载更多…")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                Button("加载更多") {
+                                    state.loadMoreSearchResults()
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                            Spacer()
+                        }
+                        .padding(.vertical, 8)
+                        .listRowSeparator(.hidden)
                     }
                 }
                 .listStyle(.inset)

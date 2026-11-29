@@ -34,4 +34,63 @@ final class AriaMacTests: XCTestCase {
         XCTAssertNil(MusicEngine.matchTrackScore(target: orig, cand: cover))
         XCTAssertNotNil(MusicEngine.matchTrackScore(target: orig, cand: valid))
     }
+
+    func testLrcOffsetAndInlineBilingualMerge() {
+        let lrc = "[offset:-500]\n[00:10.00]Hello\n[00:10.00]你好"
+        let lines = LrcParser.parse(lrc: lrc, tlyric: nil)
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines[0].timeMs, 10_500)
+        XCTAssertEqual(lines[0].text, "Hello")
+        XCTAssertEqual(lines[0].translation, "你好")
+    }
+
+    func testCrossPlatformBackupPartialDecodingAndSanitization() throws {
+        // Simulates a partial Windows aria-backup.json missing newer fields
+        let raw = """
+        {
+          "format": "aria-backup",
+          "version": 1,
+          "settings": {
+            "quality": "flac",
+            "downloadDir": "C:\\\\Users\\\\Demo\\\\Music\\\\Aria",
+            "localFolders": ["C:\\\\Music", "/Users/demo/Music"]
+          },
+          "playlists": [
+            {
+              "id": "pl-1",
+              "name": "Win歌单",
+              "tracks": [
+                { "id": "100", "source": "wy", "name": "Song", "artist": "Singer" }
+              ]
+            }
+          ],
+          "favorites": [
+            { "id": "200", "source": "tx", "name": "Fav", "artist": "Art" }
+          ]
+        }
+        """
+        let svc = BackupWebDAVService()
+        let bundle = try svc.parseBundle(raw)
+        XCTAssertEqual(bundle.settings?.quality, "flac")
+        XCTAssertEqual(bundle.playlists?.first?.name, "Win歌单")
+        XCTAssertEqual(bundle.favorites?.count, 1)
+
+        let inspect = svc.inspectBundle(bundle)
+        XCTAssertTrue(inspect.hasSettings)
+        XCTAssertEqual(inspect.playlistsCount, 1)
+        XCTAssertEqual(inspect.favoritesCount, 1)
+
+        XCTAssertFalse(StorageService.isValidMacOSPath("C:\\Users\\Demo\\Music"))
+        XCTAssertTrue(StorageService.isValidMacOSPath("/Users/demo/Music"))
+        XCTAssertThrowsError(try StorageService.validateLxSourceId("../evil"))
+    }
+
+    func testUpdateServiceSemverComparison() {
+        XCTAssertEqual(UpdateService.parseSemverTuple("v1.4.0")?.0, 1)
+        XCTAssertEqual(UpdateService.parseSemverTuple("V1.4.2-beta.1")?.2, 2)
+        XCTAssertTrue(UpdateService.isNewerVersion(current: "1.4.0", latest: "1.4.1"))
+        XCTAssertTrue(UpdateService.isNewerVersion(current: "1.4.0", latest: "v2.0.0"))
+        XCTAssertFalse(UpdateService.isNewerVersion(current: "1.4.0", latest: "1.4.0"))
+        XCTAssertFalse(UpdateService.isNewerVersion(current: "1.5.0", latest: "1.4.9"))
+    }
 }

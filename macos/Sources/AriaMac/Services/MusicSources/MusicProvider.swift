@@ -640,14 +640,31 @@ enum LrcParser {
                 transMap[ms] = text
             }
         }
+        let rawMain = parseRaw(lrc).filter { !$0.1.isEmpty }
         var lines: [LyricLine] = []
-        for (ms, text) in parseRaw(lrc) where !text.isEmpty {
-            let trans = transMap[ms] ?? transMap.min(by: {
-                abs(Int64($0.key) - Int64(ms)) < abs(Int64($1.key) - Int64(ms))
-            }).flatMap { abs(Int64($0.key) - Int64(ms)) <= 600 ? $0.value : nil }
-            lines.append(LyricLine(timeMs: ms, text: text, translation: trans))
+        if transMap.isEmpty {
+            // Merge duplicate-timestamp inline bilingual lines (e.g. English + Chinese on same ms)
+            var i = 0
+            let sorted = rawMain.sorted { $0.0 < $1.0 }
+            while i < sorted.count {
+                let (ms, text) = sorted[i]
+                if i + 1 < sorted.count && sorted[i + 1].0 == ms && sorted[i + 1].1 != text {
+                    lines.append(LyricLine(timeMs: ms, text: text, translation: sorted[i + 1].1))
+                    i += 2
+                } else {
+                    lines.append(LyricLine(timeMs: ms, text: text, translation: nil))
+                    i += 1
+                }
+            }
+        } else {
+            for (ms, text) in rawMain {
+                let trans = transMap[ms] ?? transMap.min(by: {
+                    abs(Int64($0.key) - Int64(ms)) < abs(Int64($1.key) - Int64(ms))
+                }).flatMap { abs(Int64($0.key) - Int64(ms)) <= 600 ? $0.value : nil }
+                lines.append(LyricLine(timeMs: ms, text: text, translation: trans))
+            }
+            lines.sort { $0.timeMs < $1.timeMs }
         }
-        lines.sort { $0.timeMs < $1.timeMs }
         return lines
     }
 
@@ -656,8 +673,20 @@ enum LrcParser {
     }
 
     private static func parseRaw(_ raw: String) -> [(UInt64, String)] {
+        var offsetMs: Int64 = 0
+        let allLines = raw.components(separatedBy: .newlines)
+        for line in allLines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.lowercased().hasPrefix("[offset:"), trimmed.hasSuffix("]") {
+                let inner = trimmed.dropFirst("[offset:".count).dropLast()
+                if let parsed = Int64(inner.trimmingCharacters(in: .whitespaces)) {
+                    offsetMs = parsed
+                }
+            }
+        }
+
         var out: [(UInt64, String)] = []
-        for line in raw.components(separatedBy: .newlines) {
+        for line in allLines {
             var rest = line.trimmingCharacters(in: .whitespaces)
             var times: [UInt64] = []
             while rest.hasPrefix("["), let endIdx = rest.firstIndex(of: "]") {
@@ -666,7 +695,9 @@ enum LrcParser {
                 if parts.count == 2,
                    let mins = UInt64(parts[0].trimmingCharacters(in: .whitespaces)),
                    let secs = Double(parts[1].trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ":", with: ".")) {
-                    times.append(mins * 60_000 + UInt64((secs * 1000.0).rounded()))
+                    let baseMs = Int64(mins * 60_000) + Int64((secs * 1000.0).rounded())
+                    let adjusted = max(0, baseMs - offsetMs)
+                    times.append(UInt64(adjusted))
                     rest = String(rest[rest.index(after: endIdx)...]).trimmingCharacters(in: .whitespaces)
                 } else {
                     break

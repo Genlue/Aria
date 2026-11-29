@@ -26,11 +26,19 @@ final class CacheService: @unchecked Sendable {
 
         if let data = try? Data(contentsOf: cacheDir.appendingPathComponent("audio_index.json")),
            let idx = try? decoder.decode([String: CachedAudioEntry].self, from: data) {
-            self.audioIndex = idx
+            let valid = idx.filter { fm.fileExists(atPath: audioDir.appendingPathComponent($0.value.fileName).path) }
+            self.audioIndex = valid
+            if valid.count != idx.count {
+                persistAudioIndexLocked()
+            }
         }
         if let data = try? Data(contentsOf: libraryCacheDir.appendingPathComponent("index.json")),
            let idx = try? decoder.decode([String: CachedAudioEntry].self, from: data) {
-            self.libraryIndex = idx
+            let valid = idx.filter { fm.fileExists(atPath: libraryCacheDir.appendingPathComponent($0.value.fileName).path) }
+            self.libraryIndex = valid
+            if valid.count != idx.count {
+                persistLibraryIndexLocked()
+            }
         }
     }
 
@@ -42,33 +50,253 @@ final class CacheService: @unchecked Sendable {
         KugouProvider.md5Hex("\(track.source):\(track.id)")
     }
 
+    private static func qualityRank(_ quality: String) -> Int {
+        switch quality.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "128k": return 1
+        case "320k", "hq": return 2
+        case "flac", "sq", "wav", "ape": return 3
+        case "flac24bit", "hires", "hi-res": return 4
+        default: return 2
+        }
+    }
+
+    private static func sanitizeFileComponent(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: ":", with: "_")
+            .replacingOccurrences(of: "\0", with: "_")
+    }
+
+    private func persistAudioIndexLocked() {
+        if let data = try? encoder.encode(audioIndex) {
+            try? data.write(to: cacheDir.appendingPathComponent("audio_index.json"), options: .atomic)
+        }
+    }
+
+    private func persistLibraryIndexLocked() {
+        if let data = try? encoder.encode(libraryIndex) {
+            try? data.write(to: libraryCacheDir.appendingPathComponent("index.json"), options: .atomic)
+        }
+    }
+
     func lookupAudio(track: Track, quality: String, libraryEnabled: Bool) -> (URL, CachedAudioEntry)? {
-        if libraryEnabled, let entry = lock.withLock({ libraryIndex[track.key] }) {
-            let file = libraryCacheDir.appendingPathComponent(entry.fileName)
-            if FileManager.default.fileExists(atPath: file.path) {
+        guard track.source.lowercased() != "local" else { return nil }
+        let fm = FileManager.default
+        let now = UInt64(Date().timeIntervalSince1970)
+
+        if libraryEnabled {
+            let libHit: (URL, CachedAudioEntry)? = lock.withLock {
+                guard var entry = libraryIndex[track.key] else { return nil }
+                let file = libraryCacheDir.appendingPathComponent(entry.fileName)
+                guard fm.fileExists(atPath: file.path) else {
+                    libraryIndex.removeValue(forKey: track.key)
+                    persistLibraryIndexLocked()
+                    return nil
+                }
+                entry.lastAccessedAt = now
+                entry.playCount = entry.playCount &+ 1
+                libraryIndex[track.key] = entry
+                persistLibraryIndexLocked()
                 return (file, entry)
             }
+            if let libHit { return libHit }
         }
-        let k = cacheKey(track: track, quality: quality)
-        if let entry = lock.withLock({ audioIndex[k] }) {
-            let file = audioDir.appendingPathComponent(entry.fileName)
-            if FileManager.default.fileExists(atPath: file.path) {
-                return (file, entry)
+
+        let exactKey = cacheKey(track: track, quality: quality)
+        let wantedRank = Self.qualityRank(quality)
+        return lock.withLock {
+            var chosenKey: String? = nil
+            var staleKeys: [String] = []
+
+            if let entry = audioIndex[exactKey] {
+                let file = audioDir.appendingPathComponent(entry.fileName)
+                if fm.fileExists(atPath: file.path) {
+                    chosenKey = exactKey
+                } else {
+                    staleKeys.append(exactKey)
+                }
+            }
+
+            if chosenKey == nil {
+                var best: (key: String, rank: Int, ts: UInt64)? = nil
+                for (k, entry) in audioIndex where entry.trackKey == track.key {
+                    let file = audioDir.appendingPathComponent(entry.fileName)
+                    guard fm.fileExists(atPath: file.path) else {
+                        staleKeys.append(k)
+                        continue
+                    }
+                    let rank = max(Self.qualityRank(entry.actualQuality), Self.qualityRank(entry.requestedQuality))
+                    guard rank >= wantedRank else { continue }
+                    if best == nil || rank > best!.rank || (rank == best!.rank && entry.lastAccessedAt > best!.ts) {
+                        best = (k, rank, entry.lastAccessedAt)
+                    }
+                }
+                chosenKey = best?.key
+            }
+
+            for k in staleKeys {
+                audioIndex.removeValue(forKey: k)
+            }
+
+            guard let key = chosenKey, var entry = audioIndex[key] else {
+                if !staleKeys.isEmpty { persistAudioIndexLocked() }
+                return nil
+            }
+
+            entry.lastAccessedAt = now
+            entry.playCount = entry.playCount &+ 1
+            audioIndex[key] = entry
+            persistAudioIndexLocked()
+            return (audioDir.appendingPathComponent(entry.fileName), entry)
+        }
+    }
+
+    func isLibraryCached(track: Track) -> Bool {
+        guard track.source.lowercased() != "local" else { return false }
+        let fm = FileManager.default
+        return lock.withLock {
+            guard let entry = libraryIndex[track.key] else { return false }
+            return fm.fileExists(atPath: libraryCacheDir.appendingPathComponent(entry.fileName).path)
+        }
+    }
+
+    func isAudioCached(track: Track, quality: String) -> Bool {
+        guard track.source.lowercased() != "local" else { return false }
+        let exactKey = cacheKey(track: track, quality: quality)
+        let wantedRank = Self.qualityRank(quality)
+        let fm = FileManager.default
+        return lock.withLock {
+            if let entry = audioIndex[exactKey],
+               fm.fileExists(atPath: audioDir.appendingPathComponent(entry.fileName).path) {
+                return true
+            }
+            return audioIndex.values.contains { entry in
+                entry.trackKey == track.key
+                    && max(Self.qualityRank(entry.actualQuality), Self.qualityRank(entry.requestedQuality)) >= wantedRank
+                    && fm.fileExists(atPath: audioDir.appendingPathComponent(entry.fileName).path)
             }
         }
-        return nil
+    }
+
+    func listAudioEntries() -> [CachedAudioEntry] {
+        lock.withLock {
+            audioIndex.values.sorted {
+                if $0.lastAccessedAt != $1.lastAccessedAt {
+                    return $0.lastAccessedAt > $1.lastAccessedAt
+                }
+                return $0.createdAt > $1.createdAt
+            }
+        }
+    }
+
+    func deleteAudioEntry(cacheKey: String) {
+        let removedFileName: String? = lock.withLock {
+            guard let removed = audioIndex.removeValue(forKey: cacheKey) else { return nil }
+            persistAudioIndexLocked()
+            return removed.fileName
+        }
+        if let fileName = removedFileName {
+            try? FileManager.default.removeItem(at: audioDir.appendingPathComponent(fileName))
+        }
+    }
+
+    func deleteLibraryEntry(trackKey: String) {
+        let removedFileName: String? = lock.withLock {
+            guard let removed = libraryIndex.removeValue(forKey: trackKey) else { return nil }
+            persistLibraryIndexLocked()
+            return removed.fileName
+        }
+        if let fileName = removedFileName {
+            try? FileManager.default.removeItem(at: libraryCacheDir.appendingPathComponent(fileName))
+        }
+    }
+
+    /// Copies an existing regular audio cache file into `library_cache` if not already present.
+    /// Returns `true` if a new library cache entry was created, or `false` if already cached or unavailable.
+    func promoteToLibraryCache(track: Track, quality: String) -> Bool {
+        guard track.source.lowercased() != "local" else { return false }
+        if isLibraryCached(track: track) {
+            return false
+        }
+
+        let fm = FileManager.default
+        let exactKey = cacheKey(track: track, quality: quality)
+
+        let sourceEntry: CachedAudioEntry? = lock.withLock {
+            if let exact = audioIndex[exactKey],
+               fm.fileExists(atPath: audioDir.appendingPathComponent(exact.fileName).path) {
+                return exact
+            }
+            var best: (entry: CachedAudioEntry, rank: Int)? = nil
+            for entry in audioIndex.values where entry.trackKey == track.key {
+                guard fm.fileExists(atPath: audioDir.appendingPathComponent(entry.fileName).path) else {
+                    continue
+                }
+                let rank = max(Self.qualityRank(entry.actualQuality), Self.qualityRank(entry.requestedQuality))
+                if best == nil || rank > best!.rank || (rank == best!.rank && entry.lastAccessedAt > best!.entry.lastAccessedAt) {
+                    best = (entry, rank)
+                }
+            }
+            return best?.entry
+        }
+
+        guard let bestEntry = sourceEntry else { return false }
+        let srcUrl = audioDir.appendingPathComponent(bestEntry.fileName)
+        let ext = srcUrl.pathExtension.isEmpty ? "mp3" : srcUrl.pathExtension
+        let safeName = Self.sanitizeFileComponent("\(track.artist) - \(track.name)")
+        let fileName = "\(safeName) [\(KugouProvider.md5Hex(track.key).prefix(6))].\(ext)"
+        let targetUrl = libraryCacheDir.appendingPathComponent(fileName)
+        let partUrl = libraryCacheDir.appendingPathComponent("\(fileName).\(UUID().uuidString).part")
+
+        do {
+            try fm.copyItem(at: srcUrl, to: partUrl)
+            if fm.fileExists(atPath: targetUrl.path) {
+                try fm.removeItem(at: targetUrl)
+            }
+            try fm.moveItem(at: partUrl, to: targetUrl)
+        } catch {
+            try? fm.removeItem(at: partUrl)
+            return false
+        }
+
+        let fileSize = (try? targetUrl.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { UInt64(max(0, $0)) } ?? bestEntry.sizeBytes
+        let now = UInt64(Date().timeIntervalSince1970)
+        let libEntry = CachedAudioEntry(
+            cacheKey: track.key,
+            trackKey: track.key,
+            track: track,
+            requestedQuality: bestEntry.requestedQuality,
+            actualQuality: bestEntry.actualQuality,
+            actualSource: bestEntry.actualSource,
+            fileName: fileName,
+            sizeBytes: fileSize,
+            createdAt: now,
+            lastAccessedAt: now,
+            playCount: max(bestEntry.playCount, 1)
+        )
+
+        lock.withLock {
+            libraryIndex[track.key] = libEntry
+            persistLibraryIndexLocked()
+        }
+        return true
     }
 
     func lookupLyric(track: Track) -> LyricData? {
         let file = lyricsDir.appendingPathComponent("\(lyricKey(track: track)).json")
         guard let data = try? Data(contentsOf: file) else { return nil }
-        return try? decoder.decode(LyricData.self, from: data)
+        return lock.withLock {
+            try? decoder.decode(LyricData.self, from: data)
+        }
     }
 
     func saveLyric(track: Track, lyric: LyricData) {
         guard !lyric.lyric.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let file = lyricsDir.appendingPathComponent("\(lyricKey(track: track)).json")
-        if let data = try? encoder.encode(lyric) {
+        let data = lock.withLock {
+            try? encoder.encode(lyric)
+        }
+        if let data {
             try? data.write(to: file, options: .atomic)
         }
     }
@@ -87,7 +315,7 @@ final class CacheService: @unchecked Sendable {
             let ext = urlString.contains(".flac") ? "flac" : (urlString.contains(".m4a") ? "m4a" : "mp3")
             let now = UInt64(Date().timeIntervalSince1970)
             if isLibrary {
-                let safeName = "\(track.artist) - \(track.name)".replacingOccurrences(of: "/", with: "_")
+                let safeName = Self.sanitizeFileComponent("\(track.artist) - \(track.name)")
                 let fileName = "\(safeName) [\(KugouProvider.md5Hex(track.key).prefix(6))].\(ext)"
                 let target = self.libraryCacheDir.appendingPathComponent(fileName)
                 try? data.write(to: target, options: .atomic)
@@ -99,9 +327,7 @@ final class CacheService: @unchecked Sendable {
                 )
                 self.lock.withLock {
                     self.libraryIndex[track.key] = entry
-                    if let d = try? self.encoder.encode(self.libraryIndex) {
-                        try? d.write(to: self.libraryCacheDir.appendingPathComponent("index.json"), options: .atomic)
-                    }
+                    self.persistLibraryIndexLocked()
                 }
             } else {
                 let k = self.cacheKey(track: track, quality: requestedQuality)
@@ -116,9 +342,7 @@ final class CacheService: @unchecked Sendable {
                 )
                 self.lock.withLock {
                     self.audioIndex[k] = entry
-                    if let d = try? self.encoder.encode(self.audioIndex) {
-                        try? d.write(to: self.cacheDir.appendingPathComponent("audio_index.json"), options: .atomic)
-                    }
+                    self.persistAudioIndexLocked()
                 }
                 if maxMb > 0 { self.evictIfNeeded(maxBytes: maxMb * 1024 * 1024) }
             }
@@ -127,43 +351,79 @@ final class CacheService: @unchecked Sendable {
 
     func stats(settings: AppSettings) -> CacheStats {
         let fm = FileManager.default
-        let audioBytes = lock.withLock { audioIndex.values.reduce(0) { $0 + $1.sizeBytes } }
-        let audioCount = lock.withLock { audioIndex.count }
-        let libBytes = lock.withLock { libraryIndex.values.reduce(0) { $0 + $1.sizeBytes } }
-        let libCount = lock.withLock { libraryIndex.count }
+        let (audioCount, audioBytes, libCount, libBytes) = lock.withLock {
+            (
+                audioIndex.count,
+                audioIndex.values.reduce(UInt64(0)) { $0 + $1.sizeBytes },
+                libraryIndex.count,
+                libraryIndex.values.reduce(UInt64(0)) { $0 + $1.sizeBytes }
+            )
+        }
         let lyricFiles = (try? fm.contentsOfDirectory(at: lyricsDir, includingPropertiesForKeys: [.fileSizeKey])) ?? []
         let lyricBytes = lyricFiles.reduce(UInt64(0)) { acc, url in
             acc + UInt64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         }
-        return CacheStats(
-            audioCount: audioCount,
-            audioBytes: audioBytes,
-            lyricCount: lyricFiles.count,
-            lyricBytes: lyricBytes,
-            totalBytes: audioBytes + lyricBytes,
-            maxBytes: settings.cacheMaxMb * 1024 * 1024,
-            cacheDir: cacheDir.path,
-            cacheEnabled: settings.cacheEnabled,
-            libraryDownloadCount: libCount,
-            libraryDownloadBytes: libBytes,
-            libraryDownloadDir: libraryCacheDir.path,
-            libraryDownloadEnabled: settings.libraryDownloadCacheEnabled
-        )
+
+        var result = CacheStats()
+        result.audioCount = audioCount
+        result.audioBytes = audioBytes
+        result.lyricCount = lyricFiles.count
+        result.lyricBytes = lyricBytes
+        result.apiEntryCount = 0
+        result.totalBytes = audioBytes + lyricBytes
+        result.maxBytes = settings.cacheMaxMb * 1024 * 1024
+        result.cacheDir = cacheDir.path
+        result.cacheEnabled = settings.cacheEnabled
+        result.libraryDownloadCount = libCount
+        result.libraryDownloadBytes = libBytes
+        result.libraryDownloadDir = libraryCacheDir.path
+        result.libraryDownloadEnabled = settings.libraryDownloadCacheEnabled
+        return result
     }
 
-    func clear(scope: String) {
+    func clear(scope: String, protectedTrackKeys: Set<String> = []) {
         let fm = FileManager.default
-        if scope == "all" || scope == "audio" {
-            lock.withLock { audioIndex.removeAll() }
-            try? fm.removeItem(at: audioDir)
-            try? fm.createDirectory(at: audioDir, withIntermediateDirectories: true)
-            try? fm.removeItem(at: cacheDir.appendingPathComponent("audio_index.json"))
+        let normalized = scope.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        if normalized == "all" || normalized == "audio" {
+            if protectedTrackKeys.isEmpty {
+                lock.withLock { audioIndex.removeAll() }
+                try? fm.removeItem(at: audioDir)
+                try? fm.createDirectory(at: audioDir, withIntermediateDirectories: true)
+                try? fm.removeItem(at: cacheDir.appendingPathComponent("audio_index.json"))
+            } else {
+                let removedFiles: [String] = lock.withLock {
+                    var toDelete: [String] = []
+                    audioIndex = audioIndex.filter { _, entry in
+                        if protectedTrackKeys.contains(entry.trackKey) {
+                            return true
+                        }
+                        toDelete.append(entry.fileName)
+                        return false
+                    }
+                    persistAudioIndexLocked()
+                    return toDelete
+                }
+                for fileName in removedFiles {
+                    try? fm.removeItem(at: audioDir.appendingPathComponent(fileName))
+                }
+            }
         }
-        if scope == "all" || scope == "lyrics" {
-            try? fm.removeItem(at: lyricsDir)
-            try? fm.createDirectory(at: lyricsDir, withIntermediateDirectories: true)
+
+        if normalized == "all" || normalized == "lyrics" {
+            if normalized == "all" && !protectedTrackKeys.isEmpty {
+                let protectedLyricFiles = Set(protectedTrackKeys.map { "\(KugouProvider.md5Hex($0)).json" })
+                let files = (try? fm.contentsOfDirectory(at: lyricsDir, includingPropertiesForKeys: nil)) ?? []
+                for fileUrl in files where !protectedLyricFiles.contains(fileUrl.lastPathComponent) {
+                    try? fm.removeItem(at: fileUrl)
+                }
+            } else {
+                try? fm.removeItem(at: lyricsDir)
+                try? fm.createDirectory(at: lyricsDir, withIntermediateDirectories: true)
+            }
         }
-        if scope == "library_downloads" {
+
+        if normalized == "library_downloads" {
             lock.withLock { libraryIndex.removeAll() }
             try? fm.removeItem(at: libraryCacheDir)
             try? fm.createDirectory(at: libraryCacheDir, withIntermediateDirectories: true)
@@ -181,9 +441,7 @@ final class CacheService: @unchecked Sendable {
                 audioIndex.removeValue(forKey: entry.cacheKey)
                 total = total > entry.sizeBytes ? (total - entry.sizeBytes) : 0
             }
-            if let d = try? encoder.encode(audioIndex) {
-                try? d.write(to: cacheDir.appendingPathComponent("audio_index.json"), options: .atomic)
-            }
+            persistAudioIndexLocked()
         }
     }
 }

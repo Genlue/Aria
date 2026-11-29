@@ -6,16 +6,21 @@ cd "$ROOT_DIR"
 
 APP_NAME="Aria"
 BUNDLE_ID="com.aria.music"
-VERSION="${1:-1.3.0}"
-BUILD_DIR=".build/release"
+VERSION="${1:-1.4.1}"
 DIST_DIR="$ROOT_DIR/dist"
 APP_DIR="$DIST_DIR/${APP_NAME}.app"
 DMG_PATH="$DIST_DIR/${APP_NAME}-${VERSION}-macOS.dmg"
 
-echo "Building AriaMac (release)..."
-swift build -c release
+BUILD_ARGS=(-c release)
+if [[ "$(xcode-select -p 2>/dev/null || true)" == "/Library/Developer/CommandLineTools" ]] && [[ -d "/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk" ]]; then
+  export SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk"
+  BUILD_ARGS+=(--build-system native)
+fi
 
-BIN_PATH="$(swift build -c release --show-bin-path)/AriaMac"
+echo "Building AriaMac (release)..."
+swift build "${BUILD_ARGS[@]}"
+
+BIN_PATH="$(swift build "${BUILD_ARGS[@]}" --show-bin-path)/AriaMac"
 if [[ ! -f "$BIN_PATH" ]]; then
   echo "Error: compiled binary not found at $BIN_PATH"
   exit 1
@@ -46,6 +51,8 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 <dict>
   <key>CFBundleDevelopmentRegion</key>
   <string>zh_CN</string>
+  <key>CFBundleDisplayName</key>
+  <string>${APP_NAME}</string>
   <key>CFBundleExecutable</key>
   <string>AriaMac</string>
   <key>CFBundleIconFile</key>
@@ -62,6 +69,8 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
   <string>${VERSION}</string>
   <key>CFBundleVersion</key>
   <string>${VERSION}</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.music</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>NSAppTransportSecurity</key>

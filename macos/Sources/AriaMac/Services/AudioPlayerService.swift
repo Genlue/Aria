@@ -154,7 +154,7 @@ final class AudioPlayerService {
     }
 
     private func updateNowPlayingMetadata(title: String, artist: String, album: String, coverUrl: String?, durationMs: UInt64) {
-        var info: [String: Any] = [
+        let info: [String: Any] = [
             MPMediaItemPropertyTitle: title,
             MPMediaItemPropertyArtist: artist,
             MPMediaItemPropertyAlbumTitle: album,
