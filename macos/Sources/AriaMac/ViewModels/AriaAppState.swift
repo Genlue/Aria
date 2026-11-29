@@ -27,6 +27,7 @@ final class AriaAppState {
 
     var nowPlayingOpen: Bool = false
     var queuePopoverOpen: Bool = false
+    var eqPopoverOpen: Bool = false
     var playlistPickerTrack: Track? = nil
     var fallbackPickerTrack: Track? = nil
     var fallbackCandidates: [Track] = []
@@ -44,8 +45,25 @@ final class AriaAppState {
     var durationMs: UInt64 = 0
     var volume: Double = 0.8
     var isMuted: Bool = false
+    var eqPreset: String = "flat"
+    var eqBands: [Double] = Array(repeating: 0.0, count: 10)
     var activeQualityLabel: String? = nil
     var activeSourceLabel: String? = nil
+
+    static let eqFrequencies: [String] = [
+        "32Hz", "64Hz", "125Hz", "250Hz", "500Hz", "1kHz", "2kHz", "4kHz", "8kHz", "16kHz"
+    ]
+
+    static let eqPresets: [(id: String, label: String, bands: [Double])] = [
+        ("flat", "原声 (Flat)", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        ("pop", "流行 (Pop)", [-1, 2, 4, 4, 2, 0, -1, -1, 1, 2]),
+        ("rock", "摇滚 (Rock)", [4, 3, 2, 0, -1, -1, 1, 3, 4, 4]),
+        ("jazz", "爵士 (Jazz)", [3, 2, 1, 2, -1, -1, 0, 1, 2, 3]),
+        ("classical", "古典 (Classical)", [4, 3, 2, 1, 0, 0, 0, 2, 3, 4]),
+        ("bass", "重低音 (Bass Boost)", [6, 5, 4, 2, 1, 0, 0, 0, 0, 0]),
+        ("vocal", "人声增强 (Vocal)", [-2, -1, 0, 2, 4, 4, 3, 1, 0, -1]),
+        ("electronic", "电子 (Electronic)", [4, 3, 1, 0, -1, 1, 2, 3, 4, 5]),
+    ]
 
     // Lyrics
     var lyrics: [LyricLine] = []
@@ -106,6 +124,10 @@ final class AriaAppState {
         settings = lib.settings
         volume = lib.settings.volume
         playMode = PlayMode(rawValue: lib.settings.playMode) ?? .loopList
+        eqPreset = lib.settings.eqPreset.isEmpty ? "flat" : lib.settings.eqPreset
+        eqBands = lib.settings.eqBands.count == 10
+            ? lib.settings.eqBands.map { max(-12.0, min(12.0, $0)) }
+            : (Self.eqPresets.first(where: { $0.id == eqPreset })?.bands ?? Array(repeating: 0.0, count: 10))
         playStats = storage.getPlayStats()
         downloads = storage.getDownloads()
         lxSources = storage.listLxSources()
@@ -392,6 +414,26 @@ final class AriaAppState {
     func toggleMute() {
         isMuted.toggle()
         player.setMuted(isMuted)
+    }
+
+    func applyEqPreset(_ preset: String) {
+        let matched = Self.eqPresets.first(where: { $0.id == preset }) ?? Self.eqPresets[0]
+        eqPreset = matched.id
+        eqBands = matched.bands
+        settings.eqPreset = matched.id
+        settings.eqBands = matched.bands
+        _ = try? storage.saveSettings(settings)
+    }
+
+    func setEqBand(index: Int, db: Double) {
+        guard index >= 0 && index < 10 else { return }
+        if eqBands.count != 10 { eqBands = Array(repeating: 0.0, count: 10) }
+        let clamped = max(-12.0, min(12.0, db.rounded()))
+        eqBands[index] = clamped
+        eqPreset = "custom"
+        settings.eqPreset = "custom"
+        settings.eqBands = eqBands
+        _ = try? storage.saveSettings(settings)
     }
 
     func cyclePlayMode() {

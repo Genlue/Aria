@@ -1,5 +1,19 @@
 import SwiftUI
 
+private struct BgEffectOption: Identifiable {
+    let id: String
+    let name: String
+    let desc: String
+}
+
+private let bgEffectOptions: [BgEffectOption] = [
+    .init(id: "fluid", name: "流体弥散", desc: "多层色彩游走融合"),
+    .init(id: "aurora", name: "极光潮汐", desc: "光幕流转与呼吸"),
+    .init(id: "vortex", name: "星云旋涡", desc: "封面星云双轨盘旋"),
+    .init(id: "pulse", name: "声波律动", desc: "随播放节奏脉冲扩散"),
+    .init(id: "prism", name: "棱镜折光", desc: "对角光影色散漂移"),
+]
+
 struct NowPlayingView: View {
     @Environment(AriaAppState.self) private var state
 
@@ -7,178 +21,200 @@ struct NowPlayingView: View {
     @State private var vinylPlayStartDate: Date? = nil
     @State private var isScrubbing = false
     @State private var scrubMs: Double = 0
-    @State private var showRemainingTime = false
-    @State private var showAppearancePopover = false
-    @State private var showQueuePopover = false
+    @State private var showRemainingTime = true
+
+    // Capsule toolbar & stage toggles (parity with Windows version)
+    @State private var showLyrics = true
+    @State private var showSpectrum = true
+    @State private var showLyricPopover = false
+    @State private var showBgPopover = false
+    @State private var showEqPopover = false
     @State private var showVolumePopover = false
+    @State private var showQueuePopover = false
 
     private var displayedMs: Double {
         isScrubbing ? scrubMs : Double(state.currentMs)
     }
 
+    private var isVinylMode: Bool {
+        state.settings.npCoverMode == "vinyl"
+    }
+
+    private var hasTranslation: Bool {
+        state.lyrics.contains { line in
+            if let t = line.translation?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
+                return true
+            }
+            return false
+        }
+    }
+
+    private var normalizedBgEffect: String {
+        switch state.settings.npBgEffect.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "aurora": return "aurora"
+        case "vortex": return "vortex"
+        case "pulse": return "pulse"
+        case "prism": return "prism"
+        default: return "fluid"
+        }
+    }
+
     var body: some View {
-        ZStack {
-            ambientBackground
+        HStack(spacing: showLyrics ? 48 : 0) {
+            leftDeck
+                .frame(maxWidth: showLyrics ? 420 : 480)
 
-            VStack(spacing: 0) {
-                topBar
-
-                HStack(spacing: 48) {
-                    // Left: Artwork + Track Meta + Seek + Playback Controls
-                    VStack(spacing: 22) {
-                        Spacer()
-
-                        artworkView
-
-                        VStack(spacing: 6) {
-                            Text(state.currentTrack?.name ?? "未在播放")
-                                .font(.title.bold())
-                                .lineLimit(1)
-                            Text(state.currentTrack?.artist ?? "选择一首歌曲开始聆听")
-                                .font(.title3)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-
-                            if state.currentTrack != nil,
-                               (state.activeSourceLabel != nil || state.activeQualityLabel != nil) {
-                                HStack(spacing: 6) {
-                                    if let src = state.activeSourceLabel {
-                                        Text(src)
-                                            .font(.caption2.weight(.medium))
-                                            .padding(.horizontal, 7)
-                                            .padding(.vertical, 2)
-                                            .background(state.accentSwiftColor.opacity(0.24), in: Capsule())
-                                    }
-                                    if let q = state.activeQualityLabel {
-                                        Text(q)
-                                            .font(.caption2.weight(.semibold))
-                                            .padding(.horizontal, 7)
-                                            .padding(.vertical, 2)
-                                            .background(.white.opacity(0.12), in: Capsule())
-                                    }
-                                }
-                                .padding(.top, 2)
-                            }
-                        }
-
-                        // Progress Slider + Clickable Duration / Remaining Time
-                        VStack(spacing: 6) {
-                            Slider(
-                                value: Binding(
-                                    get: { displayedMs },
-                                    set: { scrubMs = $0 }
-                                ),
-                                in: 0...Double(max(state.durationMs, 1)),
-                                onEditingChanged: { editing in
-                                    isScrubbing = editing
-                                    if !editing {
-                                        state.seek(ms: UInt64(max(0, scrubMs)))
-                                    }
-                                }
-                            )
-                            .disabled(state.currentTrack == nil || state.durationMs == 0)
-
-                            HStack {
-                                Text(AriaFormatting.formatDuration(UInt64(max(0, displayedMs))))
-                                Spacer()
-                                Button {
-                                    showRemainingTime.toggle()
-                                } label: {
-                                    if showRemainingTime {
-                                        let cur = UInt64(max(0, displayedMs))
-                                        let rem = state.durationMs > cur ? state.durationMs - cur : 0
-                                        Text("-\(AriaFormatting.formatDuration(rem))")
-                                    } else {
-                                        Text(AriaFormatting.formatDuration(state.durationMs))
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                                .help("点击切换剩余时间 / 总时长")
-                            }
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: 360)
-
-                        // Playback Controls Row
-                        HStack(spacing: 24) {
-                            Button { state.cyclePlayMode() } label: {
-                                Image(systemName: state.playMode.systemImage)
-                                    .font(.title3)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.borderless)
-                            .help(state.playMode.label)
-
-                            Button { state.playPrev() } label: {
-                                Image(systemName: "backward.fill")
-                                    .font(.title)
-                            }
-                            .buttonStyle(.borderless)
-                            .help("上一首 (Cmd+←)")
-
-                            Button { state.togglePlay() } label: {
-                                Group {
-                                    if state.isLoadingStream {
-                                        ProgressView()
-                                            .controlSize(.regular)
-                                    } else {
-                                        Image(systemName: state.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                                            .font(.system(size: 56))
-                                    }
-                                }
-                                .frame(width: 60, height: 60)
-                            }
-                            .buttonStyle(.borderless)
-                            .help("播放 / 暂停 (Space)")
-
-                            Button { state.playNext() } label: {
-                                Image(systemName: "forward.fill")
-                                    .font(.title)
-                            }
-                            .buttonStyle(.borderless)
-                            .help("下一首 (Cmd+→)")
-
-                            HStack(spacing: 14) {
-                                if let track = state.currentTrack {
-                                    Button { state.toggleFavorite(track) } label: {
-                                        Image(systemName: state.isFavorite(track) ? "heart.fill" : "heart")
-                                            .font(.title3)
-                                            .foregroundStyle(state.isFavorite(track) ? .pink : .secondary)
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .help(state.isFavorite(track) ? "取消喜欢" : "添加到我喜欢")
-
-                                    Button { state.playlistPickerTrack = track } label: {
-                                        Image(systemName: "plus.circle")
-                                            .font(.title3)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .help("添加到歌单")
-                                } else {
-                                    Image(systemName: "heart")
-                                        .font(.title3)
-                                        .foregroundStyle(.tertiary)
-                                    Image(systemName: "plus.circle")
-                                        .font(.title3)
-                                        .foregroundStyle(.tertiary)
-                                }
-                            }
-                        }
-
-                        Spacer()
-                    }
-                    .frame(maxWidth: 420)
-
-                    // Right: Synced Lyrics
-                    lyricsPanel
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .padding(.horizontal, 48)
-                .padding(.bottom, 32)
+            if showLyrics {
+                lyricsPanel
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity.combined(with: .move(edge: .trailing)))
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        .padding(.horizontal, 48)
+        .padding(.bottom, 28)
+        .animation(.spring(response: 0.36, dampingFraction: 0.86), value: showLyrics)
+        .background {
+            GeometryReader { geo in
+                ambientBackground(size: geo.size)
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+            }
+            .ignoresSafeArea()
+        }
+        .navigationTitle("")
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button {
+                    state.nowPlayingOpen = false
+                } label: {
+                    Image(systemName: "chevron.down")
+                }
+                .help("收起沉浸播放 (Esc)")
+            }
+
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    var s = state.settings
+                    s.npCoverMode = isVinylMode ? "square" : "vinyl"
+                    state.saveSettings(s)
+                } label: {
+                    Image(systemName: "opticaldisc")
+                        .foregroundStyle(isVinylMode ? state.accentSwiftColor : .primary)
+                }
+                .help(isVinylMode ? "切换为封面模式" : "切换为黑胶唱片模式")
+
+                Button {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                        showLyrics.toggle()
+                    }
+                } label: {
+                    Image(systemName: "quote.bubble")
+                        .foregroundStyle(showLyrics ? state.accentSwiftColor : .primary)
+                }
+                .help(showLyrics ? "隐藏歌词（纯享封面）" : "显示逐行歌词")
+
+                if showLyrics {
+                    Button {
+                        var s = state.settings
+                        s.showTranslation.toggle()
+                        state.saveSettings(s)
+                    } label: {
+                        Text("译")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(state.settings.showTranslation ? state.accentSwiftColor : .primary)
+                    }
+                    .help(translationTooltip)
+
+                    Button {
+                        showBgPopover = false
+                        showEqPopover = false
+                        showVolumePopover = false
+                        showQueuePopover = false
+                        showLyricPopover.toggle()
+                    } label: {
+                        Text("Aa")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(showLyricPopover ? state.accentSwiftColor : .primary)
+                    }
+                    .help("歌词排版与景深")
+                    .popover(isPresented: $showLyricPopover, arrowEdge: .bottom) {
+                        lyricStylePopover
+                    }
+                }
+
+                Button {
+                    showLyricPopover = false
+                    showEqPopover = false
+                    showVolumePopover = false
+                    showQueuePopover = false
+                    showBgPopover.toggle()
+                } label: {
+                    Image(systemName: "water.waves")
+                        .foregroundStyle((state.settings.npBgFlow || showBgPopover) ? state.accentSwiftColor : .primary)
+                }
+                .help(state.settings.npBgFlow ? "流动背景动效（已开启）" : "流动背景动效（已关闭）")
+                .popover(isPresented: $showBgPopover, arrowEdge: .bottom) {
+                    bgEffectPopover
+                }
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.22)) {
+                        showSpectrum.toggle()
+                    }
+                } label: {
+                    Image(systemName: "sparkles")
+                        .foregroundStyle(showSpectrum ? state.accentSwiftColor : .primary)
+                }
+                .help(showSpectrum ? "隐藏频谱氛围" : "显示频谱氛围")
+
+                Button {
+                    showLyricPopover = false
+                    showBgPopover = false
+                    showVolumePopover = false
+                    showQueuePopover = false
+                    showEqPopover.toggle()
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .foregroundStyle((showEqPopover || state.eqPreset != "flat") ? state.accentSwiftColor : .primary)
+                }
+                .help("调音器 / 均衡器")
+                .popover(isPresented: $showEqPopover, arrowEdge: .bottom) {
+                    EqPopoverView().environment(state)
+                }
+
+                Button {
+                    showLyricPopover = false
+                    showBgPopover = false
+                    showEqPopover = false
+                    showQueuePopover = false
+                    showVolumePopover.toggle()
+                } label: {
+                    Image(systemName: state.isMuted || state.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .foregroundStyle((showVolumePopover || state.isMuted) ? state.accentSwiftColor : .primary)
+                }
+                .help("音量调节")
+                .popover(isPresented: $showVolumePopover, arrowEdge: .bottom) {
+                    volumePopover
+                }
+
+                Button {
+                    showLyricPopover = false
+                    showBgPopover = false
+                    showEqPopover = false
+                    showVolumePopover = false
+                    showQueuePopover.toggle()
+                } label: {
+                    Image(systemName: "list.bullet")
+                        .foregroundStyle(showQueuePopover ? state.accentSwiftColor : .primary)
+                }
+                .help("播放队列 (\(state.queue.count))")
+                .popover(isPresented: $showQueuePopover, arrowEdge: .bottom) {
+                    QueuePopoverView().environment(state)
+                }
+            }
+        }
+        .modifier(ImmersiveToolbarBackgroundModifier())
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
         .onAppear {
@@ -191,6 +227,10 @@ struct NowPlayingView: View {
             if !isScrubbing {
                 scrubMs = Double(newValue)
             }
+        }
+        .onChange(of: state.currentTrack?.key) { _, _ in
+            isScrubbing = false
+            scrubMs = 0
         }
         .onChange(of: state.isPlaying) { _, playing in
             if playing {
@@ -205,87 +245,180 @@ struct NowPlayingView: View {
         }
     }
 
-    // MARK: - Top Bar
-
-    private var topBar: some View {
-        HStack(spacing: 12) {
-            Button {
-                state.nowPlayingOpen = false
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.title3.weight(.semibold))
-                    .padding(8)
-                    .background(.white.opacity(0.08), in: Circle())
-            }
-            .buttonStyle(.borderless)
-            .help("收起 (Esc)")
-
-            Spacer()
-
-            HStack(spacing: 10) {
-                Button {
-                    showAppearancePopover.toggle()
-                } label: {
-                    Label("歌词与视觉", systemImage: "slider.horizontal.3")
-                }
-                .buttonStyle(.bordered)
-                .popover(isPresented: $showAppearancePopover) {
-                    appearancePopover
-                }
-
-                Button {
-                    var s = state.settings
-                    s.npCoverMode = s.npCoverMode == "vinyl" ? "square" : "vinyl"
-                    state.saveSettings(s)
-                } label: {
-                    Label(
-                        state.settings.npCoverMode == "vinyl" ? "方形封面" : "黑胶模式",
-                        systemImage: state.settings.npCoverMode == "vinyl" ? "square" : "record.circle"
-                    )
-                }
-                .buttonStyle(.bordered)
-
-                Button {
-                    showVolumePopover.toggle()
-                } label: {
-                    Image(systemName: state.isMuted || state.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                }
-                .buttonStyle(.bordered)
-                .help("音量调节")
-                .popover(isPresented: $showVolumePopover) {
-                    volumePopover
-                }
-
-                Button {
-                    showQueuePopover.toggle()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "list.bullet")
-                        if !state.queue.isEmpty {
-                            Text("\(state.queue.count)")
-                                .font(.caption.monospacedDigit())
-                        }
-                    }
-                }
-                .buttonStyle(.bordered)
-                .help("播放队列")
-                .popover(isPresented: $showQueuePopover) {
-                    QueuePopoverView().environment(state)
-                }
-            }
+    private var translationTooltip: String {
+        let on = state.settings.showTranslation
+        if !state.lyrics.isEmpty && !hasTranslation {
+            return on ? "双语翻译已开启（当前曲目暂无译文）" : "开启双语翻译（当前曲目暂无译文）"
         }
-        .padding(.horizontal, 28)
-        .padding(.top, 36)
-        .padding(.bottom, 8)
+        return on ? "隐藏双语歌词翻译" : "显示双语歌词翻译"
     }
 
-    // MARK: - Ambient Background
+    // MARK: - Left Deck (Artwork + Meta + Progress + Controls + Spectrum)
+
+    private var leftDeck: some View {
+        VStack(spacing: 20) {
+            Spacer(minLength: 12)
+
+            artworkView
+
+            VStack(spacing: 6) {
+                Text(state.currentTrack?.name ?? "未在播放")
+                    .font(.title.bold())
+                    .lineLimit(1)
+                Text(state.currentTrack?.artist ?? "选择一首歌曲开始聆听")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                if state.currentTrack != nil,
+                   (state.activeSourceLabel != nil || state.activeQualityLabel != nil) {
+                    HStack(spacing: 6) {
+                        if let src = state.activeSourceLabel {
+                            Text(src)
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(state.accentSwiftColor.opacity(0.26), in: Capsule())
+                        }
+                        if let q = state.activeQualityLabel {
+                            Text(q)
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(.white.opacity(0.14), in: Capsule())
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+            }
+
+            // Progress Slider + Clickable Duration / Remaining Time
+            VStack(spacing: 6) {
+                Slider(
+                    value: Binding(
+                        get: { displayedMs },
+                        set: { scrubMs = $0 }
+                    ),
+                    in: 0...Double(max(state.durationMs, 1)),
+                    onEditingChanged: { editing in
+                        isScrubbing = editing
+                        if !editing {
+                            state.seek(ms: UInt64(max(0, scrubMs)))
+                        }
+                    }
+                )
+                .disabled(state.currentTrack == nil || state.durationMs == 0)
+
+                HStack {
+                    Text(AriaFormatting.formatDuration(UInt64(max(0, displayedMs))))
+                    Spacer()
+                    Button {
+                        showRemainingTime.toggle()
+                    } label: {
+                        if showRemainingTime && state.durationMs > 0 {
+                            let cur = UInt64(max(0, displayedMs))
+                            let rem = state.durationMs > cur ? state.durationMs - cur : 0
+                            Text("-\(AriaFormatting.formatDuration(rem))")
+                        } else {
+                            Text(AriaFormatting.formatDuration(state.durationMs))
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .help("点击切换剩余时间 / 总时长")
+                }
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: 360)
+
+            // Playback Controls Row
+            HStack(spacing: 24) {
+                Button { state.cyclePlayMode() } label: {
+                    Image(systemName: state.playMode.systemImage)
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help(state.playMode.label)
+
+                Button { state.playPrev() } label: {
+                    Image(systemName: "backward.fill")
+                        .font(.title)
+                }
+                .buttonStyle(.borderless)
+                .help("上一首 (Cmd+←)")
+
+                Button { state.togglePlay() } label: {
+                    Group {
+                        if state.isLoadingStream {
+                            ProgressView()
+                                .controlSize(.regular)
+                        } else {
+                            Image(systemName: state.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                                .font(.system(size: 56))
+                        }
+                    }
+                    .frame(width: 60, height: 60)
+                }
+                .buttonStyle(.borderless)
+                .help("播放 / 暂停 (Space)")
+
+                Button { state.playNext() } label: {
+                    Image(systemName: "forward.fill")
+                        .font(.title)
+                }
+                .buttonStyle(.borderless)
+                .help("下一首 (Cmd+→)")
+
+                HStack(spacing: 14) {
+                    if let track = state.currentTrack {
+                        Button { state.toggleFavorite(track) } label: {
+                            Image(systemName: state.isFavorite(track) ? "heart.fill" : "heart")
+                                .font(.title3)
+                                .foregroundStyle(state.isFavorite(track) ? .pink : .secondary)
+                        }
+                        .buttonStyle(.borderless)
+                        .help(state.isFavorite(track) ? "取消喜欢" : "添加到我喜欢")
+
+                        Button { state.playlistPickerTrack = track } label: {
+                            Image(systemName: "plus.circle")
+                                .font(.title3)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                        .help("添加到歌单")
+                    } else {
+                        Image(systemName: "heart")
+                            .font(.title3)
+                            .foregroundStyle(.tertiary)
+                        Image(systemName: "plus.circle")
+                            .font(.title3)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+            }
+
+            // Soft Ambient Audio Spectrum Bar
+            if showSpectrum {
+                AmbientSpectrumBar(isPlaying: state.isPlaying, accentColor: state.accentSwiftColor)
+                    .frame(maxWidth: 300, maxHeight: 22)
+                    .padding(.top, 2)
+                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
+            }
+
+            Spacer(minLength: 12)
+        }
+    }
+
+    // MARK: - Ambient Background (5 Flowing Modes)
 
     @ViewBuilder
-    private var ambientBackground: some View {
-        let intensity = max(0.2, min(1.5, state.settings.npBgIntensity))
-        let coverOpacity = min(0.85, 0.48 * intensity)
-        let accentOpacity = min(0.65, 0.30 * intensity)
+    private func ambientBackground(size: CGSize) -> some View {
+        let intensity = max(0.2, min(1.8, state.settings.npBgIntensity))
+        let speed = max(0.4, min(2.5, state.settings.npBgSpeed))
+        let coverOpacity = min(0.85, 0.46 * intensity)
+        let accentOpacity = min(0.68, 0.32 * intensity)
+        let effect = normalizedBgEffect
 
         ZStack {
             Color.black
@@ -295,6 +428,7 @@ struct NowPlayingView: View {
                     if case .success(let img) = phase {
                         img.resizable()
                             .scaledToFill()
+                            .frame(width: size.width, height: size.height)
                             .blur(radius: 76)
                             .scaleEffect(1.28)
                             .opacity(coverOpacity)
@@ -303,27 +437,9 @@ struct NowPlayingView: View {
             }
 
             if state.settings.npBgFlow {
-                TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: !state.isPlaying)) { context in
-                    let t = context.date.timeIntervalSinceReferenceDate * max(0.2, state.settings.npBgSpeed)
-                    let dx1 = CGFloat(sin(t * 0.25) * 0.14)
-                    let dy1 = CGFloat(cos(t * 0.19) * 0.12)
-                    let dx2 = CGFloat(cos(t * 0.21) * 0.14)
-                    let dy2 = CGFloat(sin(t * 0.27) * 0.12)
-
-                    ZStack {
-                        RadialGradient(
-                            colors: [state.accentSwiftColor.opacity(accentOpacity), .clear],
-                            center: UnitPoint(x: 0.28 + dx1, y: 0.28 + dy1),
-                            startRadius: 20,
-                            endRadius: 520
-                        )
-                        RadialGradient(
-                            colors: [state.accentSwiftColor.opacity(accentOpacity * 0.65), .clear],
-                            center: UnitPoint(x: 0.72 + dx2, y: 0.72 + dy2),
-                            startRadius: 30,
-                            endRadius: 560
-                        )
-                    }
+                TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !state.isPlaying)) { context in
+                    let t = context.date.timeIntervalSinceReferenceDate * speed
+                    ambientFlowOverlay(effect: effect, t: t, accentOpacity: accentOpacity, size: size)
                 }
             } else {
                 LinearGradient(
@@ -335,14 +451,122 @@ struct NowPlayingView: View {
 
             Color.black.opacity(0.32)
         }
-        .ignoresSafeArea()
+    }
+
+    @ViewBuilder
+    private func ambientFlowOverlay(effect: String, t: Double, accentOpacity: Double, size: CGSize) -> some View {
+        let maxDim = max(size.width, size.height)
+        switch effect {
+        case "aurora":
+            let shift = CGFloat(sin(t * 0.22) * 0.18)
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        state.accentSwiftColor.opacity(accentOpacity * 0.9),
+                        Color.cyan.opacity(accentOpacity * 0.45),
+                        Color.purple.opacity(accentOpacity * 0.55),
+                        .clear
+                    ],
+                    startPoint: UnitPoint(x: 0.1 + shift, y: 0.0),
+                    endPoint: UnitPoint(x: 0.9 - shift, y: 0.85)
+                )
+                RadialGradient(
+                    colors: [Color.teal.opacity(accentOpacity * 0.45), .clear],
+                    center: UnitPoint(x: 0.5 - shift, y: 0.22),
+                    startRadius: 20,
+                    endRadius: maxDim * 0.55
+                )
+            }
+
+        case "vortex":
+            let angle = t * 14.0
+            ZStack {
+                AngularGradient(
+                    colors: [
+                        state.accentSwiftColor.opacity(accentOpacity * 0.85),
+                        .clear,
+                        state.accentSwiftColor.opacity(accentOpacity * 0.5),
+                        .clear,
+                        state.accentSwiftColor.opacity(accentOpacity * 0.85)
+                    ],
+                    center: .center,
+                    angle: .degrees(angle)
+                )
+                .blur(radius: 60)
+                RadialGradient(
+                    colors: [state.accentSwiftColor.opacity(accentOpacity * 0.45), .clear],
+                    center: .center,
+                    startRadius: 40,
+                    endRadius: maxDim * 0.5
+                )
+            }
+
+        case "pulse":
+            let beat = 0.5 + 0.5 * sin(t * 2.2)
+            let radius = maxDim * CGFloat(0.28 + 0.22 * beat)
+            ZStack {
+                RadialGradient(
+                    colors: [state.accentSwiftColor.opacity(accentOpacity * (0.55 + 0.45 * beat)), .clear],
+                    center: UnitPoint(x: 0.34, y: 0.5),
+                    startRadius: 16,
+                    endRadius: radius
+                )
+                RadialGradient(
+                    colors: [Color.indigo.opacity(accentOpacity * (0.4 + 0.35 * (1 - beat))), .clear],
+                    center: UnitPoint(x: 0.72, y: 0.48),
+                    startRadius: 24,
+                    endRadius: maxDim * 0.48
+                )
+            }
+
+        case "prism":
+            let drift = CGFloat(sin(t * 0.26) * 0.16)
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color.pink.opacity(accentOpacity * 0.5),
+                        state.accentSwiftColor.opacity(accentOpacity * 0.75),
+                        Color.cyan.opacity(accentOpacity * 0.45),
+                        .clear
+                    ],
+                    startPoint: UnitPoint(x: 0.0, y: 0.2 + drift),
+                    endPoint: UnitPoint(x: 1.0, y: 0.8 - drift)
+                )
+                RadialGradient(
+                    colors: [Color.white.opacity(accentOpacity * 0.18), .clear],
+                    center: UnitPoint(x: 0.5 + drift, y: 0.5 - drift),
+                    startRadius: 10,
+                    endRadius: maxDim * 0.45
+                )
+            }
+
+        default: // "fluid"
+            let dx1 = CGFloat(sin(t * 0.25) * 0.14)
+            let dy1 = CGFloat(cos(t * 0.19) * 0.12)
+            let dx2 = CGFloat(cos(t * 0.21) * 0.14)
+            let dy2 = CGFloat(sin(t * 0.27) * 0.12)
+            ZStack {
+                RadialGradient(
+                    colors: [state.accentSwiftColor.opacity(accentOpacity), .clear],
+                    center: UnitPoint(x: 0.28 + dx1, y: 0.28 + dy1),
+                    startRadius: 20,
+                    endRadius: maxDim * 0.48
+                )
+                RadialGradient(
+                    colors: [state.accentSwiftColor.opacity(accentOpacity * 0.65), .clear],
+                    center: UnitPoint(x: 0.72 + dx2, y: 0.72 + dy2),
+                    startRadius: 30,
+                    endRadius: maxDim * 0.52
+                )
+            }
+        }
     }
 
     // MARK: - Artwork
 
     @ViewBuilder
     private var artworkView: some View {
-        if state.settings.npCoverMode == "vinyl" {
+        if isVinylMode {
             TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !state.isPlaying)) { context in
                 let extra: Double = {
                     guard state.isPlaying, let start = vinylPlayStartDate else { return 0 }
@@ -360,19 +584,19 @@ struct NowPlayingView: View {
                                 endRadius: 165
                             )
                         )
-                        .frame(width: 310, height: 310)
+                        .frame(width: 304, height: 304)
                         .overlay(
                             Circle()
                                 .strokeBorder(.white.opacity(0.10), lineWidth: 1)
                         )
                         .shadow(color: .black.opacity(0.55), radius: 24, y: 12)
 
-                    CoverArtView(url: state.currentTrack?.coverUrl, size: 196, cornerRadius: 98)
+                    CoverArtView(url: state.currentTrack?.coverUrl, size: 192, cornerRadius: 96)
                 }
                 .rotationEffect(.degrees(angle))
             }
         } else {
-            CoverArtView(url: state.currentTrack?.coverUrl, size: 300, cornerRadius: 20)
+            CoverArtView(url: state.currentTrack?.coverUrl, size: 296, cornerRadius: 20)
                 .shadow(color: .black.opacity(0.45), radius: 28, y: 14)
         }
     }
@@ -411,9 +635,14 @@ struct NowPlayingView: View {
         }
     }
 
+    private var lyricScrollAnchor: UnitPoint {
+        let y = min(0.75, max(0.18, 0.44 + state.settings.lyricAnchorOffset))
+        return UnitPoint(x: 0.5, y: y)
+    }
+
     private var inactiveLyricOpacity: Double {
         let dim = max(0.0, min(1.5, state.settings.lyricDimStrength))
-        return max(0.18, 0.65 - dim * 0.28)
+        return max(0.16, 0.72 - dim * 0.34)
     }
 
     private func blurRadiusForLine(at idx: Int) -> CGFloat {
@@ -431,7 +660,7 @@ struct NowPlayingView: View {
                 Image(systemName: "text.quote")
                     .font(.system(size: 32))
                     .foregroundStyle(.secondary)
-                Text("暂无歌词")
+                Text("暂无歌词 · 纯享音乐时光")
                     .font(.title3.weight(.medium))
                     .foregroundStyle(.secondary)
             }
@@ -440,12 +669,12 @@ struct NowPlayingView: View {
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
                     LazyVStack(alignment: lyricHAlignment, spacing: state.settings.lyricLineGap) {
-                        Spacer().frame(height: 120)
+                        Spacer().frame(height: 140)
 
                         ForEach(Array(state.lyrics.enumerated()), id: \.offset) { idx, line in
                             let isActive = state.activeLyricIndex == idx
                             let blurRadius = blurRadiusForLine(at: idx)
-                            let activeScale = max(1.0, min(1.25, state.settings.lyricActiveScale))
+                            let activeScale = max(1.0, min(1.36, state.settings.lyricActiveScale))
 
                             VStack(alignment: lyricHAlignment, spacing: 5) {
                                 Text(line.text)
@@ -478,14 +707,33 @@ struct NowPlayingView: View {
                             .animation(.easeOut(duration: 0.22), value: state.activeLyricIndex)
                         }
 
-                        Spacer().frame(height: 160)
+                        Spacer().frame(height: 200)
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 24)
                 }
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: .black, location: 0.10),
+                            .init(color: .black, location: 0.88),
+                            .init(color: .clear, location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
                 .onChange(of: state.activeLyricIndex) { _, newIdx in
                     if let newIdx {
                         withAnimation(.easeInOut(duration: 0.35)) {
-                            proxy.scrollTo(newIdx, anchor: .center)
+                            proxy.scrollTo(newIdx, anchor: lyricScrollAnchor)
+                        }
+                    }
+                }
+                .onChange(of: state.settings.lyricAnchorOffset) { _, _ in
+                    if let idx = state.activeLyricIndex {
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            proxy.scrollTo(idx, anchor: lyricScrollAnchor)
                         }
                     }
                 }
@@ -493,7 +741,215 @@ struct NowPlayingView: View {
         }
     }
 
-    // MARK: - Popovers
+    // MARK: - Popovers (Parity with Windows Capsule Popovers)
+
+    private var lyricStylePopover: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("歌词排版与景深")
+                    .font(.headline)
+                Spacer()
+                Button("恢复默认") {
+                    let defaults = AppSettings()
+                    var s = state.settings
+                    s.lyricFontSize = defaults.lyricFontSize
+                    s.lyricLineGap = defaults.lyricLineGap
+                    s.lyricBlurStrength = defaults.lyricBlurStrength
+                    s.lyricAlign = defaults.lyricAlign
+                    s.lyricAnchorOffset = defaults.lyricAnchorOffset
+                    s.lyricActiveScale = defaults.lyricActiveScale
+                    s.lyricDimStrength = defaults.lyricDimStrength
+                    state.saveSettings(s)
+                }
+                .buttonStyle(.borderless)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+
+            popoverSliderRow(
+                title: "歌词字号",
+                valueText: "\(Int(state.settings.lyricFontSize)) pt",
+                value: Binding(
+                    get: { state.settings.lyricFontSize },
+                    set: { var s = state.settings; s.lyricFontSize = $0; state.saveSettings(s) }
+                ),
+                range: 18...40,
+                step: 1
+            )
+
+            popoverSliderRow(
+                title: "行间距",
+                valueText: "\(Int(state.settings.lyricLineGap)) pt",
+                value: Binding(
+                    get: { state.settings.lyricLineGap },
+                    set: { var s = state.settings; s.lyricLineGap = $0; state.saveSettings(s) }
+                ),
+                range: 8...44,
+                step: 2
+            )
+
+            popoverSliderRow(
+                title: "当前行放大",
+                valueText: state.settings.lyricActiveScale <= 1.005 ? "关闭 (1.00×)" : String(format: "%.2f×", state.settings.lyricActiveScale),
+                value: Binding(
+                    get: { state.settings.lyricActiveScale },
+                    set: { var s = state.settings; s.lyricActiveScale = $0; state.saveSettings(s) }
+                ),
+                range: 1.0...1.36,
+                step: 0.02
+            )
+
+            popoverSliderRow(
+                title: "非当前行压暗",
+                valueText: state.settings.lyricDimStrength <= 0.01 ? "关闭" : "\(Int(state.settings.lyricDimStrength * 100))%",
+                value: Binding(
+                    get: { state.settings.lyricDimStrength },
+                    set: { var s = state.settings; s.lyricDimStrength = $0; state.saveSettings(s) }
+                ),
+                range: 0.0...1.5,
+                step: 0.05
+            )
+
+            popoverSliderRow(
+                title: "远景柔焦",
+                valueText: state.settings.lyricBlurStrength <= 0.01 ? "关闭" : "\(Int(state.settings.lyricBlurStrength * 100))%",
+                value: Binding(
+                    get: { state.settings.lyricBlurStrength },
+                    set: { var s = state.settings; s.lyricBlurStrength = $0; state.saveSettings(s) }
+                ),
+                range: 0.0...1.5,
+                step: 0.05
+            )
+
+            popoverSliderRow(
+                title: "当前行高度",
+                valueText: {
+                    let off = state.settings.lyricAnchorOffset
+                    if abs(off) < 0.005 { return "封面中心" }
+                    return off < 0 ? "偏高 -\(Int(abs(off) * 100))%" : "偏低 +\(Int(off * 100))%"
+                }(),
+                value: Binding(
+                    get: { state.settings.lyricAnchorOffset },
+                    set: { var s = state.settings; s.lyricAnchorOffset = $0; state.saveSettings(s) }
+                ),
+                range: -0.20...0.30,
+                step: 0.02
+            )
+
+            Divider()
+
+            HStack {
+                Text("对齐方式")
+                    .font(.subheadline)
+                Spacer()
+                Picker("", selection: Binding(
+                    get: { state.settings.lyricAlign },
+                    set: { var s = state.settings; s.lyricAlign = $0; state.saveSettings(s) }
+                )) {
+                    Text("左对齐").tag("left")
+                    Text("居中").tag("center")
+                    Text("右对齐").tag("right")
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 168)
+            }
+
+            Toggle("显示双语翻译", isOn: Binding(
+                get: { state.settings.showTranslation },
+                set: { var s = state.settings; s.showTranslation = $0; state.saveSettings(s) }
+            ))
+            .font(.subheadline)
+        }
+        .padding(16)
+        .frame(width: 300)
+    }
+
+    private var bgEffectPopover: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("流动背景动效")
+                    .font(.headline)
+                Spacer()
+                Button("默认流光") {
+                    let defaults = AppSettings()
+                    var s = state.settings
+                    s.npBgFlow = true
+                    s.npBgEffect = defaults.npBgEffect
+                    s.npBgIntensity = defaults.npBgIntensity
+                    s.npBgSpeed = defaults.npBgSpeed
+                    state.saveSettings(s)
+                }
+                .buttonStyle(.borderless)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+
+            Toggle("流动模式（随播放持续流动）", isOn: Binding(
+                get: { state.settings.npBgFlow },
+                set: { var s = state.settings; s.npBgFlow = $0; state.saveSettings(s) }
+            ))
+            .font(.subheadline)
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                ForEach(bgEffectOptions) { opt in
+                    let isSelected = state.settings.npBgFlow && normalizedBgEffect == opt.id
+                    Button {
+                        var s = state.settings
+                        s.npBgFlow = true
+                        s.npBgEffect = opt.id
+                        state.saveSettings(s)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(opt.name)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(isSelected ? state.accentSwiftColor : .primary)
+                            Text(opt.desc)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isSelected ? state.accentSwiftColor.opacity(0.18) : Color.primary.opacity(0.06))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(isSelected ? state.accentSwiftColor.opacity(0.55) : Color.primary.opacity(0.08), lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            popoverSliderRow(
+                title: "动效强度",
+                valueText: "\(Int(state.settings.npBgIntensity * 100))%",
+                value: Binding(
+                    get: { state.settings.npBgIntensity },
+                    set: { var s = state.settings; s.npBgIntensity = $0; state.saveSettings(s) }
+                ),
+                range: 0.2...1.8,
+                step: 0.05
+            )
+
+            popoverSliderRow(
+                title: "流动速度",
+                valueText: String(format: "%.1f×", state.settings.npBgSpeed),
+                value: Binding(
+                    get: { state.settings.npBgSpeed },
+                    set: { var s = state.settings; s.npBgSpeed = $0; state.saveSettings(s) }
+                ),
+                range: 0.4...2.5,
+                step: 0.1
+            )
+        }
+        .padding(16)
+        .frame(width: 310)
+    }
 
     private var volumePopover: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -527,133 +983,76 @@ struct NowPlayingView: View {
         .frame(width: 240)
     }
 
-    private var appearancePopover: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("歌词与视觉设置")
-                .font(.headline)
-
-            Picker("封面样式", selection: Binding(
-                get: { state.settings.npCoverMode },
-                set: { var s = state.settings; s.npCoverMode = $0; state.saveSettings(s) }
-            )) {
-                Text("方形封面").tag("square")
-                Text("黑胶唱片").tag("vinyl")
+    private func popoverSliderRow(
+        title: String,
+        valueText: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        step: Double
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(title)
+                    .font(.subheadline)
+                Spacer()
+                Text(valueText)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
-            .pickerStyle(.segmented)
-
-            Picker("歌词对齐", selection: Binding(
-                get: { state.settings.lyricAlign },
-                set: { var s = state.settings; s.lyricAlign = $0; state.saveSettings(s) }
-            )) {
-                Text("左对齐").tag("left")
-                Text("居中").tag("center")
-                Text("右对齐").tag("right")
-            }
-            .pickerStyle(.segmented)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("歌词字号")
-                    Spacer()
-                    Text("\(Int(state.settings.lyricFontSize)) pt")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                Slider(
-                    value: Binding(
-                        get: { state.settings.lyricFontSize },
-                        set: { var s = state.settings; s.lyricFontSize = $0; state.saveSettings(s) }
-                    ),
-                    in: 18...38,
-                    step: 1
-                )
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("歌词行距")
-                    Spacer()
-                    Text("\(Int(state.settings.lyricLineGap)) pt")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                Slider(
-                    value: Binding(
-                        get: { state.settings.lyricLineGap },
-                        set: { var s = state.settings; s.lyricLineGap = $0; state.saveSettings(s) }
-                    ),
-                    in: 10...40,
-                    step: 2
-                )
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("当前行缩放")
-                    Spacer()
-                    Text(String(format: "%.2fx", state.settings.lyricActiveScale))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                Slider(
-                    value: Binding(
-                        get: { state.settings.lyricActiveScale },
-                        set: { var s = state.settings; s.lyricActiveScale = $0; state.saveSettings(s) }
-                    ),
-                    in: 1.0...1.20,
-                    step: 0.02
-                )
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("失焦模糊")
-                    Spacer()
-                    Text(String(format: "%.2f", state.settings.lyricBlurStrength))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                Slider(
-                    value: Binding(
-                        get: { state.settings.lyricBlurStrength },
-                        set: { var s = state.settings; s.lyricBlurStrength = $0; state.saveSettings(s) }
-                    ),
-                    in: 0.0...1.5,
-                    step: 0.05
-                )
-            }
-
-            Divider()
-
-            Toggle("显示翻译歌词", isOn: Binding(
-                get: { state.settings.showTranslation },
-                set: { var s = state.settings; s.showTranslation = $0; state.saveSettings(s) }
-            ))
-
-            Toggle("动态流光背景", isOn: Binding(
-                get: { state.settings.npBgFlow },
-                set: { var s = state.settings; s.npBgFlow = $0; state.saveSettings(s) }
-            ))
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("背景氛围强度")
-                    Spacer()
-                    Text("\(Int(state.settings.npBgIntensity * 100))%")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                Slider(
-                    value: Binding(
-                        get: { state.settings.npBgIntensity },
-                        set: { var s = state.settings; s.npBgIntensity = $0; state.saveSettings(s) }
-                    ),
-                    in: 0.3...1.5,
-                    step: 0.05
-                )
-            }
+            Slider(value: value, in: range, step: step)
+                .controlSize(.small)
         }
-        .padding(16)
-        .frame(width: 290)
+    }
+}
+
+// MARK: - Native SwiftUI Transparent Toolbar Background
+
+private struct ImmersiveToolbarBackgroundModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        } else {
+            content.toolbarBackground(.hidden, for: .windowToolbar)
+        }
+    }
+}
+
+// MARK: - Soft Ambient Spectrum Bar
+
+private struct AmbientSpectrumBar: View {
+    let isPlaying: Bool
+    let accentColor: Color
+    private let barCount = 24
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !isPlaying)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            HStack(alignment: .center, spacing: 4) {
+                ForEach(0..<barCount, id: \.self) { i in
+                    let norm = barLevel(index: i, time: t)
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [.white.opacity(0.85), accentColor.opacity(0.75)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .frame(width: 3.5, height: max(3, norm * 20))
+                        .opacity(isPlaying ? 0.78 : 0.28)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func barLevel(index: Int, time: Double) -> CGFloat {
+        guard isPlaying else { return 0.16 }
+        let centerDist = abs(Double(index) - Double(barCount - 1) / 2.0) / (Double(barCount) / 2.0)
+        let envelope = max(0.22, 1.0 - centerDist * 0.68)
+        let wave1 = sin(time * 4.2 + Double(index) * 0.65)
+        let wave2 = cos(time * 6.7 - Double(index) * 0.92)
+        let combined = 0.5 + 0.3 * wave1 + 0.2 * wave2
+        return CGFloat(max(0.14, min(1.0, combined * envelope)))
     }
 }

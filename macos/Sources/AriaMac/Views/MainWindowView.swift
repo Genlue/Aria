@@ -2,49 +2,55 @@ import SwiftUI
 
 struct MainWindowView: View {
     @Environment(AriaAppState.self) private var state
+    @State private var editingSidebarPlaylist: UserPlaylist? = nil
+    @State private var deletingSidebarPlaylist: UserPlaylist? = nil
+
+    private enum SidebarSelection: Hashable {
+        case page(AppSidebarPage)
+        case playlist(String)
+    }
 
     var body: some View {
         @Bindable var bindable = state
 
         ZStack {
-            NavigationSplitView {
-                sidebar
-            } detail: {
-                VStack(spacing: 0) {
-                    detailContent
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    PlayerBarView()
-                }
-                .navigationTitle(state.selectedPage.title)
-                .toolbar {
-                    ToolbarItemGroup(placement: .navigation) {
-                        Button {
-                            state.goBack()
-                        } label: {
-                            Image(systemName: "chevron.left")
-                        }
-                        .disabled(!state.canGoBack)
-                        .help("后退")
-
-                        Button {
-                            state.goForward()
-                        } label: {
-                            Image(systemName: "chevron.right")
-                        }
-                        .disabled(!state.canGoForward)
-                        .help("前进")
-                    }
-                }
-            }
-            .searchable(text: $bindable.searchQuery, placement: .toolbar, prompt: "搜索歌曲、歌手或专辑")
-            .onSubmit(of: .search) {
-                state.performSearch()
-            }
-
             if state.nowPlayingOpen {
                 NowPlayingView()
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .zIndex(10)
+                    .transition(.opacity)
+            } else {
+                NavigationSplitView {
+                    sidebar
+                } detail: {
+                    VStack(spacing: 0) {
+                        detailContent
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        PlayerBarView()
+                    }
+                    .navigationTitle(state.selectedPage.title)
+                    .toolbar {
+                        ToolbarItemGroup(placement: .navigation) {
+                            Button {
+                                state.goBack()
+                            } label: {
+                                Image(systemName: "chevron.left")
+                            }
+                            .disabled(!state.canGoBack)
+                            .help("后退")
+
+                            Button {
+                                state.goForward()
+                            } label: {
+                                Image(systemName: "chevron.right")
+                            }
+                            .disabled(!state.canGoForward)
+                            .help("前进")
+                        }
+                    }
+                }
+                .searchable(text: $bindable.searchQuery, placement: .toolbar, prompt: "搜索歌曲、歌手或专辑")
+                .onSubmit(of: .search) {
+                    state.performSearch()
+                }
             }
 
             if let toast = state.toastMessage {
@@ -77,111 +83,173 @@ struct MainWindowView: View {
             FallbackPickerSheet(track: track)
                 .environment(state)
         }
+        .sheet(item: $editingSidebarPlaylist) { pl in
+            EditPlaylistSheet(playlist: pl)
+                .environment(state)
+        }
+        .alert("删除歌单？", isPresented: Binding(
+            get: { deletingSidebarPlaylist != nil },
+            set: { if !$0 { deletingSidebarPlaylist = nil } }
+        )) {
+            Button("删除", role: .destructive) {
+                if let pl = deletingSidebarPlaylist {
+                    state.deletePlaylist(id: pl.id)
+                }
+                deletingSidebarPlaylist = nil
+            }
+            Button("取消", role: .cancel) { deletingSidebarPlaylist = nil }
+        } message: {
+            Text("确定要永久删除歌单「\(deletingSidebarPlaylist?.name ?? "")」吗？此操作不可撤销。")
+        }
     }
 
     private var quickPlaylists: [UserPlaylist] {
-        Array(state.playlists.sorted { $0.pinned && !$1.pinned }.prefix(8))
+        state.playlists.filter(\.pinned)
+    }
+
+    private var sidebarSelection: Binding<SidebarSelection?> {
+        Binding(
+            get: {
+                if state.selectedPage == .playlists,
+                   let pid = state.selectedPlaylistId,
+                   quickPlaylists.contains(where: { $0.id == pid }) {
+                    return .playlist(pid)
+                }
+                return .page(state.selectedPage)
+            },
+            set: { newValue in
+                guard let newValue else { return }
+                switch newValue {
+                case .page(let page):
+                    if page == .playlists {
+                        state.selectedPlaylistId = nil
+                    }
+                    state.navigateTo(page)
+                case .playlist(let id):
+                    state.navigateTo(.playlists, playlistId: id)
+                }
+            }
+        )
     }
 
     private var sidebar: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                sidebarSection("音乐") {
-                    sidebarRow(.discover)
-                    sidebarRow(.search)
-                }
-                sidebarSection("我的音乐库") {
-                    sidebarRow(.favorites)
-                    sidebarRow(.playlists)
-                    sidebarRow(.stats)
-                    sidebarRow(.local)
-                }
-                if !quickPlaylists.isEmpty {
-                    sidebarSection("快捷歌单") {
-                        ForEach(quickPlaylists) { pl in
-                            let isActive = state.selectedPage == .playlists && state.selectedPlaylistId == pl.id
-                            SidebarNavItem(
-                                title: pl.name,
-                                systemImage: pl.pinned ? "pin.fill" : "music.note.list",
-                                badge: "\(pl.tracks.count)",
-                                isSelected: isActive,
-                                accentColor: state.accentSwiftColor
-                            ) {
-                                state.navigateTo(.playlists, playlistId: pl.id)
+        List(selection: sidebarSelection) {
+            Section("音乐") {
+                sidebarRow(.discover)
+                sidebarRow(.search)
+            }
+            Section("我的音乐库") {
+                sidebarRow(.favorites)
+                sidebarRow(.playlists)
+                sidebarRow(.stats)
+                sidebarRow(.local)
+            }
+            if !quickPlaylists.isEmpty {
+                Section("快捷歌单") {
+                    ForEach(quickPlaylists) { pl in
+                        HStack(spacing: 6) {
+                            Label {
+                                Text(pl.name)
+                                    .lineLimit(1)
+                            } icon: {
+                                Image(systemName: "pin.fill")
+                                    .foregroundStyle(state.accentSwiftColor)
+                            }
+                            Spacer(minLength: 4)
+                            Text("\(pl.tracks.count)")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        .tag(SidebarSelection.playlist(pl.id))
+                        .contextMenu {
+                            Button("播放全部") {
+                                state.playTracks(pl.tracks, startAt: 0)
+                            }
+                            .disabled(pl.tracks.isEmpty)
+                            Button("移出快捷歌单") {
+                                state.updatePlaylist(id: pl.id, pinned: false)
+                            }
+                            Button("编辑歌单信息…") {
+                                editingSidebarPlaylist = pl
+                            }
+                            Button("复制歌单") {
+                                state.duplicatePlaylist(id: pl.id)
+                            }
+                            Divider()
+                            Button("删除歌单", role: .destructive) {
+                                deletingSidebarPlaylist = pl
                             }
                         }
                     }
                 }
-                sidebarSection("系统") {
-                    sidebarRow(.sources)
-                    sidebarRow(.settings)
-                }
+                .collapsible(false)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 12)
+            Section("系统") {
+                sidebarRow(.sources)
+                sidebarRow(.settings)
+            }
         }
-        .background(
-            state.settings.navBgStyle == "accent"
-                ? state.accentSwiftColor.opacity(0.06)
-                : Color.clear
-        )
+        .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom) {
             if let info = state.updateInfo, info.hasUpdate {
-                Button {
-                    state.navigateTo(.settings)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.down.circle.fill")
-                            .foregroundStyle(state.accentSwiftColor)
-                        Text("有新版本 v\(info.latestVersion)")
-                            .font(.caption.weight(.medium))
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Image(systemName: "chevron.right")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(
-                        state.accentSwiftColor.opacity(0.12),
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(state.accentSwiftColor.opacity(0.24), lineWidth: 1)
-                    )
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                sidebarUpdateBanner(info: info)
             }
         }
         .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 260)
     }
 
-    private func sidebarSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 10)
-                .padding(.bottom, 4)
-            content()
+    @ViewBuilder
+    private func sidebarUpdateBanner(info: UpdateInfo) -> some View {
+        let content = HStack(spacing: 6) {
+            Image(systemName: "arrow.down.circle.fill")
+                .foregroundStyle(state.accentSwiftColor)
+            Text("有新版本 v\(info.latestVersion)")
+                .font(.caption.weight(.medium))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.right")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+
+        Button {
+            state.navigateTo(.settings)
+        } label: {
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                content.glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            } else {
+                content
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                    )
+            }
+            #else
+            content
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                )
+            #endif
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
     }
 
     private func sidebarRow(_ page: AppSidebarPage) -> some View {
-        let isSelected = state.selectedPage == page && (page != .playlists || state.selectedPlaylistId == nil || !quickPlaylists.contains(where: { $0.id == state.selectedPlaylistId }))
-        return SidebarNavItem(
-            title: page.title,
-            systemImage: page.systemImage,
-            badge: nil,
-            isSelected: isSelected,
-            accentColor: state.accentSwiftColor
-        ) {
-            state.navigateTo(page)
+        Label {
+            Text(page.title)
+        } icon: {
+            Image(systemName: page.systemImage)
+                .foregroundStyle(state.accentSwiftColor)
         }
+        .tag(SidebarSelection.page(page))
     }
 
     @ViewBuilder
@@ -374,8 +442,22 @@ struct PlayerBarView: View {
                 }
                 .fixedSize(horizontal: true, vertical: false)
 
-                // Right Zone: Volume + Queue
+                // Right Zone: EQ + Volume + Queue
                 HStack(spacing: 8) {
+                    Button {
+                        state.eqPopoverOpen.toggle()
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.callout)
+                            .foregroundStyle((state.eqPopoverOpen || state.eqPreset != "flat") ? state.accentSwiftColor : .secondary)
+                            .frame(width: 18)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("调音器 / 均衡器")
+                    .popover(isPresented: Binding(get: { state.eqPopoverOpen }, set: { state.eqPopoverOpen = $0 })) {
+                        EqPopoverView().environment(state)
+                    }
+
                     Button { state.toggleMute() } label: {
                         Image(systemName: state.isMuted || state.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
                             .font(.callout)
@@ -633,50 +715,221 @@ struct TrackRowView: View {
     }
 }
 
-private struct SidebarNavItem: View {
-    let title: String
-    let systemImage: String
-    let badge: String?
-    let isSelected: Bool
-    let accentColor: Color
-    let action: () -> Void
+// MARK: - 10-Band Equalizer Popover (调音器)
 
-    @State private var isHovering = false
+struct EqPopoverView: View {
+    @Environment(AriaAppState.self) private var state
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 9) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(isSelected ? .white : accentColor)
-                    .frame(width: 18)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("10 段均衡器")
+                        .font(.headline)
+                    Text("调节各频段增益 (-12dB 至 +12dB)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("重置归零") {
+                    state.applyEqPreset("flat")
+                }
+                .buttonStyle(.borderless)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
 
-                Text(title)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? .white : .primary)
-                    .lineLimit(1)
+            HStack(spacing: 8) {
+                Text("预设")
+                    .font(.subheadline)
+                Picker("", selection: Binding(
+                    get: { state.eqPreset },
+                    set: { state.applyEqPreset($0) }
+                )) {
+                    ForEach(AriaAppState.eqPresets, id: \.id) { preset in
+                        Text(preset.label).tag(preset.id)
+                    }
+                    if state.eqPreset == "custom" {
+                        Text("自定义 (Custom)").tag("custom")
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 180)
+                Spacer()
+            }
 
-                Spacer(minLength: 4)
+            HStack(spacing: 6) {
+                ForEach(0..<10, id: \.self) { idx in
+                    let val = idx < state.eqBands.count ? state.eqBands[idx] : 0.0
+                    VStack(spacing: 8) {
+                        Text(val > 0 ? "+\(Int(val))" : "\(Int(val))")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(abs(val) > 0.1 ? state.accentSwiftColor : .secondary)
+                            .frame(width: 34)
 
-                if let badge {
-                    Text(badge)
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
+                        VerticalEqSlider(
+                            value: Binding(
+                                get: { idx < state.eqBands.count ? state.eqBands[idx] : 0.0 },
+                                set: { state.setEqBand(index: idx, db: $0) }
+                            ),
+                            range: -12...12,
+                            step: 1,
+                            accentColor: state.accentSwiftColor
+                        )
+                        .frame(width: 28, height: 132)
+
+                        Text(AriaAppState.eqFrequencies[idx])
+                            .font(.system(size: 10).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6.5)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? AnyShapeStyle(accentColor)
-                            : (isHovering ? AnyShapeStyle(Color.primary.opacity(0.06)) : AnyShapeStyle(Color.clear))
-                    )
-            )
-            .contentShape(Rectangle())
+            .padding(.vertical, 6)
         }
-        .buttonStyle(.plain)
-        .onHover { isHovering = $0 }
+        .padding(16)
+        .frame(width: 470)
+    }
+}
+
+private struct VerticalEqSlider: View {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+    let accentColor: Color
+
+    private let trackWidth: CGFloat = 5
+    private let thumbSize: CGFloat = 14
+
+    var body: some View {
+        GeometryReader { geo in
+            let h = max(1, geo.size.height - thumbSize)
+            let span = max(0.001, range.upperBound - range.lowerBound)
+            let normalized = (value - range.lowerBound) / span
+            let thumbY = thumbSize / 2 + (1 - normalized) * h
+            let zeroNormalized = (0.0 - range.lowerBound) / span
+            let zeroY = thumbSize / 2 + (1 - zeroNormalized) * h
+            let fillTop = min(thumbY, zeroY)
+            let fillHeight = max(2, abs(thumbY - zeroY))
+
+            ZStack {
+                Capsule()
+                    .fill(Color.primary.opacity(0.16))
+                    .frame(width: trackWidth, height: geo.size.height - thumbSize)
+
+                Capsule()
+                    .fill(Color.primary.opacity(0.32))
+                    .frame(width: 11, height: 1.5)
+                    .position(x: geo.size.width / 2, y: zeroY)
+
+                if abs(value) > 0.01 {
+                    Capsule()
+                        .fill(accentColor)
+                        .frame(width: trackWidth, height: fillHeight)
+                        .position(x: geo.size.width / 2, y: fillTop + fillHeight / 2)
+                }
+
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: thumbSize, height: thumbSize)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(abs(value) > 0.01 ? accentColor : Color.primary.opacity(0.25), lineWidth: 1.5)
+                    )
+                    .shadow(color: .black.opacity(0.28), radius: 3, y: 1)
+                    .position(x: geo.size.width / 2, y: thumbY)
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { gesture in
+                        let clampedY = min(max(gesture.location.y, thumbSize / 2), geo.size.height - thumbSize / 2)
+                        let ratio = 1.0 - (clampedY - thumbSize / 2) / h
+                        let raw = range.lowerBound + ratio * span
+                        let stepped = (raw / step).rounded() * step
+                        let finalVal = min(max(stepped, range.lowerBound), range.upperBound)
+                        if finalVal != value {
+                            value = finalVal
+                        }
+                    }
+            )
+        }
+    }
+}
+
+// MARK: - Quick Playlist Picker Popover (从已有自建歌单中选择加入快捷歌单)
+
+private struct QuickPlaylistPickerPopover: View {
+    @Environment(AriaAppState.self) private var state
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("管理快捷歌单")
+                    .font(.headline)
+                Spacer()
+                Text("已选 \(state.playlists.filter(\.pinned).count) 个")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+
+            if state.playlists.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "music.note.list")
+                        .font(.title2)
+                        .foregroundStyle(.secondary)
+                    Text("暂无自建歌单")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Button("前往自建歌单") {
+                        state.navigateTo(.playlists)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+                .frame(maxWidth: .infinity, minHeight: 140)
+                .padding(.bottom, 12)
+            } else {
+                ScrollView {
+                    VStack(spacing: 4) {
+                        ForEach(state.playlists) { pl in
+                            Button {
+                                state.updatePlaylist(id: pl.id, pinned: !pl.pinned)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: pl.pinned ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(pl.pinned ? state.accentSwiftColor : .secondary)
+                                    CoverArtView(url: pl.effectiveCoverUrl, size: 28, cornerRadius: 5)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(pl.name)
+                                            .font(.subheadline.weight(pl.pinned ? .semibold : .regular))
+                                            .lineLimit(1)
+                                        Text("\(pl.tracks.count) 首")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(pl.pinned ? state.accentSwiftColor.opacity(0.10) : Color.clear)
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 12)
+                }
+                .frame(maxHeight: 280)
+            }
+        }
+        .frame(width: 280)
     }
 }

@@ -6,15 +6,19 @@ cd "$ROOT_DIR"
 
 APP_NAME="Aria"
 BUNDLE_ID="com.aria.music"
-VERSION="${1:-1.4.1}"
+VERSION="${1:-1.4.2}"
 DIST_DIR="$ROOT_DIR/dist"
 APP_DIR="$DIST_DIR/${APP_NAME}.app"
 DMG_PATH="$DIST_DIR/${APP_NAME}-${VERSION}-macOS.dmg"
 
 BUILD_ARGS=(-c release)
+SDK_VERSION="26.5"
 if [[ "$(xcode-select -p 2>/dev/null || true)" == "/Library/Developer/CommandLineTools" ]] && [[ -d "/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk" ]]; then
   export SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk"
   BUILD_ARGS+=(--build-system native)
+  # Ensure LC_BUILD_VERSION stamps SDK 26.5 instead of falling back to minos 14.0,
+  # so macOS 26/27 enables native Liquid Glass sidebar, toolbar capsules, and traffic lights.
+  BUILD_ARGS+=(-Xlinker -platform_version -Xlinker macos -Xlinker 14.0 -Xlinker "${SDK_VERSION}")
 fi
 
 echo "Building AriaMac (release)..."
@@ -30,6 +34,13 @@ rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/AriaMac"
 chmod +x "$APP_DIR/Contents/MacOS/AriaMac"
+
+# Force-stamp macOS 26.5 SDK version before codesign so macOS 26/27 enables
+# native Liquid Glass sidebar, toolbar capsules, and modern traffic lights.
+if command -v vtool >/dev/null 2>&1; then
+  vtool -set-build-version macos 14.0 "${SDK_VERSION}" -replace -output "$APP_DIR/Contents/MacOS/AriaMac" "$APP_DIR/Contents/MacOS/AriaMac"
+fi
+otool -l "$APP_DIR/Contents/MacOS/AriaMac" | grep -A 5 LC_BUILD_VERSION || true
 
 ICON_PNG="$ROOT_DIR/Resources/AppIcon.png"
 if [[ -f "$ICON_PNG" ]]; then

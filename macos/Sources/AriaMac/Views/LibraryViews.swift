@@ -379,7 +379,7 @@ struct PlaylistsView: View {
                             .contextMenu {
                                 Button("播放全部") { state.playTracks(pl.tracks, startAt: 0) }
                                     .disabled(pl.tracks.isEmpty)
-                                Button(pl.pinned ? "取消置顶" : "置顶歌单") {
+                                Button(pl.pinned ? "从快捷歌单移除" : "添加到快捷歌单") {
                                     state.updatePlaylist(id: pl.id, pinned: !pl.pinned)
                                 }
                                 Button("重命名 / 编辑…") { editingPlaylist = pl }
@@ -467,7 +467,7 @@ struct PlaylistsView: View {
 
                     Menu {
                         Button("编辑歌单详情…") { editingPlaylist = pl }
-                        Button(pl.pinned ? "取消置顶" : "置顶歌单") {
+                        Button(pl.pinned ? "从快捷歌单移除" : "添加到快捷歌单") {
                             state.updatePlaylist(id: pl.id, pinned: !pl.pinned)
                         }
                         Button("复制歌单") { state.duplicatePlaylist(id: pl.id) }
@@ -691,7 +691,7 @@ private struct PlaylistSidebarCard: View {
     }
 }
 
-private struct EditPlaylistSheet: View {
+struct EditPlaylistSheet: View {
     @Environment(AriaAppState.self) private var state
     @Environment(\.dismiss) private var dismiss
     let playlist: UserPlaylist
@@ -785,7 +785,7 @@ private struct EditPlaylistSheet: View {
                 }
             }
 
-            Toggle("置顶此歌单", isOn: $pinned)
+            Toggle("加入侧边栏快捷歌单（置顶）", isOn: $pinned)
 
             HStack {
                 Spacer()
