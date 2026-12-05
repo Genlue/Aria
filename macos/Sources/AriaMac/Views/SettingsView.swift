@@ -273,10 +273,7 @@ struct SettingsView: View {
 
                 Toggle("播放页流体背景", isOn: settingBinding(\.npBgFlow))
 
-                Picker("背景动效", selection: Binding(
-                    get: { state.settings.npBgEffect },
-                    set: settingBinding(\.npBgEffect).wrappedValue
-                )) {
+                Picker("背景动效", selection: settingBinding(\.npBgEffect)) {
                     Text("流体").tag("fluid")
                     Text("极光").tag("aurora")
                     Text("旋涡").tag("vortex")
@@ -795,9 +792,6 @@ struct SettingsView: View {
                 var updated = state.settings
                 updated[keyPath: keyPath] = newValue
                 state.saveSettings(updated)
-                if keyPath == \.defaultSource {
-                    state.searchSource = newValue
-                }
                 if keyPath == \.cacheMaxMb || keyPath == \.cacheEnabled || keyPath == \.libraryDownloadCacheEnabled {
                     refreshCacheStats()
                 }
