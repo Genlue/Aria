@@ -1,12 +1,17 @@
 package com.aria.music.ui.screens
 
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -68,13 +73,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -115,6 +124,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.aria_uniffi.FfiAppSettings
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Downsamples and applies a fast 2-pass box blur on CPU once per cover change so the ambient
@@ -165,6 +177,267 @@ private fun fastBlurBitmap(src: Bitmap, radius: Int = 10): Bitmap {
     val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     out.setPixels(pixels, 0, w, 0, 0, w, h)
     return out
+}
+
+@Composable
+private fun AmbientCoverBackground(
+    blurredCover: Bitmap?,
+    effect: String,
+    flowing: Boolean,
+    intensity: Float,
+    speed: Float,
+    accent: Color
+) {
+    val animatedIntensity by animateFloatAsState(
+        targetValue = intensity,
+        animationSpec = tween(durationMillis = 250),
+        label = "ambient_intensity"
+    )
+    val transition = if (flowing) {
+        rememberInfiniteTransition(label = "ambient_flow")
+    } else {
+        null
+    }
+    val phase = transition?.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = (24_000 / speed).toInt().coerceIn(4_000, 60_000),
+                easing = LinearEasing
+            )
+        ),
+        label = "ambient_phase"
+    )
+    val normalizedEffect = remember(effect) { effect.trim().lowercase() }
+
+    Crossfade(
+        targetState = blurredCover,
+        animationSpec = tween(durationMillis = 500),
+        label = "cover_blur_bg"
+    ) { bmp ->
+        Box(Modifier.fillMaxSize()) {
+            if (bmp != null) {
+                val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
+                Image(
+                    bitmap = imageBitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    filterQuality = FilterQuality.High,
+                    alpha = (0.72f * animatedIntensity).coerceIn(0.14f, 0.85f),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        // Read the animation only inside the layer lambda so frames do not recompose the UI.
+                        .graphicsLayer {
+                            val motion = if (flowing && phase != null) animatedIntensity * phase.value else 0f
+                            val scale = 1.14f + 0.045f * animatedIntensity + 0.025f * sin(motion)
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = 22f * animatedIntensity * sin(motion * 0.8f)
+                            translationY = 16f * animatedIntensity * cos(motion * 0.65f)
+                        }
+                )
+            }
+
+            // All effect layers share one canvas to keep GPU work bounded during playback.
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val motion = if (flowing && phase != null) phase.value else 0f
+                drawAmbientEffect(normalizedEffect, motion, animatedIntensity, accent)
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawAmbientEffect(
+    effect: String,
+    phase: Float,
+    intensity: Float,
+    accent: Color
+) {
+    val maxDim = size.maxDimension
+    val alpha = 0.34f * intensity
+    val cyan = Color(0xFF43D9F5)
+    val violet = Color(0xFF9C6BFF)
+    val pink = Color(0xFFFF70B7)
+
+    when (effect) {
+        "aurora" -> {
+            val shift = 0.16f * intensity * sin(phase)
+            drawRect(
+                brush = Brush.linearGradient(
+                    0.0f to accent.copy(alpha = alpha * 0.95f),
+                    0.38f to cyan.copy(alpha = alpha * 0.55f),
+                    0.72f to violet.copy(alpha = alpha * 0.60f),
+                    1.0f to Color.Transparent,
+                    start = Offset(
+                        size.width * (0.05f + shift),
+                        0f
+                    ),
+                    end = Offset(
+                        size.width * (0.95f - shift),
+                        size.height
+                    )
+                )
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0.0f to cyan.copy(alpha = alpha * 0.48f),
+                    0.55f to accent.copy(alpha = alpha * 0.18f),
+                    1.0f to Color.Transparent,
+                    center = Offset(
+                        size.width * (0.42f - shift),
+                        size.height * (0.24f + 0.05f * cos(phase))
+                    ),
+                    radius = maxDim * 0.48f
+                ),
+                radius = maxDim * 0.48f,
+                center = Offset(
+                    size.width * (0.42f - shift),
+                    size.height * (0.24f + 0.05f * cos(phase))
+                )
+            )
+        }
+
+        "vortex" -> {
+            val center = Offset(size.width * 0.5f, size.height * 0.46f)
+            val radius = maxDim * (0.58f + 0.025f * intensity * sin(phase))
+            drawContext.canvas.save()
+            drawContext.canvas.translate(center.x, center.y)
+            drawContext.canvas.rotate(phase * 180f / PI.toFloat())
+            drawContext.canvas.translate(-center.x, -center.y)
+            drawCircle(
+                brush = Brush.sweepGradient(
+                    0.0f to accent.copy(alpha = alpha * 0.90f),
+                    0.18f to Color.Transparent,
+                    0.42f to cyan.copy(alpha = alpha * 0.65f),
+                    0.60f to Color.Transparent,
+                    0.82f to violet.copy(alpha = alpha * 0.70f),
+                    1.0f to accent.copy(alpha = alpha * 0.90f),
+                    center = center
+                ),
+                radius = radius,
+                center = center
+            )
+            drawCircle(
+                brush = Brush.sweepGradient(
+                    0.0f to Color.Transparent,
+                    0.32f to accent.copy(alpha = alpha * 0.50f),
+                    0.46f to Color.Transparent,
+                    0.76f to cyan.copy(alpha = alpha * 0.40f),
+                    1.0f to Color.Transparent,
+                    center = center
+                ),
+                radius = radius * 0.62f,
+                center = center,
+                style = Stroke(width = 42f * intensity)
+            )
+            drawContext.canvas.restore()
+        }
+
+        "pulse" -> {
+            val beat = 0.5f + 0.5f * sin(phase * 2f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0.0f to accent.copy(alpha = alpha * (0.65f + 0.35f * beat)),
+                    0.48f to accent.copy(alpha = alpha * 0.32f),
+                    1.0f to Color.Transparent,
+                    center = Offset(size.width * 0.32f, size.height * 0.42f),
+                    radius = maxDim * (0.38f + 0.13f * intensity * beat)
+                ),
+                radius = maxDim * (0.38f + 0.13f * intensity * beat),
+                center = Offset(size.width * 0.32f, size.height * 0.42f)
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0.0f to violet.copy(alpha = alpha * (0.72f - 0.32f * beat)),
+                    1.0f to Color.Transparent,
+                    center = Offset(size.width * 0.74f, size.height * 0.58f),
+                    radius = maxDim * (0.46f - 0.08f * intensity * beat)
+                ),
+                radius = maxDim * (0.46f - 0.08f * intensity * beat),
+                center = Offset(size.width * 0.74f, size.height * 0.58f)
+            )
+        }
+
+        "prism" -> {
+            val drift = 0.18f * intensity * sin(phase)
+            listOf(
+                pink to 0.0f,
+                accent to 0.09f,
+                cyan to -0.09f
+            ).forEach { (color, offset) ->
+                drawRect(
+                    brush = Brush.linearGradient(
+                        0.0f to color.copy(alpha = alpha * 0.34f),
+                        0.48f to color.copy(alpha = alpha * 0.62f),
+                        1.0f to Color.Transparent,
+                        start = Offset(
+                            size.width * (drift + offset),
+                            size.height * (0.16f - drift)
+                        ),
+                        end = Offset(
+                            size.width * (0.88f + drift + offset),
+                            size.height * (0.84f - drift)
+                        )
+                    )
+                )
+            }
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0.0f to Color.White.copy(alpha = alpha * (0.24f + 0.12f * sin(phase * 1.5f))),
+                    1.0f to Color.Transparent,
+                    center = Offset(
+                        size.width * (0.55f + drift),
+                        size.height * (0.40f - drift)
+                    ),
+                    radius = maxDim * 0.40f
+                ),
+                radius = maxDim * 0.40f,
+                center = Offset(
+                    size.width * (0.55f + drift),
+                    size.height * (0.40f - drift)
+                )
+            )
+        }
+
+        else -> {
+            val dx1 = 0.12f * intensity * sin(phase)
+            val dy1 = 0.10f * intensity * cos(phase * 0.8f)
+            val dx2 = 0.12f * intensity * cos(phase * 0.9f)
+            val dy2 = 0.10f * intensity * sin(phase * 1.1f)
+            val center1 = Offset(
+                size.width * (0.24f + dx1),
+                size.height * (0.28f + dy1)
+            )
+            val center2 = Offset(
+                size.width * (0.76f + dx2),
+                size.height * (0.68f + dy2)
+            )
+            val radius1 = maxDim * 0.52f
+            val radius2 = maxDim * 0.48f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0.0f to accent.copy(alpha = alpha),
+                    0.45f to accent.copy(alpha = alpha * 0.35f),
+                    1.0f to Color.Transparent,
+                    center = center1,
+                    radius = radius1
+                ),
+                radius = radius1,
+                center = center1
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0.0f to cyan.copy(alpha = alpha * 0.62f),
+                    1.0f to Color.Transparent,
+                    center = center2,
+                    radius = radius2
+                ),
+                radius = radius2,
+                center = center2
+            )
+        }
+    }
 }
 
 private fun Modifier.detectSwipeDown(
@@ -244,24 +517,15 @@ fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
                     onClick = {}
                 )
         ) {
-            // Pre-blurred album cover backdrop rendered via GPU bilinear upscaling (zero frame drop)
-            Crossfade(
-                targetState = blurredCover,
-                animationSpec = tween(durationMillis = 500),
-                label = "cover_blur_bg"
-            ) { bmp ->
-                if (bmp != null) {
-                    val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
-                    Image(
-                        bitmap = imageBitmap,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        filterQuality = FilterQuality.High,
-                        alpha = 0.72f,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            }
+            // Pre-blurred album cover backdrop plus the user-selected ambient effect.
+            AmbientCoverBackground(
+                blurredCover = blurredCover,
+                effect = settings?.npBgEffect ?: "fluid",
+                flowing = settings?.npBgFlow ?: true,
+                intensity = (settings?.npBgIntensity ?: 1.0).toFloat().coerceIn(0.2f, 1.8f),
+                speed = (settings?.npBgSpeed ?: 1.0).toFloat().coerceIn(0.4f, 2.5f),
+                accent = MaterialTheme.colorScheme.primary
+            )
 
             // Rich gradient scrim for readability & depth
             Box(
@@ -529,10 +793,11 @@ fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
                             Text("暂无歌词", color = Color.White.copy(alpha = 0.6f))
                         }
                     } else {
-                        val fontSize = (settings?.lyricFontSize ?: 24.0).toFloat().coerceIn(16f, 34f)
-                        val lineGap = (settings?.lyricLineGap ?: 20.0).toFloat().coerceIn(8f, 40f).dp
-                        val activeScaleTarget = (settings?.lyricActiveScale ?: 1.08).toFloat().coerceIn(1.0f, 1.25f)
-                        val dimStrength = (settings?.lyricDimStrength ?: 0.65).toFloat().coerceIn(0.1f, 1.4f)
+                        val fontSize = (settings?.lyricFontSize ?: 24.0).toFloat().coerceIn(16f, 40f)
+                        val lineGap = (settings?.lyricLineGap ?: 20.0).toFloat().coerceIn(8f, 44f).dp
+                        val activeScaleTarget = (settings?.lyricActiveScale ?: 1.08).toFloat().coerceIn(1.0f, 1.36f)
+                        val dimStrength = (settings?.lyricDimStrength ?: 0.65).toFloat().coerceIn(0f, 1.5f)
+                        val blurStrength = (settings?.lyricBlurStrength ?: 0.0).toFloat().coerceIn(0f, 1.5f)
                         val isLeft = settings?.lyricAlign == "left"
                         val inactiveAlpha = (0.58f - dimStrength * 0.24f).coerceIn(0.18f, 0.58f)
                         val showTrans = settings?.showTranslation != false
@@ -610,6 +875,9 @@ fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
                                                 scaleX = scale
                                                 scaleY = scale
                                                 transformOrigin = TransformOrigin(originX, 0.5f)
+                                                if (!active && blurStrength > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                                    renderEffect = BlurEffect(blurStrength * 2f, blurStrength * 2f)
+                                                }
                                             }
                                     ) {
                                         Text(
@@ -1001,34 +1269,42 @@ private fun LyricStyleBottomSheet(
 
                 Text("字体大小：${settings.lyricFontSize.toInt()}sp", style = MaterialTheme.typography.bodySmall)
                 LiquidGlassSlider(
-                    value = settings.lyricFontSize.toFloat().coerceIn(16f, 34f),
+                    value = settings.lyricFontSize.toFloat().coerceIn(16f, 40f),
                     onValueChange = { v -> vm.previewSettings { it.copy(lyricFontSize = v.toDouble()) } },
                     onValueChangeFinished = { vm.persistCurrentSettings() },
-                    valueRange = 16f..34f
+                    valueRange = 16f..40f
                 )
 
                 Text("行间距：${settings.lyricLineGap.toInt()}dp", style = MaterialTheme.typography.bodySmall)
                 LiquidGlassSlider(
-                    value = settings.lyricLineGap.toFloat().coerceIn(8f, 40f),
+                    value = settings.lyricLineGap.toFloat().coerceIn(8f, 44f),
                     onValueChange = { v -> vm.previewSettings { it.copy(lyricLineGap = v.toDouble()) } },
                     onValueChangeFinished = { vm.persistCurrentSettings() },
-                    valueRange = 8f..40f
+                    valueRange = 8f..44f
                 )
 
                 Text("高亮行放大：${"%.2f".format(settings.lyricActiveScale)}x", style = MaterialTheme.typography.bodySmall)
                 LiquidGlassSlider(
-                    value = settings.lyricActiveScale.toFloat().coerceIn(1.0f, 1.25f),
+                    value = settings.lyricActiveScale.toFloat().coerceIn(1.0f, 1.36f),
                     onValueChange = { v -> vm.previewSettings { it.copy(lyricActiveScale = v.toDouble()) } },
                     onValueChangeFinished = { vm.persistCurrentSettings() },
-                    valueRange = 1.0f..1.25f
+                    valueRange = 1.0f..1.36f
                 )
 
-                Text("背景行淡化强度：${"%.2f".format(settings.lyricDimStrength)}", style = MaterialTheme.typography.bodySmall)
+                Text("非当前行压暗：${"%.2f".format(settings.lyricDimStrength)}", style = MaterialTheme.typography.bodySmall)
                 LiquidGlassSlider(
-                    value = settings.lyricDimStrength.toFloat().coerceIn(0.1f, 1.4f),
+                    value = settings.lyricDimStrength.toFloat().coerceIn(0f, 1.5f),
                     onValueChange = { v -> vm.previewSettings { it.copy(lyricDimStrength = v.toDouble()) } },
                     onValueChangeFinished = { vm.persistCurrentSettings() },
-                    valueRange = 0.1f..1.4f
+                    valueRange = 0f..1.5f
+                )
+
+                Text("远景柔焦：${"%.2f".format(settings.lyricBlurStrength)}", style = MaterialTheme.typography.bodySmall)
+                LiquidGlassSlider(
+                    value = settings.lyricBlurStrength.toFloat().coerceIn(0f, 1.5f),
+                    onValueChange = { v -> vm.previewSettings { it.copy(lyricBlurStrength = v.toDouble()) } },
+                    onValueChangeFinished = { vm.persistCurrentSettings() },
+                    valueRange = 0f..1.5f
                 )
             }
 

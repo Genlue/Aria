@@ -18,10 +18,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Explore
@@ -29,6 +36,7 @@ import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -41,6 +49,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -119,7 +130,11 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val rootBackdrop = rememberLayerBackdrop()
-                val bottomOverlayClearance = if (state.currentTrack != null) 168.dp else 96.dp
+                val screenWidth = LocalConfiguration.current.screenWidthDp
+                val wideScreen = screenWidth >= 840
+                val compactRail = screenWidth < 1200
+                val shellNavWidth = if (compactRail) 88.dp else 220.dp
+                val bottomOverlayClearance = if (state.currentTrack != null) (if (wideScreen) 92.dp else 168.dp) else (if (wideScreen) 16.dp else 96.dp)
 
                 CompositionLocalProvider(
                     LocalLiquidBackdrop provides rootBackdrop,
@@ -136,47 +151,106 @@ class MainActivity : ComponentActivity() {
                                 accentColor = MaterialTheme.colorScheme.primary
                             )
 
-                            when (state.activeTab) {
-                                MainTab.DISCOVER -> DiscoverScreen(state, vm)
-                                MainTab.SEARCH -> SearchScreen(state, vm)
-                                MainTab.LIBRARY -> LibraryScreen(state, vm)
-                                MainTab.SOURCES -> SourcesScreen(state, vm)
-                                MainTab.SETTINGS -> SettingsScreen(state, vm)
+                            Box(modifier = Modifier.fillMaxSize().then(if (wideScreen) Modifier.padding(start = shellNavWidth) else Modifier)) {
+                                when (state.activeTab) {
+                                    MainTab.DISCOVER -> DiscoverScreen(state, vm)
+                                    MainTab.SEARCH -> SearchScreen(state, vm)
+                                    MainTab.LIBRARY -> LibraryScreen(state, vm)
+                                    MainTab.SOURCES -> SourcesScreen(state, vm)
+                                    MainTab.SETTINGS -> SettingsScreen(state, vm)
+                                }
                             }
                         }
 
-                        // Layer 2: Floating Liquid Glass MiniPlayer + Dock Tabs sampling Layer 1
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .navigationBarsPadding()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            val track = state.currentTrack
-                            if (track != null) {
-                                MiniPlayerBar(
-                                    track = track,
-                                    isPlaying = state.isPlaying,
-                                    isLoading = state.isLoadingStream,
-                                    progressFlow = vm.progress,
-                                    backdrop = rootBackdrop,
-                                    onClick = { vm.setNowPlayingExpanded(true) },
-                                    onTogglePlay = { vm.togglePlay() },
-                                    onNext = { vm.playNext() },
-                                    onOpenQueue = { vm.setShowQueueSheet(true) }
+                        // Layer 2: Floating MiniPlayer; phone dock below, tablet rail on the left.
+                        if (wideScreen) {
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                Column(
+                                    modifier = Modifier
+                                        .width(shellNavWidth)
+                                        .fillMaxHeight()
+                                        .navigationBarsPadding()
+                                        .padding(if (compactRail) 8.dp else 16.dp)
+                                        .clip(RoundedCornerShape(24.dp))
+                                        .liquidGlass(backdrop = rootBackdrop, shape = RoundedCornerShape(24.dp))
+                                        .padding(vertical = 20.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (!compactRail) {
+                                        Text(
+                                            "Aria",
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    LIQUID_TABS.forEachIndexed { index, tab ->
+                                        val selected = state.activeTab.ordinal == index
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = if (compactRail) 4.dp else 10.dp)
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent)
+                                                .clickable(role = androidx.compose.ui.semantics.Role.Tab) { vm.selectTab(MainTab.entries[index]) }
+                                                .padding(horizontal = if (compactRail) 12.dp else 14.dp, vertical = 14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = if (compactRail) Arrangement.Center else Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Icon(tab.icon, contentDescription = if (compactRail) tab.label else null, tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                            if (!compactRail) Text(tab.label, color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                                        }
+                                    }
+                                }
+                                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                    Box(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp)) {
+                                        state.currentTrack?.let { track ->
+                                            MiniPlayerBar(
+                                                track = track,
+                                                isPlaying = state.isPlaying,
+                                                isLoading = state.isLoadingStream,
+                                                progressFlow = vm.progress,
+                                                backdrop = rootBackdrop,
+                                                onClick = { vm.setNowPlayingExpanded(true) },
+                                                onTogglePlay = { vm.togglePlay() },
+                                                onNext = { vm.playNext() },
+                                                onOpenQueue = { vm.setShowQueueSheet(true) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val track = state.currentTrack
+                                if (track != null) {
+                                    MiniPlayerBar(
+                                        track = track,
+                                        isPlaying = state.isPlaying,
+                                        isLoading = state.isLoadingStream,
+                                        progressFlow = vm.progress,
+                                        backdrop = rootBackdrop,
+                                        onClick = { vm.setNowPlayingExpanded(true) },
+                                        onTogglePlay = { vm.togglePlay() },
+                                        onNext = { vm.playNext() },
+                                        onOpenQueue = { vm.setShowQueueSheet(true) }
+                                    )
+                                }
+                                LiquidGlassBottomTabs(
+                                    tabs = LIQUID_TABS,
+                                    selectedIndex = state.activeTab.ordinal,
+                                    onSelect = { idx -> MainTab.entries.getOrNull(idx)?.let { vm.selectTab(it) } },
+                                    backdrop = rootBackdrop
                                 )
                             }
-
-                            LiquidGlassBottomTabs(
-                                tabs = LIQUID_TABS,
-                                selectedIndex = state.activeTab.ordinal,
-                                onSelect = { idx ->
-                                    MainTab.entries.getOrNull(idx)?.let { vm.selectTab(it) }
-                                },
-                                backdrop = rootBackdrop
-                            )
                         }
 
                         // Layer 3: Floating Glass Snackbar
@@ -185,6 +259,7 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .navigationBarsPadding()
+                                .then(if (wideScreen) Modifier.padding(start = shellNavWidth) else Modifier)
                                 .padding(horizontal = 24.dp)
                                 .padding(bottom = bottomOverlayClearance + 8.dp)
                         ) { data ->

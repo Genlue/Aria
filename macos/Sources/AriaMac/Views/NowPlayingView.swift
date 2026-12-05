@@ -699,7 +699,7 @@ struct NowPlayingView: View {
         } else {
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
-                    LazyVStack(alignment: lyricHAlignment, spacing: state.settings.lyricLineGap) {
+                    LazyVStack(alignment: lyricHAlignment, spacing: min(44, max(8, state.settings.lyricLineGap))) {
                         Spacer().frame(height: 140)
 
                         ForEach(Array(state.lyrics.enumerated()), id: \.offset) { idx, line in
@@ -710,7 +710,7 @@ struct NowPlayingView: View {
                             VStack(alignment: lyricHAlignment, spacing: 5) {
                                 Text(line.text)
                                     .font(.system(
-                                        size: state.settings.lyricFontSize,
+                                        size: min(40, max(16, state.settings.lyricFontSize)),
                                         weight: isActive ? .bold : .medium
                                     ))
                                     .foregroundStyle(isActive ? .white : .white.opacity(inactiveLyricOpacity))
@@ -720,7 +720,7 @@ struct NowPlayingView: View {
                                    let trans = line.translation,
                                    !trans.isEmpty {
                                     Text(trans)
-                                        .font(.system(size: max(13, state.settings.lyricFontSize * 0.62)))
+                                        .font(.system(size: max(13, min(40, max(16, state.settings.lyricFontSize)) * 0.62)))
                                         .foregroundStyle(
                                             isActive
                                                 ? .white.opacity(0.84)
@@ -804,7 +804,7 @@ struct NowPlayingView: View {
                     get: { state.settings.lyricFontSize },
                     set: { var s = state.settings; s.lyricFontSize = $0; state.saveSettings(s) }
                 ),
-                range: 18...40,
+                range: 16...40,
                 step: 1
             )
 
@@ -874,16 +874,15 @@ struct NowPlayingView: View {
                     .font(.subheadline)
                 Spacer()
                 Picker("", selection: Binding(
-                    get: { state.settings.lyricAlign },
+                    get: { state.settings.lyricAlign == "center" ? "center" : "left" },
                     set: { var s = state.settings; s.lyricAlign = $0; state.saveSettings(s) }
                 )) {
                     Text("左对齐").tag("left")
                     Text("居中").tag("center")
-                    Text("右对齐").tag("right")
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .frame(width: 168)
+                .frame(width: 112)
             }
 
             Toggle("显示双语翻译", isOn: Binding(

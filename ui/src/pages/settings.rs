@@ -227,34 +227,150 @@ impl BackupTabSignals {
 }
 
 const SETTINGS_SEARCH_INDEX: &[(&str, &str, &str, &str)] = &[
-    ("general", "常规与音频", "首选音质", "在线播放与下载默认音质 128k 320k flac 无损"),
+    ("general", "常规与音频", "首选音质", "在线播放与下载默认音质 128k 320k flac 无损 Hi-Res flac24bit 24bit"),
+    ("general", "常规与音频", "均衡器", "10段 EQ 音效 频段 增益 音频调节"),
     ("general", "常规与音频", "默认搜索音源", "聚合搜索 网易云 酷我 酷狗 QQ音乐 平台"),
-    ("general", "常规与音频", "列表分页每页曲目数", "分页 每页 曲目 数量 收藏 歌单 防卡顿 50"),
-    ("general", "常规与音频", "下载目录", "下载路径 本地目录 保存路径"),
-    ("storage", "缓存与存储", "收藏与歌单下载缓存", "独立下载缓存 无上限 歌曲文件 免解析 取消收藏自动清理"),
+    ("general", "常规与音频", "列表每页数量", "列表分页每页曲目数 分页 每页 曲目 数量 搜索结果 收藏 歌单 防卡顿 50"),
+    ("general", "常规与音频", "下载目录", "下载路径 本地目录 保存路径 文件夹"),
+    ("storage", "缓存与存储", "缓存存放目录", "缓存目录 缓存路径 存放位置 默认应用数据目录 迁移 恢复默认 选择文件夹"),
+    ("storage", "缓存与存储", "收藏与歌单下载缓存", "独立下载缓存 无上限 歌曲文件 免解析 取消收藏自动清理 同步未缓存 打开目录"),
     ("storage", "缓存与存储", "自动缓存听过的歌曲", "普通缓存 音频缓存 自动缓存 瞬时起播"),
     ("storage", "缓存与存储", "预缓存队列下一首", "预缓存 切歌零等待 队列下一首"),
     ("storage", "缓存与存储", "清理与淘汰时保留收藏/歌单", "缓存保护 LRU 淘汰 保留收藏"),
-    ("storage", "缓存与存储", "音频缓存容量上限", "普通缓存上限 MB GB 不限制 LRU"),
-    ("storage", "缓存与存储", "空间占用与清理", "音频缓存 歌词缓存 接口缓存 最近播放 清理 打开缓存目录"),
-    ("appearance", "外观与歌词", "主题外观与强调色", "浅色 深色 跟随系统 强调色 侧边栏背景"),
+    ("storage", "缓存与存储", "普通音频缓存容量上限", "音频缓存上限 普通缓存 MB GB 不限制 LRU"),
+    ("storage", "缓存与存储", "空间占用与清理", "音频缓存 歌词缓存 接口缓存 列表缓存 最近播放 清理 打开缓存目录 一键清空"),
+    ("appearance", "外观与歌词", "主题外观", "浅色 深色 跟随系统 明暗模式"),
+    ("appearance", "外观与歌词", "强调色", "高亮 选中状态 主色 调色板"),
+    ("appearance", "外观与歌词", "侧边栏背景", "导航栏 侧栏 随强调色 纯净中性 磨砂渐变"),
     ("appearance", "外观与歌词", "玻璃效果", "完整效果 仅模糊 性能优先 折射 毛玻璃 低配 流畅 卡顿"),
-    ("appearance", "外观与歌词", "沉浸播放动态背景", "流体弥散 极光潮汐 星云旋涡 声波律动 棱镜折光 动效"),
+    ("appearance", "外观与歌词", "沉浸播放动态背景", "流体弥散 极光潮汐 星云旋涡 声波律动 棱镜折光 动效 背景流动速度 背景动效强度"),
     ("appearance", "外观与歌词", "沉浸播放封面形态", "正方形封面 黑胶唱片 碟片 封面 持久化 重启保持"),
-    ("appearance", "外观与歌词", "歌词显示与排版", "双语翻译 字号 行间距 景深 模糊 对齐方式"),
-    ("backup", "备份与云同步", "本地备份与恢复", "导出 导入 JSON 歌单 收藏 音源 配置"),
-    ("backup", "备份与云同步", "WebDAV 云端同步", "坚果云 WebDAV 上传 拉取 同步 密码"),
+    ("appearance", "外观与歌词", "显示双语歌词翻译", "歌词翻译 双语 外文歌词"),
+    ("appearance", "外观与歌词", "歌词字号", "字体大小 16 40 px 翻译缩放"),
+    ("appearance", "外观与歌词", "歌词行间距", "行距 纵向留白 8 44 px"),
+    ("appearance", "外观与歌词", "当前行放大", "当前歌词 缩放 1.0 1.36"),
+    ("appearance", "外观与歌词", "非当前行压暗", "远景歌词 变暗 强度 0 1.5"),
+    ("appearance", "外观与歌词", "远景渐进柔焦", "歌词模糊 景深 强度 0 1.5"),
+    ("appearance", "外观与歌词", "当前行高度", "歌词垂直位置 封面中心 偏高 偏低 锚点 -0.20 0.30"),
+    ("appearance", "外观与歌词", "歌词对齐方式", "左对齐 居中 排版 恢复默认"),
+    ("backup", "备份与云同步", "本地备份与恢复", "导出 导入 JSON 歌单 收藏 音源 配置 文件路径 合并去重 覆盖替换"),
+    ("backup", "备份与云同步", "备份范围与凭证策略", "自定义音源 配置文件 自建歌单 我的收藏 WebDAV 账号 密码 包含凭证 保留凭证"),
+    ("backup", "备份与云同步", "WebDAV 服务器地址", "坚果云 云端同步 服务地址 URL dav"),
+    ("backup", "备份与云同步", "WebDAV 用户名", "坚果云 邮箱 账号 登录"),
+    ("backup", "备份与云同步", "WebDAV 应用专用密码", "坚果云 密码 第三方应用 显示密码 凭证"),
+    ("backup", "备份与云同步", "WebDAV 云端备份路径", "远程目录 云端文件 Aria aria-backup.json"),
+    ("backup", "备份与云同步", "WebDAV 云端同步", "坚果云 WebDAV 保存配置 测试连接 查看云端备份 上传 拉取 同步"),
     ("about", "快捷键与关于", "全局快捷键", "空格 方向键 静音 上一曲 下一曲 音量"),
-    ("about", "快捷键与关于", "检查更新与版本", "软件更新 版本号 GitHub Release"),
+    ("about", "快捷键与关于", "检查更新与版本", "软件更新 版本号 GitHub Release 一键安装"),
 ];
+
+const SETTINGS_ACTIVE_TAB_KEY: &str = "aria:settings:active-tab";
+
+fn restore_settings_tab() -> String {
+    web_sys::window()
+        .and_then(|window| window.session_storage().ok().flatten())
+        .and_then(|storage| storage.get_item(SETTINGS_ACTIVE_TAB_KEY).ok().flatten())
+        .filter(|tab| {
+            matches!(
+                tab.as_str(),
+                "general" | "storage" | "appearance" | "backup" | "about"
+            )
+        })
+        .unwrap_or_else(|| "general".to_string())
+}
+
+fn persist_settings_tab(tab: &str) {
+    if let Some(storage) =
+        web_sys::window().and_then(|window| window.session_storage().ok().flatten())
+    {
+        let _ = storage.set_item(SETTINGS_ACTIVE_TAB_KEY, tab);
+    }
+}
+
+fn reset_settings_detail_scroll() {
+    if let Some(doc) = web_sys::window().and_then(|window| window.document()) {
+        if let Ok(Some(element)) = doc.query_selector(".aria-settings-detail > .l-column__scroll") {
+            element.set_scroll_top(0);
+        }
+    }
+}
+
+#[derive(Clone)]
+struct SettingsConfirmation {
+    description: &'static str,
+    confirm_label: &'static str,
+    on_confirm: Callback<()>,
+}
+
+fn request_settings_confirmation(
+    pending: RwSignal<Option<SettingsConfirmation>>,
+    description: &'static str,
+    confirm_label: &'static str,
+    on_confirm: Callback<()>,
+) {
+    pending.set(Some(SettingsConfirmation {
+        description,
+        confirm_label,
+        on_confirm,
+    }));
+}
+
+#[component]
+fn SettingsConfirmationDialog(pending: RwSignal<Option<SettingsConfirmation>>) -> impl IntoView {
+    view! {
+        <Dialog
+            open=Signal::derive(move || pending.get().is_some())
+            title="确认执行此操作？"
+            description="此操作可能删除本地数据，请检查操作范围后再确认。"
+            width=420
+            dismissible=true
+            on_close=Callback::new(move |_| pending.set(None))
+            actions=Box::new(move || {
+                let Some(confirmation) = pending.get() else {
+                    return view! { <div></div> }.into_any();
+                };
+                view! {
+                    <Cluster class="aria-settings-actions" end=true>
+                        <Button
+                            label="取消"
+                            variant=ButtonVariant::Plain
+                            on_click=Callback::new(move |_| pending.set(None))
+                        />
+                        <Button
+                            label=confirmation.confirm_label
+                            variant=ButtonVariant::Danger
+                            on_click=Callback::new(move |_| {
+                                pending.set(None);
+                                confirmation.on_confirm.run(());
+                            })
+                        />
+                    </Cluster>
+                }
+                .into_any()
+            })
+        >
+            <Stack>
+                {move || {
+                    pending.get().map(|confirmation| {
+                        view! { <div class="aria-muted">{confirmation.description}</div> }
+                    })
+                }}
+            </Stack>
+        </Dialog>
+    }
+}
 
 #[component]
 pub fn SettingsPage() -> impl IntoView {
     let state = PlayerState::use_state();
-    let active_tab = RwSignal::new("general".to_string());
+    let active_tab = RwSignal::new(restore_settings_tab());
+    Effect::new(move |_| {
+        persist_settings_tab(&active_tab.get());
+    });
     let dl_dir = RwSignal::new(state.settings.get_untracked().download_dir);
     let busy_clearing = RwSignal::new(false);
     let cache_dialog_open = RwSignal::new(false);
+    let confirmation = RwSignal::new(None);
     let cache_dialog_tab = RwSignal::new("regular".to_string());
     let cached_entries = RwSignal::new(Vec::<CachedAudioEntry>::new());
     let lib_cached_entries = RwSignal::new(Vec::<CachedAudioEntry>::new());
@@ -361,11 +477,7 @@ pub fn SettingsPage() -> impl IntoView {
                                 selected=Signal::derive(move || active_tab.get() == id_sel)
                                 on_click=Callback::new(move |_| {
                                     active_tab.set(id_click.clone());
-                                    if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
-                                        if let Ok(Some(el)) = doc.query_selector(".aria-settings-detail > .l-column__scroll") {
-                                            el.set_scroll_top(0);
-                                        }
-                                    }
+                                    reset_settings_detail_scroll();
                                 })
                             />
                         }
@@ -413,7 +525,7 @@ pub fn SettingsPage() -> impl IntoView {
                             <Card>
                                 <Pad>
                                     <Stack>
-                                        <Cluster between=true>
+                                        <Cluster class="aria-settings-actions" between=true>
                                             <Badge
                                                 label=badge_label
                                                 variant=BadgeVariant::Accent
@@ -441,6 +553,7 @@ pub fn SettingsPage() -> impl IntoView {
                                                                 selected=active_tab.get() == tab_id
                                                                 on_click=Callback::new(move |_| {
                                                                     active_tab.set(tid.clone());
+                                                                    reset_settings_detail_scroll();
                                                                 })
                                                             />
                                                         }
@@ -463,6 +576,7 @@ pub fn SettingsPage() -> impl IntoView {
                             state=state
                             busy_clearing=busy_clearing
                             cache_dialog_open=cache_dialog_open
+                            confirmation=confirmation
                             cached_entries=cached_entries
                             lib_cached_entries=lib_cached_entries
                             on_open_cache_dialog=Callback::new(move |tab_name: String| {
@@ -481,7 +595,7 @@ pub fn SettingsPage() -> impl IntoView {
                     </Show>
 
                     <Show when=move || active_tab.get() == "backup">
-                        <BackupSettingsTab state=state backup=backup dl_dir=dl_dir />
+                        <BackupSettingsTab state=state backup=backup dl_dir=dl_dir confirmation=confirmation />
                     </Show>
 
                     <Show when=move || active_tab.get() == "about">
@@ -510,7 +624,7 @@ pub fn SettingsPage() -> impl IntoView {
                     on_change=Callback::new(move |t| cache_dialog_tab.set(t))
                 />
 
-                <Cluster>
+                <Cluster class="aria-settings-actions">
                     <Fill>
                         <Field
                             value=cache_filter
@@ -544,7 +658,7 @@ pub fn SettingsPage() -> impl IntoView {
                         if loading_entries.get() {
                             view! {
                                 <Center>
-                                    <Cluster>
+                                    <Cluster class="aria-settings-actions">
                                         <Spinner label="加载缓存列表" />
                                         <span class="aria-muted">"正在读取缓存索引..."</span>
                                     </Cluster>
@@ -604,7 +718,7 @@ pub fn SettingsPage() -> impl IntoView {
                                                         <div class="aria-queue-item__name">{entry.track.name.clone()}</div>
                                                         <div class="aria-queue-item__artist">{meta_text}</div>
                                                     </div>
-                                                    <Cluster>
+                                                    <Cluster class="aria-settings-actions">
                                                         <IconButton
                                                             icon=IconName::PLAY
                                                             label="播放此缓存曲目"
@@ -677,6 +791,8 @@ pub fn SettingsPage() -> impl IntoView {
                 </div>
             </Stack>
         </Dialog>
+
+        <SettingsConfirmationDialog pending=confirmation />
     }
 }
 
@@ -686,6 +802,7 @@ fn GeneralSettingsTab(state: PlayerState, dl_dir: RwSignal<String>) -> impl Into
         SelectOption::new("128k", "标准音质 (128 kbps)"),
         SelectOption::new("320k", "高品质 (320 kbps)"),
         SelectOption::new("flac", "无损音质 (FLAC)"),
+        SelectOption::new("flac24bit", "Hi-Res 音质 (FLAC 24bit)"),
     ];
 
     let source_opts = vec![
@@ -714,6 +831,14 @@ fn GeneralSettingsTab(state: PlayerState, dl_dir: RwSignal<String>) -> impl Into
                         })
                     />
                 </Row>
+                <Row label="均衡器" hint="使用 10 段均衡器实时调整各频段增益">
+                    <Button
+                        label="打开均衡器"
+                        icon=IconName::SLIDERS
+                        variant=ButtonVariant::Tonal
+                        on_click=Callback::new(move |_| state.eq_open.set(true))
+                    />
+                </Row>
                 <Row label="默认搜索音源" hint="聚合搜索或指定单一平台">
                     <Select
                         options=source_opts
@@ -728,10 +853,10 @@ fn GeneralSettingsTab(state: PlayerState, dl_dir: RwSignal<String>) -> impl Into
                     />
                 </Row>
                 <Row
-                    label="列表每页显示曲目数"
-                    hint="控制我的收藏、自建歌单、本地与下载、发现歌单、播放队列等列表的分页大小（默认 50 曲，范围 10–500）"
+                    label="列表每页数量"
+                    hint="用于搜索结果及支持分页的列表（默认 50 曲，范围 10–500）"
                 >
-                    <Cluster>
+                    <Cluster class="aria-settings-actions">
                         <div class="aria-chips">
                             {[20u32, 50, 100, 200].into_iter().map(|preset| {
                                 view! {
@@ -759,7 +884,7 @@ fn GeneralSettingsTab(state: PlayerState, dl_dir: RwSignal<String>) -> impl Into
                             min=10.0
                             max=500.0
                             step=1.0
-                            label="列表每页曲目数"
+                            label="列表每页数量"
                             on_change=Callback::new(move |val: f64| {
                                 let clamped = (val.round() as i64).clamp(10, 500) as u32;
                                 let mut next = state.settings.get_untracked();
@@ -778,7 +903,7 @@ fn GeneralSettingsTab(state: PlayerState, dl_dir: RwSignal<String>) -> impl Into
             <SectionTitle>"下载路径"</SectionTitle>
             <Card>
                 <Row label="下载目录" hint="留空使用系统音乐/下载默认目录" wide=true>
-                    <Cluster>
+                    <Cluster class="aria-settings-actions">
                         <Fill>
                             <Field
                                 value=dl_dir
@@ -817,6 +942,7 @@ fn StorageSettingsTab(
     state: PlayerState,
     busy_clearing: RwSignal<bool>,
     cache_dialog_open: RwSignal<bool>,
+    confirmation: RwSignal<Option<SettingsConfirmation>>,
     cached_entries: RwSignal<Vec<CachedAudioEntry>>,
     lib_cached_entries: RwSignal<Vec<CachedAudioEntry>>,
     on_open_cache_dialog: Callback<String>,
@@ -941,7 +1067,7 @@ fn StorageSettingsTab(
                     hint="更换位置时会把普通缓存与收藏/歌单下载缓存整体迁移过去，无需重新下载；留空表示使用默认应用数据目录"
                     wide=true
                 >
-                    <Cluster>
+                    <Cluster class="aria-settings-actions">
                         <Fill>
                             <Field
                                 value=cache_dir_input
@@ -1043,7 +1169,7 @@ fn StorageSettingsTab(
                     label="下载缓存歌曲文件"
                     hint="独立于普通音频缓存，不受缓存容量上限与一键清理影响"
                 >
-                    <Cluster>
+                    <Cluster class="aria-settings-actions">
                         {move || {
                             let s = state.cache_stats.get();
                             view! {
@@ -1093,7 +1219,7 @@ fn StorageSettingsTab(
                     let dir = state.cache_stats.get().library_download_dir;
                     (!dir.is_empty()).then(|| view! {
                         <Pad>
-                            <Cluster between=true>
+                            <Cluster class="aria-settings-actions" between=true>
                                 <div class="aria-muted aria-cache-dir" title=dir.clone()>
                                     {format!("歌曲文件目录：{dir}")}
                                 </div>
@@ -1106,7 +1232,14 @@ fn StorageSettingsTab(
                                             || state.cache_stats.with(|s| s.library_download_count == 0)
                                     })
                                     on_click=Callback::new(move |_| {
-                                        run_clear("library_downloads", "已手动清空收藏/歌单下载缓存");
+                                        request_settings_confirmation(
+                                            confirmation,
+                                            "将删除全部收藏与歌单下载缓存，之后播放时需要重新下载。此操作无法撤销。",
+                                            "清空下载缓存",
+                                            Callback::new(move |_| {
+                                                run_clear("library_downloads", "已手动清空收藏/歌单下载缓存");
+                                            }),
+                                        );
                                     })
                                 />
                             </Cluster>
@@ -1207,8 +1340,8 @@ fn StorageSettingsTab(
                             };
                             view! {
                                 <div class="aria-cache-meter">
-                                    <Cluster between=true>
-                                        <Cluster>
+                                    <Cluster class="aria-settings-actions" between=true>
+                                        <Cluster class="aria-settings-actions">
                                             <Icon name=IconName::HARD_DRIVE size=16 />
                                             <strong>"当前普通缓存占用"</strong>
                                         </Cluster>
@@ -1236,7 +1369,7 @@ fn StorageSettingsTab(
                     label="普通音频缓存"
                     hint="包含普通试听自动缓存的音频文件（受容量上限限制）"
                 >
-                    <Cluster>
+                    <Cluster class="aria-settings-actions">
                         {move || {
                             let s = state.cache_stats.get();
                             view! {
@@ -1260,7 +1393,14 @@ fn StorageSettingsTab(
                             disabled=Signal::derive(move || {
                                 busy_clearing.get() || state.cache_stats.with(|s| s.audio_count == 0)
                             })
-                            on_click=Callback::new(move |_| run_clear("audio", "已清理普通音频缓存"))
+                            on_click=Callback::new(move |_| {
+                                request_settings_confirmation(
+                                    confirmation,
+                                    "将清空全部普通音频缓存，已开启缓存保护时会保留收藏与歌单对应的普通缓存。此操作无法撤销。",
+                                    "清空音频缓存",
+                                    Callback::new(move |_| run_clear("audio", "已清理普通音频缓存")),
+                                );
+                            })
                         />
                     </Cluster>
                 </Row>
@@ -1269,7 +1409,7 @@ fn StorageSettingsTab(
                     label="歌词缓存"
                     hint="已缓存的逐行歌词与双语翻译文件"
                 >
-                    <Cluster>
+                    <Cluster class="aria-settings-actions">
                         {move || {
                             let s = state.cache_stats.get();
                             view! {
@@ -1286,7 +1426,14 @@ fn StorageSettingsTab(
                             disabled=Signal::derive(move || {
                                 busy_clearing.get() || state.cache_stats.with(|s| s.lyric_count == 0)
                             })
-                            on_click=Callback::new(move |_| run_clear("lyrics", "已清理歌词缓存"))
+                            on_click=Callback::new(move |_| {
+                                request_settings_confirmation(
+                                    confirmation,
+                                    "将清空全部已缓存歌词，之后查看歌词时需要重新获取。此操作无法撤销。",
+                                    "清空歌词缓存",
+                                    Callback::new(move |_| run_clear("lyrics", "已清理歌词缓存")),
+                                );
+                            })
                         />
                     </Cluster>
                 </Row>
@@ -1295,7 +1442,7 @@ fn StorageSettingsTab(
                     label="接口与列表缓存"
                     hint="榜单、热门歌单与搜索结果的内存加速缓存（刷新后可获取最新榜单）"
                 >
-                    <Cluster>
+                    <Cluster class="aria-settings-actions">
                         {move || {
                             let s = state.cache_stats.get();
                             view! {
@@ -1321,7 +1468,7 @@ fn StorageSettingsTab(
                     label="最近播放记录"
                     hint="清理最近播放历史列表（不影响收藏与自建歌单）"
                 >
-                    <Cluster>
+                    <Cluster class="aria-settings-actions">
                         {move || view! {
                             <Badge
                                 label=format!("{} 条记录", state.history.with(|h| h.len()))
@@ -1333,14 +1480,21 @@ fn StorageSettingsTab(
                             variant=ButtonVariant::Plain
                             size=Size::Sm
                             disabled=Signal::derive(move || state.history.with(|h| h.is_empty()))
-                            on_click=Callback::new(move |_| state.clear_history())
+                            on_click=Callback::new(move |_| {
+                                request_settings_confirmation(
+                                    confirmation,
+                                    "将清空全部最近播放记录，收藏与自建歌单不会受到影响。此操作无法撤销。",
+                                    "清空历史",
+                                    Callback::new(move |_| state.clear_history()),
+                                );
+                            })
                         />
                     </Cluster>
                 </Row>
 
                 <Pad>
-                    <Cluster between=true>
-                        <Cluster>
+                    <Cluster class="aria-settings-actions" between=true>
+                        <Cluster class="aria-settings-actions">
                             <Button
                                 label="刷新统计"
                                 icon=IconName::REFRESH_CW
@@ -1378,7 +1532,14 @@ fn StorageSettingsTab(
                                             && s.api_entry_count == 0
                                     })
                             })
-                            on_click=Callback::new(move |_| run_clear("all", "已清空全部缓存"))
+                            on_click=Callback::new(move |_| {
+                                request_settings_confirmation(
+                                    confirmation,
+                                    "将清空普通音频、歌词、接口与列表缓存；收藏与歌单下载缓存不会被删除，受保护的普通缓存也会保留。此操作无法撤销。",
+                                    "清空全部缓存",
+                                    Callback::new(move |_| run_clear("all", "已清空全部缓存")),
+                                );
+                            })
                         />
                     </Cluster>
                 </Pad>
@@ -1499,17 +1660,17 @@ fn AppearanceSettingsTab(state: PlayerState) -> impl IntoView {
                     <div class="aria-settings-slider">
                         <Slider
                             value=Signal::derive(move || state.settings.get().lyric_font_size)
-                            min=18.0
+                            min=16.0
                             max=40.0
                             step=1.0
                             label="歌词字号"
                             on_input=Callback::new(move |v: f64| {
-                                let clamped = v.clamp(18.0, 40.0).round();
+                                let clamped = v.clamp(16.0, 40.0).round();
                                 state.settings.update(|s| s.lyric_font_size = clamped);
                             })
                             on_change=Callback::new(move |v: f64| {
                                 let mut next = state.settings.get_untracked();
-                                next.lyric_font_size = v.clamp(18.0, 40.0).round();
+                                next.lyric_font_size = v.clamp(16.0, 40.0).round();
                                 state.apply_settings(next);
                             })
                         />
@@ -1631,8 +1792,38 @@ fn AppearanceSettingsTab(state: PlayerState) -> impl IntoView {
                         </span>
                     </div>
                 </Row>
+                <Row label="当前行高度" hint="调整当前歌词相对封面中心的垂直位置（-20% 至 +30%）">
+                    <div class="aria-settings-slider">
+                        <Slider
+                            value=Signal::derive(move || state.settings.get().lyric_anchor_offset)
+                            min=-0.20
+                            max=0.30
+                            step=0.02
+                            label="当前行高度"
+                            on_input=Callback::new(move |v: f64| {
+                                let clamped = (v.clamp(-0.20, 0.30) * 50.0).round() / 50.0;
+                                state.settings.update(|s| s.lyric_anchor_offset = clamped);
+                            })
+                            on_change=Callback::new(move |v: f64| {
+                                let mut next = state.settings.get_untracked();
+                                next.lyric_anchor_offset = (v.clamp(-0.20, 0.30) * 50.0).round() / 50.0;
+                                state.apply_settings(next);
+                            })
+                        />
+                        <span class="aria-settings-slider__val">
+                            {move || {
+                                let offset = state.settings.get().lyric_anchor_offset.clamp(-0.20, 0.30);
+                                if offset.abs() < 0.005 {
+                                    "居中".to_string()
+                                } else {
+                                    format!("{:+.0}%", offset * 100.0)
+                                }
+                            }}
+                        </span>
+                    </div>
+                </Row>
                 <Row label="歌词对齐方式" hint="沉浸播放页歌词排版对齐与一键重置">
-                    <Cluster>
+                    <Cluster class="aria-settings-actions">
                         <Segmented
                             options=vec![
                                 SegmentedOption::new("left", "左对齐"),
@@ -1798,6 +1989,7 @@ fn BackupSettingsTab(
     state: PlayerState,
     backup: BackupTabSignals,
     dl_dir: RwSignal<String>,
+    confirmation: RwSignal<Option<SettingsConfirmation>>,
 ) -> impl IntoView {
     let theme = use_context::<Theme>();
 
@@ -2218,15 +2410,28 @@ fn BackupSettingsTab(
         });
     };
 
+    let restore_with_confirmation = move |action: Callback<()>| {
+        if backup.import_mode.get_untracked() == "replace" {
+            request_settings_confirmation(
+                confirmation,
+                "当前为覆盖替换模式，恢复将以备份内容替换所选模块的现有数据。此操作无法撤销。",
+                "确认覆盖恢复",
+                action,
+            );
+        } else {
+            action.run(());
+        }
+    };
+
     view! {
         <Stack>
             <SectionTitle>"备份范围与恢复策略"</SectionTitle>
             <Card>
                 <Pad>
                     <Stack>
-                        <Cluster between=true>
+                        <Cluster class="aria-settings-actions" between=true>
                             <span class="aria-muted">"选择要导出、上传或恢复的数据模块（支持单独或组合操作）"</span>
-                            <Cluster>
+                            <Cluster class="aria-settings-actions">
                                 <Button
                                     label="全选"
                                     variant=ButtonVariant::Plain
@@ -2339,7 +2544,7 @@ fn BackupSettingsTab(
 
                 <Pad>
                     <Stack>
-                        <Cluster between=true>
+                        <Cluster class="aria-settings-actions" between=true>
                             <strong>"从本地 JSON 文件恢复"</strong>
                             <span class="aria-muted">"选择备份文件后可先预览内含模块，再确认导入"</span>
                         </Cluster>
@@ -2361,7 +2566,7 @@ fn BackupSettingsTab(
                                             title=format!("已就绪：{fname}")
                                             description=format_inspect_summary(&inspect)
                                         />
-                                        <Cluster end=true>
+                                        <Cluster class="aria-settings-actions" end=true>
                                             <Button
                                                 label="取消选择"
                                                 variant=ButtonVariant::Plain
@@ -2374,7 +2579,9 @@ fn BackupSettingsTab(
                                                 variant=ButtonVariant::Primary
                                                 size=Size::Sm
                                                 disabled=Signal::derive(move || backup.local_busy.get() || !backup.any_scope_selected())
-                                                on_click=Callback::new(do_picked_import)
+                                                on_click=Callback::new(move |_| {
+                                                    restore_with_confirmation(Callback::new(do_picked_import));
+                                                })
                                             />
                                         </Cluster>
                                     </Stack>
@@ -2389,7 +2596,7 @@ fn BackupSettingsTab(
                             on_toggle=Callback::new(move |open| backup.path_disclosure_open.set(open))
                         >
                             <Stack>
-                                <Cluster>
+                                <Cluster class="aria-settings-actions">
                                     <Fill>
                                         <Field
                                             value=backup.local_path
@@ -2400,7 +2607,7 @@ fn BackupSettingsTab(
                                         />
                                     </Fill>
                                 </Cluster>
-                                <Cluster end=true>
+                                <Cluster class="aria-settings-actions" end=true>
                                     <Button
                                         label="读取预览"
                                         variant=ButtonVariant::Secondary
@@ -2422,7 +2629,9 @@ fn BackupSettingsTab(
                                         variant=ButtonVariant::Primary
                                         size=Size::Sm
                                         disabled=Signal::derive(move || backup.local_busy.get() || !backup.any_scope_selected())
-                                        on_click=Callback::new(do_path_import)
+                                        on_click=Callback::new(move |_| {
+                                            restore_with_confirmation(Callback::new(do_path_import));
+                                        })
                                     />
                                 </Cluster>
                             </Stack>
@@ -2443,8 +2652,8 @@ fn BackupSettingsTab(
             <Card>
                 <Pad>
                     <Stack>
-                        <Cluster between=true>
-                            <Cluster>
+                        <Cluster class="aria-settings-actions" between=true>
+                            <Cluster class="aria-settings-actions">
                                 <Icon name=IconName::CLOUD size=16 />
                                 <strong>"WebDAV 云端备份与恢复"</strong>
                                 {move || {
@@ -2497,7 +2706,7 @@ fn BackupSettingsTab(
                 </Row>
 
                 <Row label="应用专用密码" hint="切勿填写网页登录密码；请使用第三方应用专用密码" wide=true>
-                    <Cluster>
+                    <Cluster class="aria-settings-actions">
                         <Fill>
                             {move || {
                                 let input_type = if backup.show_password.get() { "text" } else { "password" };
@@ -2536,8 +2745,8 @@ fn BackupSettingsTab(
 
                 <Pad>
                     <Stack>
-                        <Cluster between=true>
-                            <Cluster>
+                        <Cluster class="aria-settings-actions" between=true>
+                            <Cluster class="aria-settings-actions">
                                 <Button
                                     label="保存配置"
                                     variant=ButtonVariant::Secondary
@@ -2573,7 +2782,7 @@ fn BackupSettingsTab(
                                 }}
                             </Cluster>
 
-                            <Cluster>
+                            <Cluster class="aria-settings-actions">
                                 {move || {
                                     let uploading = backup.webdav_busy.get() == Some("upload");
                                     view! {
@@ -2600,7 +2809,9 @@ fn BackupSettingsTab(
                                             disabled=Signal::derive(move || {
                                                 backup.webdav_busy.get().is_some() || !backup.any_scope_selected()
                                             })
-                                            on_click=Callback::new(do_webdav_download)
+                                            on_click=Callback::new(move |_| {
+                                                restore_with_confirmation(Callback::new(do_webdav_download));
+                                            })
                                         />
                                     }
                                 }}
@@ -2631,7 +2842,7 @@ fn AboutSettingsTab(state: PlayerState) -> impl IntoView {
                     label="当前客户端版本"
                     hint="通过 GitHub Releases 检测最新 Setup 安装包并支持一键在线升级"
                 >
-                    <Cluster>
+                    <Cluster class="aria-settings-actions">
                         {move || view! {
                             <Badge
                                 label=format!("v{}", state.app_version.get())
@@ -2694,7 +2905,7 @@ fn AboutSettingsTab(state: PlayerState) -> impl IntoView {
                                         title=format!("发现新版本 v{}", info.latest_version)
                                         description=desc
                                     />
-                                    <Cluster end=true>
+                                    <Cluster class="aria-settings-actions" end=true>
                                         <Button
                                             label="查看发布页"
                                             icon=IconName::GLOBE
@@ -2748,25 +2959,34 @@ fn AboutSettingsTab(state: PlayerState) -> impl IntoView {
                     <span class="aria-kbd">"Space"</span>
                 </Row>
                 <Row label="快退 / 快进 5 秒">
-                    <Cluster>
+                    <Cluster class="aria-settings-actions">
                         <span class="aria-kbd">"←"</span>
                         <span class="aria-kbd">"→"</span>
                     </Cluster>
                 </Row>
                 <Row label="上一曲 / 下一曲">
-                    <Cluster>
+                    <Cluster class="aria-settings-actions">
                         <span class="aria-kbd">"Ctrl + ←"</span>
                         <span class="aria-kbd">"Ctrl + →"</span>
                     </Cluster>
                 </Row>
                 <Row label="音量增 / 减 5%">
-                    <Cluster>
+                    <Cluster class="aria-settings-actions">
                         <span class="aria-kbd">"↑"</span>
                         <span class="aria-kbd">"↓"</span>
                     </Cluster>
                 </Row>
                 <Row label="静音 / 取消静音">
                     <span class="aria-kbd">"M"</span>
+                </Row>
+                <Row label="收起全屏播放">
+                    <span class="aria-kbd">"Esc"</span>
+                </Row>
+                <Row label="返回 / 前进">
+                    <Cluster class="aria-settings-actions">
+                        <span class="aria-kbd">"Alt + ←"</span>
+                        <span class="aria-kbd">"Alt + →"</span>
+                    </Cluster>
                 </Row>
             </Card>
         </Stack>

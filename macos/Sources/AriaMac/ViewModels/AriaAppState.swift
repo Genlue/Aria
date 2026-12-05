@@ -111,6 +111,7 @@ final class AriaAppState {
 
     init() {
         let initialSettings = storage.getSettings()
+        searchSource = initialSettings.defaultSource
         let customCacheRoot = initialSettings.cacheDir.trimmingCharacters(in: .whitespacesAndNewlines)
         let cacheRoot = customCacheRoot.isEmpty ? nil : Self.usableCacheRoot(URL(fileURLWithPath: customCacheRoot, isDirectory: true))
         self.cache = CacheService(baseDir: storage.baseDir, cacheRoot: cacheRoot)
@@ -1462,6 +1463,9 @@ final class AriaAppState {
     }
 
     func saveSettings(_ newSettings: AppSettings) {
+        if newSettings.defaultSource != settings.defaultSource {
+            searchSource = newSettings.defaultSource
+        }
         if let saved = try? storage.saveSettings(newSettings) {
             settings = saved
         }
@@ -1480,6 +1484,7 @@ final class AriaAppState {
 
     func reloadFromStorage() {
         let lib = storage.getLibrary()
+        searchSource = lib.settings.defaultSource
         favorites = lib.favorites
         playlists = lib.playlists
         history = lib.history

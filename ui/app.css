@@ -2009,6 +2009,17 @@
   padding-right: 4px;
 }
 
+/* Settings action rows should wrap instead of crowding narrow desktop windows. */
+.aria-settings-actions {
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.aria-settings-actions > * {
+  min-width: 0;
+}
+
 /* Settings Columns detail header & Backup scope grid */
 .aria-column-head {
   display: flex;

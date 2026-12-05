@@ -740,17 +740,17 @@ pub fn NowPlayingView() -> impl IntoView {
                                             </div>
                                             <Slider
                                                 value=Signal::derive(move || state.settings.get().lyric_font_size)
-                                                min=18.0
+                                                min=16.0
                                                 max=40.0
                                                 step=1.0
                                                 label="歌词字号"
                                                 on_input=Callback::new(move |v: f64| {
-                                                    let clamped = v.clamp(18.0, 40.0).round();
+                                                    let clamped = v.clamp(16.0, 40.0).round();
                                                     state.settings.update(|s| s.lyric_font_size = clamped);
                                                 })
                                                 on_change=Callback::new(move |v: f64| {
                                                     let mut next = state.settings.get_untracked();
-                                                    next.lyric_font_size = v.clamp(18.0, 40.0).round();
+                                                    next.lyric_font_size = v.clamp(16.0, 40.0).round();
                                                     state.apply_settings(next);
                                                 })
                                             />
@@ -1528,7 +1528,7 @@ pub fn NowPlayingView() -> impl IntoView {
                             }
                             style=move || {
                                 let s = state.settings.get();
-                                let fs = s.lyric_font_size.clamp(18.0, 40.0);
+                                let fs = s.lyric_font_size.clamp(16.0, 40.0);
                                 let gap = s.lyric_line_gap.clamp(8.0, 44.0);
                                 let blur = s.lyric_blur_strength.clamp(0.0, 1.5);
                                 let active_scale = s.lyric_active_scale.clamp(1.0, 1.36);

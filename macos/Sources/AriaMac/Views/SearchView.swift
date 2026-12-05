@@ -19,7 +19,12 @@ struct SearchView: View {
                 .labelsHidden()
                 .pickerStyle(.segmented)
                 .frame(width: 340)
-                .onChange(of: state.searchSource) { _, _ in
+                .onChange(of: state.searchSource) { _, newSource in
+                    if state.settings.defaultSource != newSource {
+                        var updated = state.settings
+                        updated.defaultSource = newSource
+                        state.saveSettings(updated)
+                    }
                     if !state.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         state.performSearch()
                     }

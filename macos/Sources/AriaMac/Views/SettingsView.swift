@@ -27,20 +27,86 @@ struct SettingsView: View {
     @State private var isWebDAVBusy = false
     @State private var webdavBusyMessage = ""
     @State private var inspectedBackup: BackupInspectResult? = nil
+    @State private var selectedCategory: SettingsCategory = .generalAndAudio
+    @State private var showingEqualizer = false
+    @State private var pendingConfirmation: SettingsConfirmation? = nil
+    @State private var restoreFromLocalFile = false
+
+    private enum SettingsCategory: String, CaseIterable, Identifiable {
+        case generalAndAudio
+        case cacheAndStorage
+        case appearanceAndLyrics
+        case backupAndCloudSync
+        case shortcutsAndAbout
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .generalAndAudio: return "常规与音频"
+            case .cacheAndStorage: return "缓存与存储"
+            case .appearanceAndLyrics: return "外观与歌词"
+            case .backupAndCloudSync: return "备份与云同步"
+            case .shortcutsAndAbout: return "快捷键与关于"
+            }
+        }
+
+        var systemImage: String {
+            switch self {
+            case .generalAndAudio: return "slider.horizontal.3"
+            case .cacheAndStorage: return "internaldrive"
+            case .appearanceAndLyrics: return "paintpalette"
+            case .backupAndCloudSync: return "cloud"
+            case .shortcutsAndAbout: return "keyboard"
+            }
+        }
+    }
+
+    private enum SettingsConfirmation: String, Identifiable {
+        case clearAudioCache
+        case clearLyricCache
+        case clearLibraryCache
+        case replaceRestore
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .clearAudioCache: return "清空普通缓存？"
+            case .clearLyricCache: return "清空歌词缓存？"
+            case .clearLibraryCache: return "清空曲库离线缓存？"
+            case .replaceRestore: return "覆盖恢复备份？"
+            }
+        }
+
+        var message: String {
+            switch self {
+            case .clearAudioCache: return "普通音频缓存将被删除，下次播放时会重新下载。"
+            case .clearLyricCache: return "已缓存的歌词将被删除，下次播放时会重新获取。"
+            case .clearLibraryCache: return "曲库离线缓存将被删除，收藏与歌单本身不会受影响。"
+            case .replaceRestore: return "完全覆盖模式会替换所选范围内的本地数据，此操作不可撤销。建议先导出备份。"
+            }
+        }
+    }
 
     private var webdavDraftSignature: String {
         "\(webdavUrl)\u{0}\(webdavUsername)\u{0}\(webdavPassword)\u{0}\(webdavRemotePath)"
     }
 
     var body: some View {
-        Form {
-            updaterSection
-            generalAndAppearanceSection
-            cacheAndDownloadsSection
-            backupAndWebDAVSection
-            shortcutsSection
+        NavigationSplitView {
+            List(selection: $selectedCategory) {
+                ForEach(SettingsCategory.allCases) { category in
+                    Label(category.title, systemImage: category.systemImage)
+                        .tag(category)
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 240)
+        } detail: {
+            categoryForm
+                .formStyle(.grouped)
+                .navigationTitle(selectedCategory.title)
         }
-        .formStyle(.grouped)
         .onAppear {
             refreshCacheStats()
             syncWebDAVDraftsFromState()
@@ -66,9 +132,211 @@ struct SettingsView: View {
             }
             .environment(state)
         }
+        .sheet(isPresented: $showingEqualizer) {
+            EqPopoverView()
+                .environment(state)
+                .frame(minWidth: 360, minHeight: 280)
+        }
+        .confirmationDialog(
+            Text(pendingConfirmation?.title ?? ""),
+            isPresented: Binding(
+                get: { pendingConfirmation != nil },
+                set: { if !$0 { pendingConfirmation = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("确认", role: .destructive) {
+                performConfirmedAction(pendingConfirmation)
+                pendingConfirmation = nil
+            }
+            Button("取消", role: .cancel) { pendingConfirmation = nil }
+        } message: {
+            Text(pendingConfirmation?.message ?? "")
+        }
     }
 
-    // MARK: - 1. 软件更新与关于
+    @ViewBuilder
+    private var categoryForm: some View {
+        switch selectedCategory {
+        case .generalAndAudio:
+            generalAndAudioSection
+        case .cacheAndStorage:
+            cacheAndStorageSection
+        case .appearanceAndLyrics:
+            appearanceAndLyricsSection
+        case .backupAndCloudSync:
+            backupAndWebDAVSection
+        case .shortcutsAndAbout:
+            shortcutsAndAboutForm
+        }
+    }
+
+    // MARK: - 常规与音频
+
+    private var generalAndAudioSection: some View {
+        Form {
+            Section("音频与搜索") {
+                Picker("优先音质", selection: settingBinding(\.quality)) {
+                    Text("标准 (128k)").tag("128k")
+                    Text("高品 (320k)").tag("320k")
+                    Text("无损 (FLAC)").tag("flac")
+                    Text("母带 (Hi-Res)").tag("flac24bit")
+                }
+
+                Picker("默认平台", selection: settingBinding(\.defaultSource)) {
+                    Text("全平台").tag("all")
+                    Text("网易云").tag("wy")
+                    Text("QQ音乐").tag("tx")
+                    Text("酷狗").tag("kg")
+                    Text("酷我").tag("kw")
+                }
+
+                Picker("列表每页数量", selection: settingBinding(\.pageSize)) {
+                    Text("20 首").tag(UInt32(20))
+                    Text("50 首").tag(UInt32(50))
+                    Text("100 首").tag(UInt32(100))
+                    Text("200 首").tag(UInt32(200))
+                }
+                Text("用于搜索结果及支持分页的列表")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Button {
+                    showingEqualizer = true
+                } label: {
+                    HStack {
+                        Label("均衡器", systemImage: "slider.horizontal.3")
+                        Spacer()
+                        Text(state.eqPreset == "flat" ? "默认" : state.eqPreset)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            Section("下载") {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("下载目录")
+                            .font(.subheadline)
+                        Text(state.settings.downloadDir)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                    }
+                    Spacer()
+                    Button("选择下载目录") {
+                        pickDownloadDirectory()
+                    }
+                    .buttonStyle(.bordered)
+                    Button("打开目录") {
+                        openDownloadDirectory()
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+        }
+    }
+
+    // MARK: - 外观与歌词
+
+    private var appearanceAndLyricsSection: some View {
+        Form {
+            Section("外观") {
+                Picker("主题模式", selection: settingBinding(\.themeMode)) {
+                    Text("深色").tag("dark")
+                    Text("浅色").tag("light")
+                    Text("跟随系统").tag("system")
+                }
+
+                Picker("强调色", selection: settingBinding(\.accentColor)) {
+                    Text("靛紫").tag("indigo")
+                    Text("海蓝").tag("blue")
+                    Text("品红").tag("pink")
+                    Text("琥珀").tag("orange")
+                    Text("翠绿").tag("green")
+                    Text("青碧").tag("teal")
+                    Text("紫罗兰").tag("purple")
+                }
+
+                Picker("播放页封面样式", selection: settingBinding(\.npCoverMode)) {
+                    Text("方形封面").tag("square")
+                    Text("黑胶唱片").tag("vinyl")
+                }
+
+                Toggle("播放页流体背景", isOn: settingBinding(\.npBgFlow))
+
+                Picker("背景动效", selection: Binding(
+                    get: { state.settings.npBgEffect },
+                    set: settingBinding(\.npBgEffect).wrappedValue
+                )) {
+                    Text("流体").tag("fluid")
+                    Text("极光").tag("aurora")
+                    Text("旋涡").tag("vortex")
+                    Text("律动").tag("pulse")
+                    Text("棱镜").tag("prism")
+                }
+                .onChange(of: state.settings.npBgEffect) { _, _ in
+                    if !state.settings.npBgFlow {
+                        settingBinding(\.npBgFlow).wrappedValue = true
+                    }
+                }
+
+                Slider(value: settingBinding(\.npBgIntensity), in: 0.2...1.8, step: 0.05) {
+                    Text("背景动效强度 (\(String(format: "%.2f", state.settings.npBgIntensity)))")
+                }
+
+                Slider(value: settingBinding(\.npBgSpeed), in: 0.4...2.5, step: 0.05) {
+                    Text("背景流动速度 (\(String(format: "%.2f", state.settings.npBgSpeed))×)")
+                }
+            }
+
+            Section("歌词排版与景深") {
+                Picker("歌词对齐方式", selection: Binding(
+                    get: { state.settings.lyricAlign == "center" ? "center" : "left" },
+                    set: { settingBinding(\.lyricAlign).wrappedValue = $0 }
+                )) {
+                    Text("居左对齐").tag("left")
+                    Text("居中对齐").tag("center")
+                }
+
+                Slider(value: settingBinding(\.lyricFontSize), in: 16...40, step: 1) {
+                    Text("歌词字号 (\(Int(state.settings.lyricFontSize)) pt)")
+                }
+                Slider(value: settingBinding(\.lyricLineGap), in: 8...44, step: 1) {
+                    Text("歌词行间距 (\(Int(state.settings.lyricLineGap)) pt)")
+                }
+                Slider(value: settingBinding(\.lyricActiveScale), in: 1.0...1.36, step: 0.02) {
+                    Text("当前行放大 (\(String(format: "%.2f", state.settings.lyricActiveScale))×)")
+                }
+                Slider(value: settingBinding(\.lyricDimStrength), in: 0...1.5, step: 0.05) {
+                    Text("非当前行压暗 (\(String(format: "%.2f", state.settings.lyricDimStrength)))")
+                }
+                Slider(value: settingBinding(\.lyricBlurStrength), in: 0...1.5, step: 0.05) {
+                    Text("远景柔焦 (\(String(format: "%.2f", state.settings.lyricBlurStrength)))")
+                }
+                Slider(value: settingBinding(\.lyricAnchorOffset), in: -0.20...0.30, step: 0.02) {
+                    Text("当前行高度 (\(String(format: "%+.0f%%", state.settings.lyricAnchorOffset * 100)))")
+                }
+
+                Toggle("显示翻译歌词", isOn: settingBinding(\.showTranslation))
+
+                Button("恢复默认歌词外观") {
+                    restoreDefaultLyricAppearance()
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+    }
+
+    // MARK: - 软件更新与关于
 
     private var updaterSection: some View {
         Section("软件更新与关于") {
@@ -164,72 +432,11 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - 2. 通用与外观
+    // MARK: - 缓存与存储
 
-    private var generalAndAppearanceSection: some View {
-        Section("通用与外观") {
-            Picker("主题模式", selection: settingBinding(\.themeMode)) {
-                Text("深色").tag("dark")
-                Text("浅色").tag("light")
-                Text("跟随系统").tag("system")
-            }
-
-            Picker("强调色", selection: settingBinding(\.accentColor)) {
-                Text("靛紫").tag("indigo")
-                Text("海蓝").tag("blue")
-                Text("品红").tag("pink")
-                Text("琥珀").tag("orange")
-                Text("翠绿").tag("green")
-                Text("青碧").tag("teal")
-                Text("紫罗兰").tag("purple")
-            }
-
-            Picker("优先音质", selection: settingBinding(\.quality)) {
-                Text("标准 (128k)").tag("128k")
-                Text("高品 (320k)").tag("320k")
-                Text("无损 (FLAC)").tag("flac")
-                Text("母带 (Hi-Res)").tag("flac24bit")
-            }
-
-            Picker("默认平台", selection: settingBinding(\.defaultSource)) {
-                Text("全平台").tag("all")
-                Text("网易云").tag("wy")
-                Text("QQ音乐").tag("tx")
-                Text("酷狗").tag("kg")
-                Text("酷我").tag("kw")
-            }
-
-            Picker("每页搜索结果数", selection: settingBinding(\.pageSize)) {
-                Text("20 首").tag(UInt32(20))
-                Text("30 首").tag(UInt32(30))
-                Text("50 首").tag(UInt32(50))
-                Text("100 首").tag(UInt32(100))
-            }
-
-            Toggle("显示翻译歌词", isOn: settingBinding(\.showTranslation))
-
-            Picker("播放页封面样式", selection: settingBinding(\.npCoverMode)) {
-                Text("方形封面").tag("square")
-                Text("黑胶唱片").tag("vinyl")
-            }
-
-            Toggle("播放页流体背景", isOn: settingBinding(\.npBgFlow))
-
-            Picker("歌词对齐方式", selection: settingBinding(\.lyricAlign)) {
-                Text("居左对齐").tag("left")
-                Text("居中对齐").tag("center")
-            }
-
-            Slider(value: settingBinding(\.lyricFontSize), in: 18...38, step: 1) {
-                Text("歌词字号 (\(Int(state.settings.lyricFontSize)) pt)")
-            }
-        }
-    }
-
-    // MARK: - 3. 缓存与下载
-
-    private var cacheAndDownloadsSection: some View {
-        Section("缓存与下载") {
+    private var cacheAndStorageSection: some View {
+        Form {
+        Section("缓存") {
             Toggle("启用音频与歌词缓存", isOn: settingBinding(\.cacheEnabled))
             Toggle("曲库歌曲自动离线缓存", isOn: settingBinding(\.libraryDownloadCacheEnabled))
             Toggle("清理缓存时保护收藏与歌单歌曲", isOn: settingBinding(\.protectFavoriteCache))
@@ -246,7 +453,7 @@ struct SettingsView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("缓存占用")
+                    Text("普通缓存占用")
                         .font(.subheadline.weight(.medium))
                     Spacer()
                     if cacheStats.maxBytes > 0 {
@@ -273,76 +480,22 @@ struct SettingsView: View {
             }
             .padding(.vertical, 2)
 
-            VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
-                    Button {
-                        state.syncLibraryCache()
-                    } label: {
-                        if state.isSyncingLibraryCache {
-                            HStack(spacing: 6) {
-                                ProgressView().controlSize(.small)
-                                Text("同步曲库缓存中…")
-                            }
-                        } else {
-                            Text("同步曲库离线缓存")
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(state.isSyncingLibraryCache)
-
-                    Button("管理缓存条目") {
-                        showingCacheManager = true
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button("在 Finder 中打开") {
-                        NSWorkspace.shared.open(state.cache.cacheDir)
-                    }
-                    .buttonStyle(.bordered)
+                    cacheActionButtons
                 }
-
-                HStack(spacing: 8) {
-                    Button("清空普通缓存") {
-                        state.clearCache(scope: "audio")
-                        refreshCacheStats()
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button("清空歌词缓存") {
-                        state.clearCache(scope: "lyrics")
-                        refreshCacheStats()
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button("清空曲库缓存") {
-                        state.clearCache(scope: "library_downloads")
-                        refreshCacheStats()
-                    }
-                    .buttonStyle(.bordered)
+                VStack(alignment: .leading, spacing: 8) {
+                    cacheActionButtons
                 }
             }
 
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("下载目录")
-                        .font(.subheadline)
-                    Text(state.settings.downloadDir)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    cacheClearButtons
                 }
-                Spacer()
-                Button("选择下载目录") {
-                    pickDownloadDirectory()
+                VStack(alignment: .leading, spacing: 8) {
+                    cacheClearButtons
                 }
-                .buttonStyle(.bordered)
-
-                Button("打开目录") {
-                    openDownloadDirectory()
-                }
-                .buttonStyle(.bordered)
             }
 
             HStack(spacing: 10) {
@@ -372,12 +525,60 @@ struct SettingsView: View {
                 }
             }
         }
+        }
     }
 
-    // MARK: - 4. 备份与 WebDAV 云同步
+    @ViewBuilder
+    private var cacheActionButtons: some View {
+        Button {
+            state.syncLibraryCache()
+        } label: {
+            if state.isSyncingLibraryCache {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("同步曲库缓存中…")
+                }
+            } else {
+                Text("同步曲库离线缓存")
+            }
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(state.isSyncingLibraryCache)
+
+        Button("管理缓存条目") {
+            showingCacheManager = true
+        }
+        .buttonStyle(.bordered)
+
+        Button("在 Finder 中打开") {
+            NSWorkspace.shared.open(state.cache.cacheDir)
+        }
+        .buttonStyle(.bordered)
+    }
+
+    @ViewBuilder
+    private var cacheClearButtons: some View {
+        Button("清空普通缓存") {
+            pendingConfirmation = .clearAudioCache
+        }
+        .buttonStyle(.bordered)
+
+        Button("清空歌词缓存") {
+            pendingConfirmation = .clearLyricCache
+        }
+        .buttonStyle(.bordered)
+
+        Button("清空曲库缓存") {
+            pendingConfirmation = .clearLibraryCache
+        }
+        .buttonStyle(.bordered)
+    }
+
+    // MARK: - 备份与云同步
 
     private var backupAndWebDAVSection: some View {
-        Section("备份与 WebDAV 云同步（坚果云兼容）") {
+        Form {
+        Section("WebDAV 云同步（坚果云兼容）") {
             HStack {
                 Text("上次同步：\(state.settings.webdavLastSyncAt.map(AriaFormatting.formatRelativeOrDate) ?? "从未同步")")
                     .font(.caption)
@@ -404,11 +605,13 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("备份内容范围")
                     .font(.subheadline.weight(.medium))
-                HStack(spacing: 16) {
-                    Toggle("自定义音源", isOn: $backupScopes.sources)
-                    Toggle("应用设置", isOn: $backupScopes.settings)
-                    Toggle("自建歌单", isOn: $backupScopes.playlists)
-                    Toggle("我喜欢的", isOn: $backupScopes.favorites)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 16) {
+                        backupScopeToggles
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        backupScopeToggles
+                    }
                 }
                 .toggleStyle(.checkbox)
             }
@@ -422,59 +625,34 @@ struct SettingsView: View {
             Toggle("导出/上传包含 WebDAV 账号密码", isOn: $includeCredentialsInBackup)
             Toggle("恢复时保留本地凭据", isOn: $preserveLocalCredentials)
 
-            VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
-                    Button("保存配置") {
-                        persistWebDAVDrafts(silent: false)
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button("测试连接") {
-                        testWebDAV()
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button("预览云端备份") {
-                        inspectWebDAV()
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button("上传到云端") {
-                        uploadWebDAV()
-                    }
-                    .buttonStyle(.borderedProminent)
-
-                    Button("从云端恢复") {
-                        downloadWebDAV()
-                    }
-                    .buttonStyle(.bordered)
+                    webdavActionButtons
                 }
-                .disabled(isWebDAVBusy)
+                VStack(alignment: .leading, spacing: 8) {
+                    webdavActionButtons
+                }
+            }
+            .disabled(isWebDAVBusy)
 
+            ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
-                    Button("导出 JSON 文件") {
-                        exportBackupFile()
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button("导入 JSON 文件") {
-                        importBackupFile()
-                    }
-                    .buttonStyle(.bordered)
-
-                    Spacer()
-
-                    if isWebDAVBusy {
-                        HStack(spacing: 6) {
-                            ProgressView()
-                                .controlSize(.small)
-                            Text(webdavBusyMessage)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
+                    backupFileButtons
                 }
-                .disabled(isWebDAVBusy)
+                VStack(alignment: .leading, spacing: 8) {
+                    backupFileButtons
+                }
+            }
+            .disabled(isWebDAVBusy)
+
+            if isWebDAVBusy {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(webdavBusyMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             if !webdavStatus.isEmpty {
@@ -510,7 +688,7 @@ struct SettingsView: View {
 
                     HStack {
                         Button("按当前选项恢复此云端备份") {
-                            downloadWebDAV()
+                            requestRestoreBackup()
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
@@ -521,17 +699,76 @@ struct SettingsView: View {
                 .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         }
+        }
     }
 
-    // MARK: - 5. 快捷键参考
+    @ViewBuilder
+    private var backupScopeToggles: some View {
+        Toggle("自定义音源", isOn: $backupScopes.sources)
+        Toggle("应用设置", isOn: $backupScopes.settings)
+        Toggle("自建歌单", isOn: $backupScopes.playlists)
+        Toggle("我喜欢的", isOn: $backupScopes.favorites)
+    }
+
+    @ViewBuilder
+    private var webdavActionButtons: some View {
+        Button("保存配置") {
+            persistWebDAVDrafts(silent: false)
+        }
+        .buttonStyle(.bordered)
+
+        Button("测试连接") {
+            testWebDAV()
+        }
+        .buttonStyle(.bordered)
+
+        Button("预览云端备份") {
+            inspectWebDAV()
+        }
+        .buttonStyle(.bordered)
+
+        Button("上传到云端") {
+            uploadWebDAV()
+        }
+        .buttonStyle(.borderedProminent)
+
+        Button("从云端恢复") {
+            requestRestoreBackup()
+        }
+        .buttonStyle(.bordered)
+    }
+
+    @ViewBuilder
+    private var backupFileButtons: some View {
+        Button("导出 JSON 文件") {
+            exportBackupFile()
+        }
+        .buttonStyle(.bordered)
+
+        Button("导入 JSON 文件") {
+            requestRestoreBackup(localFile: true)
+        }
+        .buttonStyle(.bordered)
+    }
+
+    // MARK: - 快捷键与关于
+
+    private var shortcutsAndAboutForm: some View {
+        Form {
+            updaterSection
+            shortcutsSection
+        }
+    }
 
     private var shortcutsSection: some View {
         Section("快捷键参考") {
-            shortcutRow(keys: "Space", description: "播放 / 暂停")
+            shortcutRow(keys: "Space / ⌘P", description: "播放 / 暂停")
             shortcutRow(keys: "← / →", description: "快退 / 快进 5 秒")
-            shortcutRow(keys: "↑ / ↓", description: "调节音量")
-            shortcutRow(keys: "M", description: "静音 / 取消静音")
-            shortcutRow(keys: "Esc", description: "收起全屏播放")
+            shortcutRow(keys: "⌘← / ⌘→", description: "上一首 / 下一首")
+            shortcutRow(keys: "⌘↑ / ⌘↓", description: "增大 / 减小音量")
+            shortcutRow(keys: "⌘M", description: "静音 / 取消静音")
+            shortcutRow(keys: "Esc", description: "收起播放页")
+            shortcutRow(keys: "⌘L", description: "打开 / 收起播放页")
             shortcutRow(keys: "⌘,", description: "打开设置")
         }
     }
@@ -558,11 +795,60 @@ struct SettingsView: View {
                 var updated = state.settings
                 updated[keyPath: keyPath] = newValue
                 state.saveSettings(updated)
+                if keyPath == \.defaultSource {
+                    state.searchSource = newValue
+                }
                 if keyPath == \.cacheMaxMb || keyPath == \.cacheEnabled || keyPath == \.libraryDownloadCacheEnabled {
                     refreshCacheStats()
                 }
             }
         )
+    }
+
+    private func restoreDefaultLyricAppearance() {
+        let defaults = AppSettings()
+        var updated = state.settings
+        updated.lyricFontSize = defaults.lyricFontSize
+        updated.lyricLineGap = defaults.lyricLineGap
+        updated.lyricBlurStrength = defaults.lyricBlurStrength
+        updated.lyricAlign = defaults.lyricAlign
+        updated.lyricAnchorOffset = defaults.lyricAnchorOffset
+        updated.lyricActiveScale = defaults.lyricActiveScale
+        updated.lyricDimStrength = defaults.lyricDimStrength
+        state.saveSettings(updated)
+    }
+
+    private func requestRestoreBackup(localFile: Bool = false) {
+        restoreFromLocalFile = localFile
+        if importMode == .replace {
+            pendingConfirmation = .replaceRestore
+        } else if localFile {
+            importBackupFile()
+        } else {
+            downloadWebDAV()
+        }
+    }
+
+    private func performConfirmedAction(_ confirmation: SettingsConfirmation?) {
+        switch confirmation {
+        case .clearAudioCache:
+            state.clearCache(scope: "audio")
+            refreshCacheStats()
+        case .clearLyricCache:
+            state.clearCache(scope: "lyrics")
+            refreshCacheStats()
+        case .clearLibraryCache:
+            state.clearCache(scope: "library_downloads")
+            refreshCacheStats()
+        case .replaceRestore:
+            if restoreFromLocalFile {
+                importBackupFile()
+            } else {
+                downloadWebDAV()
+            }
+        case nil:
+            break
+        }
     }
 
     private func validHttpUrl(_ raw: String) -> URL? {

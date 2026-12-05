@@ -298,6 +298,7 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
                     playlists = lib.playlists,
                     history = lib.history,
                     settings = lib.settings,
+                    searchSource = lib.settings.defaultSource,
                     playMode = mode,
                     playStats = stats,
                     downloads = downloads,
@@ -381,6 +382,9 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateSearchSource(source: String) {
         _ui.update { it.copy(searchSource = source) }
+        _ui.value.settings?.let { settings ->
+            if (settings.defaultSource != source) saveSettings(settings.copy(defaultSource = source))
+        }
         if (_ui.value.searchQuery.isNotBlank()) search()
     }
 
@@ -1825,10 +1829,16 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Settings, EQ, Cache, Backup & WebDAV ----
 
     fun saveSettings(updated: FfiAppSettings) {
-        _ui.update { it.copy(settings = updated) }
+        _ui.update {
+            val sourceChanged = it.settings?.defaultSource != updated.defaultSource
+            it.copy(settings = updated, searchSource = if (sourceChanged) updated.defaultSource else it.searchSource)
+        }
         viewModelScope.launch {
             val saved = repo.saveSettings(updated)
-            _ui.update { it.copy(settings = saved) }
+            _ui.update {
+                val sourceChanged = it.settings?.defaultSource != saved.defaultSource
+                it.copy(settings = saved, searchSource = if (sourceChanged) saved.defaultSource else it.searchSource)
+            }
         }
     }
 
