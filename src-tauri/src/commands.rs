@@ -42,7 +42,8 @@ fn promote_all_library_tracks_from_regular(state: &AppState) -> usize {
     for pl in lib.playlists {
         tracks.extend(pl.tracks);
     }
-    state.cache.promote_tracks_from_regular_cache(&tracks)
+    let adopted = state.cache.adopt_existing_library_files(&tracks);
+    adopted + state.cache.promote_tracks_from_regular_cache(&tracks)
 }
 
 fn open_folder_in_os(dir: &Path) -> Result<(), String> {
@@ -441,8 +442,14 @@ pub fn lx_source_get_script(state: State<'_, AppState>, id: String) -> Result<St
 
 #[tauri::command]
 pub fn library_load(state: State<'_, AppState>) -> Result<LibraryState, String> {
+    let lib = state.storage.get_library();
+    let mut tracks = lib.favorites.clone();
+    for pl in &lib.playlists {
+        tracks.extend(pl.tracks.clone());
+    }
+    let _ = state.cache.adopt_existing_library_files(&tracks);
     sync_library_membership(&state);
-    Ok(state.storage.get_library())
+    Ok(lib)
 }
 
 #[tauri::command]
@@ -1163,6 +1170,11 @@ pub fn update_open_url(url: Option<String>) -> Result<(), String> {
 /* ---- Backup, Import/Export & WebDAV Sync Commands ---- */
 
 fn sync_cache_after_restore(state: &State<'_, AppState>, summary: &BackupApplySummary) {
+    let mut tracks = summary.library.favorites.clone();
+    for pl in &summary.library.playlists {
+        tracks.extend(pl.tracks.clone());
+    }
+    let _ = state.cache.adopt_existing_library_files(&tracks);
     sync_library_membership(state);
     if summary.library.settings.library_download_cache_enabled {
         let _ = promote_all_library_tracks_from_regular(state);

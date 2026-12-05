@@ -142,6 +142,26 @@ struct MainWindowView: View {
 
     private var sidebar: some View {
         List(selection: sidebarSelection) {
+            Section {
+                Button {
+                    state.navigateTo(.discover)
+                } label: {
+                    HStack(spacing: 10) {
+                        AriaBrandMarkView(size: 32)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Aria")
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(.primary)
+                            Text("v\(AriaAppInfo.currentVersion)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .buttonStyle(.plain)
+            }
+
             Section("音乐") {
                 sidebarRow(.discover)
                 sidebarRow(.search)
@@ -612,6 +632,63 @@ private extension View {
 }
 
 // MARK: - Shared Reusable Views
+
+struct AriaBrandMarkView: View {
+    var size: CGFloat = 34
+    var showTile: Bool = true
+
+    var body: some View {
+        let mark = Canvas { ctx, sz in
+            // Exact geometry from AriaLogo.svg centered in 300x300 viewBox (+6 X shift)
+            let scale = min(sz.width, sz.height) / 300.0
+            let shiftX = 6.0
+            let strokeW = 24.0 * scale
+            let red = Color(red: 1.0, green: 0.0, blue: 0.0)
+            let style = StrokeStyle(lineWidth: strokeW, lineCap: .round, lineJoin: .round)
+
+            func pt(_ x: Double, _ y: Double) -> CGPoint {
+                CGPoint(x: (x + shiftX) * scale, y: y * scale)
+            }
+
+            let dotR = 12.0 * scale
+            let dotCenter = pt(46.0, 150.0)
+            let dotRect = CGRect(
+                x: dotCenter.x - dotR,
+                y: dotCenter.y - dotR,
+                width: dotR * 2,
+                height: dotR * 2
+            )
+            ctx.fill(Path(ellipseIn: dotRect), with: .color(red))
+
+            var lines = Path()
+            lines.move(to: pt(80.0, 126.0))
+            lines.addLine(to: pt(80.0, 174.0))
+            lines.move(to: pt(114.0, 92.0))
+            lines.addLine(to: pt(114.0, 208.0))
+            lines.move(to: pt(178.0, 214.0))
+            lines.addLine(to: pt(148.0, 244.0))
+            lines.addLine(to: pt(148.0, 56.0))
+            lines.addLine(to: pt(242.0, 150.0))
+            lines.addLine(to: pt(216.0, 176.0))
+            lines.move(to: pt(148.0, 162.0))
+            lines.addLine(to: pt(201.0, 109.0))
+            ctx.stroke(lines, with: .color(red), style: style)
+        }
+
+        if showTile {
+            mark
+                .padding(size * 0.14)
+                .frame(width: size, height: size)
+                .background(.white, in: RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+                        .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.6)
+                )
+        } else {
+            mark.frame(width: size, height: size)
+        }
+    }
+}
 
 struct CoverArtView: View {
     let url: String?

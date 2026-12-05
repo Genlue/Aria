@@ -754,7 +754,8 @@ impl AriaCore {
         for pl in lib.playlists {
             tracks.extend(pl.tracks);
         }
-        self.cache.promote_tracks_from_regular_cache(&tracks)
+        let adopted = self.cache.adopt_existing_library_files(&tracks);
+        adopted + self.cache.promote_tracks_from_regular_cache(&tracks)
     }
 }
 
@@ -1157,8 +1158,14 @@ impl AriaCore {
     // ---- Library & Settings ----
 
     pub fn library_load(&self) -> FfiLibraryState {
+        let lib = self.storage.get_library();
+        let mut tracks = lib.favorites.clone();
+        for pl in &lib.playlists {
+            tracks.extend(pl.tracks.clone());
+        }
+        let _ = self.cache.adopt_existing_library_files(&tracks);
         self.sync_library_membership();
-        self.storage.get_library().into()
+        lib.into()
     }
 
     pub fn library_toggle_favorite(&self, track: FfiTrack) -> Result<bool, AriaError> {

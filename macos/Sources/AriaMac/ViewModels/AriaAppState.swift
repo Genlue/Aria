@@ -131,6 +131,7 @@ final class AriaAppState {
         playStats = storage.getPlayStats()
         downloads = storage.getDownloads()
         lxSources = storage.listLxSources()
+        cache.adoptExistingLibraryFiles(tracks: favorites + playlists.flatMap(\.tracks))
         player.setVolume(volume)
         player.setMuted(isMuted)
 
@@ -1016,7 +1017,7 @@ final class AriaAppState {
 
         Task {
             defer { self.isSyncingLibraryCache = false }
-            var newlyCached = 0
+            var newlyCached = cache.adoptExistingLibraryFiles(tracks: targets)
             for track in targets {
                 if cache.isLibraryCached(track: track) {
                     continue
@@ -1461,6 +1462,7 @@ final class AriaAppState {
         playStats = storage.getPlayStats()
         downloads = storage.getDownloads()
         lxSources = storage.listLxSources()
+        cache.adoptExistingLibraryFiles(tracks: favorites + playlists.flatMap(\.tracks))
         playMode = PlayMode(rawValue: lib.settings.playMode) ?? .loopList
         volume = lib.settings.volume
         player.setVolume(volume)

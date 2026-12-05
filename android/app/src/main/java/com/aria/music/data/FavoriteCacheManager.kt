@@ -684,9 +684,15 @@ class FavoriteCacheManager(private val context: Context) {
         return ext in setOf("mp3", "flac", "m4a", "ogg", "opus", "wav", "aac")
     }
 
+    private val cacheTagRegex = Regex("^(.*?)\\s*\\[([^\\]]{1,40})]$")
+
     private fun stripExtensionAndTag(fileName: String): String {
         val noExt = fileName.substringBeforeLast('.')
-        return noExt.replace(Regex("\\s*\\[(wy|tx|kg|kw|local)_[^\\]]+\\]$", RegexOption.IGNORE_CASE), "")
+        // Cache tags look like " [wy_1001]" / " [lx_xxx_abc]" — the underscore is the reliable
+        // marker, so legitimate brackets such as "Song [Live]" are preserved.
+        val match = cacheTagRegex.matchEntire(noExt) ?: return noExt
+        val inner = match.groupValues[2]
+        return if (inner.contains('_')) match.groupValues[1].trim() else noExt
     }
 
     private fun normalizeMatchKey(raw: String): String {

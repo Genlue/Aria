@@ -73,6 +73,7 @@ struct SettingsView: View {
     private var updaterSection: some View {
         Section("软件更新与关于") {
             HStack(spacing: 12) {
+                AriaBrandMarkView(size: 40)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Aria macOS v\(AriaAppInfo.currentVersion)")
                         .font(.headline)

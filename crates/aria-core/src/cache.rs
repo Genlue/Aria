@@ -785,6 +785,170 @@ impl CacheManager {
         format!("{base} [{safe_id}].{ext}")
     }
 
+    /// Single-pass O(N) adoption of pre-existing audio files in `library_download_dir`
+    /// whose index metadata was missing or wiped across reinstall/restore.
+    pub fn adopt_existing_library_files(&self, tracks: &[Track]) -> usize {
+        if tracks.is_empty() {
+            return 0;
+        }
+        let Ok(read_dir) = fs::read_dir(&self.library_download_dir) else {
+            return 0;
+        };
+
+        struct DiskCandidate {
+            file_name: String,
+            size_bytes: u64,
+        }
+
+        let mut candidates = Vec::new();
+        let mut by_stem: HashMap<String, Vec<usize>> = HashMap::new();
+
+        for entry in read_dir.flatten() {
+            let path = entry.path();
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if !meta.is_file() || meta.len() < MIN_REMOTE_AUDIO_BYTES {
+                continue;
+            }
+            let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !is_supported_audio_filename(file_name) {
+                continue;
+            }
+            let stem_clean = strip_song_extension_and_tag(file_name);
+            let stem_norm = normalize_cache_match_key(&stem_clean);
+            let idx = candidates.len();
+            candidates.push(DiskCandidate {
+                file_name: file_name.to_string(),
+                size_bytes: meta.len(),
+            });
+            if !stem_norm.is_empty() {
+                by_stem.entry(stem_norm).or_default().push(idx);
+            }
+        }
+
+        if candidates.is_empty() {
+            return 0;
+        }
+
+        let Ok(mut guard) = self.library_index.write() else {
+            return 0;
+        };
+
+        let mut used_files: HashSet<String> = guard
+            .tracks
+            .values()
+            .map(|e| e.file_name.to_ascii_lowercase())
+            .collect();
+
+        let now = now_epoch_secs();
+        let mut adopted = 0usize;
+
+        for track in tracks {
+            if track.source.eq_ignore_ascii_case("local") {
+                continue;
+            }
+            let t_key = make_track_key(track);
+            if guard
+                .tracks
+                .get(&t_key)
+                .is_some_and(|e| is_valid_file(&self.library_download_dir.join(&e.file_name)))
+            {
+                continue;
+            }
+
+            let title = track.name.trim();
+            let artist = track.artist.trim();
+            let primary_artist = artist
+                .split(&['/', ',', '、', '&'][..])
+                .next()
+                .map(str::trim)
+                .unwrap_or("");
+
+            let mut stems = Vec::new();
+            if !artist.is_empty() {
+                stems.push(normalize_cache_match_key(&format!("{artist} - {title}")));
+                stems.push(normalize_cache_match_key(&sanitize_song_filename(&format!(
+                    "{artist} - {title}"
+                ))));
+                stems.push(normalize_cache_match_key(&format!("{title} - {artist}")));
+            }
+            if !primary_artist.is_empty() && primary_artist != artist {
+                stems.push(normalize_cache_match_key(&format!(
+                    "{primary_artist} - {title}"
+                )));
+            }
+
+            let mut matched_idx: Option<usize> = None;
+            for stem in stems {
+                if stem.is_empty() {
+                    continue;
+                }
+                if let Some(hits) = by_stem.get(&stem) {
+                    if let Some(&best_i) = hits
+                        .iter()
+                        .filter(|&&i| !used_files.contains(&candidates[i].file_name.to_ascii_lowercase()))
+                        .max_by_key(|&&i| candidates[i].size_bytes)
+                    {
+                        matched_idx = Some(best_i);
+                        break;
+                    }
+                }
+            }
+
+            if matched_idx.is_none() {
+                let title_norm = normalize_cache_match_key(title);
+                if title_norm.chars().count() >= 2 {
+                    if let Some(hits) = by_stem.get(&title_norm) {
+                        let unused: Vec<usize> = hits
+                            .iter()
+                            .copied()
+                            .filter(|&i| !used_files.contains(&candidates[i].file_name.to_ascii_lowercase()))
+                            .collect();
+                        if unused.len() == 1 {
+                            matched_idx = Some(unused[0]);
+                        }
+                    }
+                }
+            }
+
+            if let Some(i) = matched_idx {
+                let cand = &candidates[i];
+                let quality = if cand.file_name.to_ascii_lowercase().ends_with(".flac") {
+                    "flac".to_string()
+                } else {
+                    "320k".to_string()
+                };
+                used_files.insert(cand.file_name.to_ascii_lowercase());
+                guard.tracks.insert(
+                    t_key.clone(),
+                    CachedAudioEntry {
+                        cache_key: t_key,
+                        track_key: make_track_key(track),
+                        track: track.clone(),
+                        requested_quality: quality.clone(),
+                        actual_quality: quality,
+                        actual_source: track.source.clone(),
+                        file_name: cand.file_name.clone(),
+                        size_bytes: cand.size_bytes,
+                        created_at: now,
+                        last_accessed_at: now,
+                        play_count: 1,
+                    },
+                );
+                adopted += 1;
+            }
+        }
+        drop(guard);
+
+        if adopted > 0 {
+            let _ = self.persist_library_index();
+        }
+        adopted
+    }
+
     /// Remove library download cache files for any track no longer in favorites or playlists.
     pub fn prune_library_downloads(&self, active_library_keys: &HashSet<String>) -> usize {
         let mut to_delete = Vec::new();
@@ -1675,6 +1839,51 @@ fn sanitize_song_filename(name: &str) -> String {
     } else {
         trimmed.chars().take(120).collect()
     }
+}
+
+fn is_supported_audio_filename(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if lower.starts_with('.') || lower.ends_with(".part") || lower.ends_with(".tmp") {
+        return false;
+    }
+    matches!(
+        Path::new(&lower).extension().and_then(|e| e.to_str()),
+        Some("mp3" | "flac" | "m4a" | "ogg" | "opus" | "wav" | "aac")
+    )
+}
+
+fn strip_song_extension_and_tag(file_name: &str) -> String {
+    let no_ext = file_name
+        .rsplit_once('.')
+        .map(|(stem, _)| stem)
+        .unwrap_or(file_name)
+        .trim();
+    if let Some(open) = no_ext.rfind(" [") {
+        if no_ext.ends_with(']') && no_ext.len().saturating_sub(open) <= 42 {
+            // Cache tags look like " [wy_1001]" / " [lx_xxx_abc]" — the underscore is the
+            // reliable marker, which keeps legitimate brackets such as "Song [Live]" intact.
+            let inner = &no_ext[open + 2..no_ext.len() - 1];
+            if !inner.is_empty() && inner.len() <= 40 && inner.contains('_') {
+                return no_ext[..open].trim().to_string();
+            }
+        }
+    }
+    no_ext.to_string()
+}
+
+fn normalize_cache_match_key(raw: &str) -> String {
+    raw.chars()
+        .filter_map(|c| {
+            if c.is_whitespace()
+                || c.is_ascii_punctuation()
+                || matches!(c, '·' | '•' | '—' | '–')
+            {
+                None
+            } else {
+                Some(c.to_ascii_lowercase())
+            }
+        })
+        .collect()
 }
 
 fn cleanup_orphan_part_files(dir: &Path) {

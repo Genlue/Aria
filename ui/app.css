@@ -2563,7 +2563,8 @@
 }
 
 .aria-nav-brand .c-navinfo__media--app {
-  box-shadow: 0 2px 8px rgb(0 0 0 / calc(0.18 * var(--shadow-k)));
+  background: transparent;
+  box-shadow: none;
 }
 
 .aria-nav-brand .c-navinfo__title {

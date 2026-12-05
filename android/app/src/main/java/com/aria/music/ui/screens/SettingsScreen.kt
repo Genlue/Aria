@@ -3,6 +3,7 @@ package com.aria.music.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +34,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -571,11 +578,27 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
             }
 
             item {
-                val curVer = state.appVersion.ifBlank { "1.3.0" }
-                LiquidGlassSection(
-                    title = "软件更新与关于",
-                    subtitle = "当前版本：v$curVer"
-                ) {
+                val curVer = state.appVersion.ifBlank { "1.6.2" }
+                LiquidGlassSection {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        AriaBrandBadge(size = 44.dp)
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Aria · 软件更新与关于",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "当前版本：v$curVer",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         LiquidGlassButton(
                             onClick = { vm.checkForUpdates(silent = false) },
@@ -656,6 +679,42 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AriaBrandBadge(size: androidx.compose.ui.unit.Dp = 44.dp) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(size * 0.25f))
+            .background(Color.White)
+            .padding(size * 0.14f),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val s = kotlin.math.min(this.size.width, this.size.height) / 300f
+            val shiftX = 6f
+            val red = Color(0xFFFF0000)
+            val stroke = Stroke(width = 24f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+            fun p(x: Float, y: Float) = Offset((x + shiftX) * s, y * s)
+
+            drawCircle(color = red, radius = 12f * s, center = p(46f, 150f))
+            drawLine(color = red, start = p(80f, 126f), end = p(80f, 174f), strokeWidth = 24f * s, cap = StrokeCap.Round)
+            drawLine(color = red, start = p(114f, 92f), end = p(114f, 208f), strokeWidth = 24f * s, cap = StrokeCap.Round)
+            drawLine(color = red, start = p(148f, 162f), end = p(201f, 109f), strokeWidth = 24f * s, cap = StrokeCap.Round)
+
+            val path = Path().apply {
+                val p0 = p(178f, 214f)
+                moveTo(p0.x, p0.y)
+                lineTo(p(148f, 244f).x, p(148f, 244f).y)
+                lineTo(p(148f, 56f).x, p(148f, 56f).y)
+                lineTo(p(242f, 150f).x, p(242f, 150f).y)
+                lineTo(p(216f, 176f).x, p(216f, 176f).y)
+            }
+            drawPath(path = path, color = red, style = stroke)
         }
     }
 }

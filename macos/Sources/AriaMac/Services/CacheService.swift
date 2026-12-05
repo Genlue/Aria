@@ -430,6 +430,146 @@ final class CacheService: @unchecked Sendable {
         }
     }
 
+    @discardableResult
+    func adoptExistingLibraryFiles(tracks: [Track]) -> Int {
+        guard !tracks.isEmpty else { return 0 }
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(
+            at: libraryCacheDir,
+            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return 0
+        }
+
+        let audioExts: Set<String> = ["mp3", "flac", "m4a", "ogg", "opus", "wav", "aac"]
+        struct DiskCandidate {
+            let fileName: String
+            let sizeBytes: UInt64
+            let stemNorm: String
+        }
+
+        var candidates: [DiskCandidate] = []
+        var byStem: [String: [Int]] = [:]
+
+        for url in urls {
+            let vals = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard vals?.isRegularFile == true else { continue }
+            let sz = UInt64(max(0, vals?.fileSize ?? 0))
+            guard sz >= 4096 else { continue }
+            let fileName = url.lastPathComponent
+            let ext = url.pathExtension.lowercased()
+            guard audioExts.contains(ext) else { continue }
+
+            let noExt = url.deletingPathExtension().lastPathComponent
+            let cleanStem: String
+            if let openRange = noExt.range(of: " [", options: .backwards),
+               noExt.hasSuffix("]") {
+                // Cache tags look like " [wy_1001]" — the underscore is the reliable marker,
+                // keeping legitimate brackets such as "Song [Live]" intact.
+                let inner = String(noExt[noExt.index(openRange.lowerBound, offsetBy: 2)..<noExt.index(before: noExt.endIndex)])
+                if !inner.isEmpty, inner.count <= 40, inner.contains("_") {
+                    cleanStem = String(noExt[..<openRange.lowerBound]).trimmingCharacters(in: .whitespaces)
+                } else {
+                    cleanStem = noExt
+                }
+            } else {
+                cleanStem = noExt
+            }
+            let norm = Self.normalizeMatchKey(cleanStem)
+            let idx = candidates.count
+            candidates.append(DiskCandidate(fileName: fileName, sizeBytes: sz, stemNorm: norm))
+            if !norm.isEmpty {
+                byStem[norm, default: []].append(idx)
+            }
+        }
+
+        guard !candidates.isEmpty else { return 0 }
+
+        let now = UInt64(Date().timeIntervalSince1970)
+        return lock.withLock {
+            var used = Set(libraryIndex.values.map { $0.fileName.lowercased() })
+            var adopted = 0
+
+            for track in tracks where track.source.lowercased() != "local" {
+                if let existing = libraryIndex[track.key],
+                   fm.fileExists(atPath: libraryCacheDir.appendingPathComponent(existing.fileName).path) {
+                    continue
+                }
+
+                let title = track.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                let artist = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+                let primaryArtist = artist.split(whereSeparator: { "/,、&".contains($0) }).first.map {
+                    String($0).trimmingCharacters(in: .whitespacesAndNewlines)
+                } ?? ""
+
+                var stems: [String] = []
+                if !artist.isEmpty {
+                    stems.append(Self.normalizeMatchKey("\(artist) - \(title)"))
+                    stems.append(Self.normalizeMatchKey(Self.sanitizeFileComponent("\(artist) - \(title)")))
+                    stems.append(Self.normalizeMatchKey("\(title) - \(artist)"))
+                }
+                if !primaryArtist.isEmpty && primaryArtist != artist {
+                    stems.append(Self.normalizeMatchKey("\(primaryArtist) - \(title)"))
+                }
+
+                var matchedIdx: Int? = nil
+                for stem in stems where !stem.isEmpty {
+                    if let hits = byStem[stem]?.filter({ !used.contains(candidates[$0].fileName.lowercased()) }),
+                       let best = hits.max(by: { candidates[$0].sizeBytes < candidates[$1].sizeBytes }) {
+                        matchedIdx = best
+                        break
+                    }
+                }
+
+                if matchedIdx == nil {
+                    let titleNorm = Self.normalizeMatchKey(title)
+                    if titleNorm.count >= 2,
+                       let hits = byStem[titleNorm]?.filter({ !used.contains(candidates[$0].fileName.lowercased()) }),
+                       hits.count == 1 {
+                        matchedIdx = hits[0]
+                    }
+                }
+
+                if let idx = matchedIdx {
+                    let cand = candidates[idx]
+                    let quality = cand.fileName.lowercased().hasSuffix(".flac") ? "flac" : "320k"
+                    used.insert(cand.fileName.lowercased())
+                    libraryIndex[track.key] = CachedAudioEntry(
+                        cacheKey: track.key,
+                        trackKey: track.key,
+                        track: track,
+                        requestedQuality: quality,
+                        actualQuality: quality,
+                        actualSource: track.source,
+                        fileName: cand.fileName,
+                        sizeBytes: cand.sizeBytes,
+                        createdAt: now,
+                        lastAccessedAt: now,
+                        playCount: 1
+                    )
+                    adopted += 1
+                }
+            }
+
+            if adopted > 0 {
+                persistLibraryIndexLocked()
+            }
+            return adopted
+        }
+    }
+
+    private static func normalizeMatchKey(_ raw: String) -> String {
+        // Mirrors Rust `normalize_cache_match_key`: drop whitespace/punctuation plus the
+        // decorative separators commonly found in artist names, then case-fold.
+        let disallowed = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+        let separators: Set<Unicode.Scalar> = ["\u{00B7}", "\u{2022}", "\u{2014}", "\u{2013}"]
+        let scalars = raw.unicodeScalars.filter {
+            !disallowed.contains($0) && !separators.contains($0)
+        }
+        return String(String.UnicodeScalarView(scalars)).lowercased()
+    }
+
     private func evictIfNeeded(maxBytes: UInt64) {
         lock.withLock {
             var total = audioIndex.values.reduce(0) { $0 + $1.sizeBytes }

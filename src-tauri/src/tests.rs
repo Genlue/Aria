@@ -1802,3 +1802,49 @@ fn resilient_http_clients_filter_hop_headers_and_resolve_loopback() {
         assert_eq!(resp.body, "{\"ok\":true}");
     });
 }
+
+#[test]
+fn adopt_existing_library_files_rebuilds_lost_index() {
+    let dir = temp_test_dir("adopt_library_cache");
+    let cache = CacheManager::new(&dir).expect("init cache");
+    let lib_dir = cache.library_download_dir().to_path_buf();
+
+    let track1 = Track {
+        id: "1001".to_string(),
+        source: "wy".to_string(),
+        name: "晴天".to_string(),
+        artist: "周杰伦".to_string(),
+        album: "叶惠美".to_string(),
+        duration_ms: 269_000,
+        cover_url: None,
+        qualities: vec!["flac".to_string()],
+        extra: serde_json::Value::Null,
+    };
+    let track2 = Track {
+        id: "2002".to_string(),
+        source: "tx".to_string(),
+        name: "江南".to_string(),
+        artist: "林俊杰".to_string(),
+        album: "第二天堂".to_string(),
+        duration_ms: 267_000,
+        cover_url: None,
+        qualities: vec!["320k".to_string()],
+        extra: serde_json::Value::Null,
+    };
+
+    // Simulate pre-existing cached audio files on disk with no index.json
+    std::fs::write(lib_dir.join("周杰伦 - 晴天 [wy_1001].flac"), vec![0x55u8; 8192]).unwrap();
+    std::fs::write(lib_dir.join("林俊杰 - 江南.mp3"), vec![0x66u8; 8192]).unwrap();
+    let _ = std::fs::remove_file(lib_dir.join("index.json"));
+
+    let reloaded = CacheManager::new(&dir).expect("reload cache");
+    assert!(!reloaded.has_library_audio(&track1));
+    assert!(!reloaded.has_library_audio(&track2));
+
+    let adopted = reloaded.adopt_existing_library_files(&[track1.clone(), track2.clone()]);
+    assert_eq!(adopted, 2);
+    assert!(reloaded.has_library_audio(&track1));
+    assert!(reloaded.has_library_audio(&track2));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
