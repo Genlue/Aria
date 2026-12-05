@@ -10,19 +10,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,6 +40,13 @@ import com.aria.music.ui.AriaUiState
 import com.aria.music.ui.AriaViewModel
 import com.aria.music.ui.components.CoverArtwork
 import com.aria.music.ui.components.TrackListItem
+import com.aria.music.ui.liquidglass.LiquidGlassButton
+import com.aria.music.ui.liquidglass.LiquidGlassChip
+import com.aria.music.ui.liquidglass.LiquidGlassIconButton
+import com.aria.music.ui.liquidglass.LiquidGlassSection
+import com.aria.music.ui.liquidglass.LiquidGlassTopHeader
+import com.aria.music.ui.liquidglass.LocalLiquidContentPadding
+import com.aria.music.ui.liquidglass.liquidGlassSurface
 
 private val DISCOVER_PLATFORMS = listOf(
     "wy" to "网易云",
@@ -49,6 +58,7 @@ private val DISCOVER_PLATFORMS = listOf(
 @Composable
 fun DiscoverScreen(state: AriaUiState, vm: AriaViewModel) {
     val currentKey = state.currentTrack?.trackKey()
+    val bottomPad = LocalLiquidContentPadding.current.calculateBottomPadding()
     val opened = state.openedPlaylist
     if (opened != null) {
         val detailListState = rememberLazyListState()
@@ -56,46 +66,69 @@ fun DiscoverScreen(state: AriaUiState, vm: AriaViewModel) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                IconButton(onClick = { vm.closeDiscoverPlaylist() }) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
-                }
+                LiquidGlassIconButton(
+                    onClick = { vm.closeDiscoverPlaylist() },
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "返回"
+                )
                 Text(
                     text = opened.summary.name,
                     style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+            LiquidGlassSection(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(14.dp)
             ) {
-                CoverArtwork(url = opened.summary.coverUrl, size = 88.dp, cornerRadius = 12.dp)
-                Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(opened.summary.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(
-                        "${opened.summary.creator} · ${opened.tracks.size} 首",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Button(onClick = { vm.playTracks(opened.tracks, 0) }) {
-                        Icon(Icons.Rounded.PlayArrow, null)
-                        Spacer(Modifier.width(4.dp))
-                        Text("播放全部")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CoverArtwork(url = opened.summary.coverUrl, size = 88.dp, cornerRadius = 14.dp)
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = opened.summary.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "${opened.summary.creator} · ${opened.tracks.size} 首",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        LiquidGlassButton(
+                            onClick = { vm.playTracks(opened.tracks, 0) },
+                            enabled = opened.tracks.isNotEmpty(),
+                            accent = true,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp)
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("播放全部")
+                        }
                     }
                 }
             }
             LazyColumn(
                 state = detailListState,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(top = 6.dp, bottom = bottomPad + 16.dp)
             ) {
                 itemsIndexed(
                     items = opened.tracks,
@@ -129,17 +162,13 @@ fun DiscoverScreen(state: AriaUiState, vm: AriaViewModel) {
 
     LazyColumn(
         state = mainListState,
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = bottomPad + 16.dp)
     ) {
         item(key = "discover_header", contentType = "header") {
-            Column(modifier = Modifier.padding(top = 12.dp)) {
-                Text(
-                    text = "发现音乐",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-                Spacer(Modifier.height(10.dp))
+            Column {
+                LiquidGlassTopHeader(title = "发现音乐")
+                Spacer(Modifier.height(4.dp))
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -149,35 +178,40 @@ fun DiscoverScreen(state: AriaUiState, vm: AriaViewModel) {
                         key = { it.first },
                         contentType = { "platform_chip" }
                     ) { (code, label) ->
-                        FilterChip(
+                        LiquidGlassChip(
                             selected = state.discoverSource == code,
                             onClick = { vm.loadDiscoverData(code) },
-                            label = { Text(label) }
+                            label = label
                         )
                     }
                 }
                 if (state.isLoadingDiscover) {
-                    Spacer(Modifier.height(8.dp))
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .height(3.dp)
+                            .clip(CircleShape)
+                    )
                 }
             }
         }
 
         if (state.hotPlaylists.isNotEmpty()) {
             item(key = "hot_playlists_section", contentType = "playlists_section") {
-                Column(modifier = Modifier.padding(top = 16.dp)) {
+                Column(modifier = Modifier.padding(top = 18.dp)) {
                     Text(
                         text = "精选歌单",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 16.dp)
+                        modifier = Modifier.padding(horizontal = 20.dp)
                     )
                     Spacer(Modifier.height(10.dp))
                     LazyRow(
                         state = playlistRowState,
                         contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.height(184.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(
                             items = state.hotPlaylists,
@@ -186,14 +220,19 @@ fun DiscoverScreen(state: AriaUiState, vm: AriaViewModel) {
                         ) { pl ->
                             Column(
                                 modifier = Modifier
-                                    .width(132.dp)
+                                    .width(144.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .liquidGlassSurface(shape = RoundedCornerShape(18.dp))
                                     .clickable { vm.openDiscoverPlaylist(pl) }
+                                    .padding(8.dp)
                             ) {
-                                CoverArtwork(url = pl.coverUrl, size = 132.dp, cornerRadius = 12.dp)
-                                Spacer(Modifier.height(6.dp))
+                                CoverArtwork(url = pl.coverUrl, size = 128.dp, cornerRadius = 12.dp)
+                                Spacer(Modifier.height(8.dp))
                                 Text(
                                     text = pl.name,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    minLines = 2,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -210,7 +249,7 @@ fun DiscoverScreen(state: AriaUiState, vm: AriaViewModel) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
+                            .padding(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -220,15 +259,18 @@ fun DiscoverScreen(state: AriaUiState, vm: AriaViewModel) {
                             fontWeight = FontWeight.Bold
                         )
                         if (state.chartTracks.isNotEmpty()) {
-                            Button(
+                            LiquidGlassButton(
                                 onClick = { vm.playTracks(state.chartTracks, 0) },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                                accent = true,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                             ) {
+                                Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
                                 Text("播放全部")
                             }
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(10.dp))
                     LazyRow(
                         state = chartChipRowState,
                         contentPadding = PaddingValues(horizontal = 16.dp),
@@ -239,14 +281,14 @@ fun DiscoverScreen(state: AriaUiState, vm: AriaViewModel) {
                             key = { "${it.source}:${it.id}" },
                             contentType = { "chart_chip" }
                         ) { chart ->
-                            FilterChip(
+                            LiquidGlassChip(
                                 selected = state.selectedChartId == chart.id,
                                 onClick = { vm.selectChart(chart.id) },
-                                label = { Text(chart.name) }
+                                label = chart.name
                             )
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                 }
             }
         }
@@ -271,10 +313,6 @@ fun DiscoverScreen(state: AriaUiState, vm: AriaViewModel) {
                 onFindFallback = remember(track) { { vm.openFallbackPicker(track) } },
                 onDownload = remember(track) { { vm.downloadTrack(track) } }
             )
-        }
-
-        item(key = "discover_bottom_spacer", contentType = "spacer") {
-            Spacer(Modifier.height(80.dp))
         }
     }
 }

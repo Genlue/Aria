@@ -2,6 +2,7 @@ package com.aria.music.ui.screens
 
 import android.graphics.Bitmap
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -25,7 +26,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -42,30 +42,23 @@ import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.PauseCircle
-import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -83,10 +76,12 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -103,6 +98,17 @@ import com.aria.music.ui.AriaUiState
 import com.aria.music.ui.AriaViewModel
 import com.aria.music.ui.PlaybackProgress
 import com.aria.music.ui.components.CoverArtwork
+import com.aria.music.ui.liquidglass.LiquidGlassBottomSheet
+import com.aria.music.ui.liquidglass.LiquidGlassButton
+import com.aria.music.ui.liquidglass.LiquidGlassChip
+import com.aria.music.ui.liquidglass.LiquidGlassIconButton
+import com.aria.music.ui.liquidglass.LiquidGlassSection
+import com.aria.music.ui.liquidglass.LiquidGlassSlider
+import com.aria.music.ui.liquidglass.LiquidGlassSwitch
+import com.aria.music.ui.liquidglass.LiquidInteractiveState
+import com.aria.music.ui.liquidglass.liquidGlassSurface
+import com.aria.music.ui.liquidglass.liquidPressEffect
+import com.aria.music.ui.theme.LocalAriaDarkTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
@@ -226,167 +232,238 @@ fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
         blurredCover = bmp
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF0A0B10))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {}
-            )
-    ) {
-        // Pre-blurred album cover backdrop rendered via GPU bilinear upscaling (zero frame drop)
-        Crossfade(
-            targetState = blurredCover,
-            animationSpec = tween(durationMillis = 500),
-            label = "cover_blur_bg"
-        ) { bmp ->
-            if (bmp != null) {
-                val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
-                Image(
-                    bitmap = imageBitmap,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    filterQuality = FilterQuality.High,
-                    alpha = 0.72f,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-
-        // Rich gradient scrim for readability & depth
+    // Force dark glass polarity on the dark ambient stage so LiquidGlass controls keep crisp specular contrast
+    CompositionLocalProvider(LocalAriaDarkTheme provides true) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color(0xFF0A0B10).copy(alpha = 0.45f),
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                            Color(0xFF0A0B10).copy(alpha = 0.70f),
-                            Color(0xFF08090D).copy(alpha = 0.92f)
+                .background(Color(0xFF0A0B10))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+        ) {
+            // Pre-blurred album cover backdrop rendered via GPU bilinear upscaling (zero frame drop)
+            Crossfade(
+                targetState = blurredCover,
+                animationSpec = tween(durationMillis = 500),
+                label = "cover_blur_bg"
+            ) { bmp ->
+                if (bmp != null) {
+                    val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
+                    Image(
+                        bitmap = imageBitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        filterQuality = FilterQuality.High,
+                        alpha = 0.72f,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            // Rich gradient scrim for readability & depth
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0xFF0A0B10).copy(alpha = 0.45f),
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                Color(0xFF0A0B10).copy(alpha = 0.70f),
+                                Color(0xFF08090D).copy(alpha = 0.92f)
+                            )
                         )
                     )
-                )
-        )
+            )
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-        ) {
-            // Top bar with Cover / Lyrics pill tabs and Aa lyric customizer
-            Row(
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .detectSwipeDown(swipeCollapseThresholdPx) { currentOnCollapse() }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
             ) {
-                IconButton(onClick = { vm.setNowPlayingExpanded(false) }) {
-                    Icon(
-                        Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "收起",
-                        tint = Color.White,
-                        modifier = Modifier.size(30.dp)
+                // Sleek translucent glass drag handle for swipe-to-dismiss discoverability
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .detectSwipeDown(swipeCollapseThresholdPx) { currentOnCollapse() }
+                        .padding(top = 8.dp, bottom = 2.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 40.dp, height = 4.dp)
+                            .clip(CircleShape)
+                            .liquidGlassSurface(
+                                shape = CircleShape,
+                                tint = Color.White.copy(alpha = 0.28f),
+                                highlightAlpha = 1.2f,
+                                borderWidth = 0.6.dp
+                            )
                     )
                 }
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = Color.White.copy(alpha = 0.10f)
-                    ) {
+                // Top bar with Cover / Lyrics glass pill tabs, source capsule, and Aa / cover-mode button
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .detectSwipeDown(swipeCollapseThresholdPx) { currentOnCollapse() }
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    LiquidGlassIconButton(
+                        onClick = { vm.setNowPlayingExpanded(false) },
+                        icon = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "收起",
+                        size = 40.dp,
+                        iconSize = 26.dp,
+                        tint = Color.White
+                    )
+
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Row(
-                            modifier = Modifier.padding(3.dp),
+                            modifier = Modifier
+                                .liquidGlassSurface(
+                                    shape = CircleShape,
+                                    tint = Color.White.copy(alpha = 0.10f),
+                                    highlightAlpha = 1.15f,
+                                    borderWidth = 0.85.dp
+                                )
+                                .padding(3.dp),
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             listOf(0 to "封面", 1 to "歌词").forEach { (idx, label) ->
                                 val selected = pagerState.currentPage == idx
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = if (selected) Color.White.copy(alpha = 0.22f) else Color.Transparent,
-                                    modifier = Modifier.clickable {
-                                        scope.launch { pagerState.animateScrollToPage(idx) }
-                                    }
+                                val pressState = remember(scope) { LiquidInteractiveState(scope) }
+                                val tabTint by animateColorAsState(
+                                    targetValue = if (selected) Color.White.copy(alpha = 0.22f) else Color.Transparent,
+                                    label = "npModeTabTint_$idx"
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .liquidPressEffect(pressState)
+                                        .clip(CircleShape)
+                                        .then(
+                                            if (selected) {
+                                                Modifier.liquidGlassSurface(
+                                                    shape = CircleShape,
+                                                    tint = tabTint,
+                                                    highlightAlpha = 1.35f,
+                                                    borderWidth = 0.85.dp
+                                                )
+                                            } else {
+                                                Modifier.background(tabTint)
+                                            }
+                                        )
+                                        .clickable(role = Role.Tab) {
+                                            scope.launch { pagerState.animateScrollToPage(idx) }
+                                        }
+                                        .padding(horizontal = 15.dp, vertical = 5.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = label,
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = Color.White.copy(alpha = if (selected) 0.96f else 0.62f),
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                                        color = Color.White.copy(alpha = if (selected) 0.98f else 0.64f)
                                     )
                                 }
                             }
                         }
-                    }
-                    val metaParts = buildList {
-                        state.activeSourceLabel?.let { add(it) }
-                        state.activeQuality?.let { add(it) }
-                        state.activeLxSourceName?.takeIf { it.isNotBlank() }?.let { add(it) }
-                        if (state.currentPlayFromFavoriteCache) add("已缓存")
-                    }
-                    val meta = metaParts.joinToString(" · ")
-                    if (meta.isNotBlank()) {
-                        Spacer(Modifier.height(4.dp))
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = Color.White.copy(alpha = 0.12f),
-                            modifier = Modifier.clickable { vm.openTrackSourceSheet() }
-                        ) {
+
+                        val metaParts = buildList {
+                            (state.activeSourceLabel ?: track.source.takeIf { it.isNotBlank() })?.let { add(it) }
+                            state.activeQuality?.let { add(it) }
+                            state.activeLxSourceName?.takeIf { it.isNotBlank() }?.let { add(it) }
+                            if (state.currentPlayFromFavoriteCache) add("已缓存")
+                        }
+                        val meta = metaParts.joinToString(" · ")
+                        if (meta.isNotBlank()) {
+                            Spacer(Modifier.height(5.dp))
+                            val sourcePressState = remember(scope) { LiquidInteractiveState(scope) }
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                modifier = Modifier
+                                    .liquidPressEffect(sourcePressState)
+                                    .clip(CircleShape)
+                                    .liquidGlassSurface(
+                                        shape = CircleShape,
+                                        tint = Color.White.copy(alpha = 0.14f),
+                                        highlightAlpha = 1.25f,
+                                        borderWidth = 0.9.dp
+                                    )
+                                    .clickable(role = Role.Button) { vm.openTrackSourceSheet() }
+                                    .padding(horizontal = 11.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary)
+                                )
                                 Text(
                                     text = meta,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.84f),
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color.White.copy(alpha = 0.92f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Icon(
                                     imageVector = Icons.Rounded.SwapHoriz,
                                     contentDescription = "调整音源",
-                                    tint = Color.White.copy(alpha = 0.78f),
+                                    tint = Color.White.copy(alpha = 0.86f),
                                     modifier = Modifier.size(13.dp)
                                 )
                             }
                         }
                     }
-                }
 
-                if (pagerState.currentPage == 1) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = Color.White.copy(alpha = 0.14f),
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .clickable { showLyricStyleSheet = true }
-                    ) {
-                        Text(
-                            text = "Aa",
-                            color = Color.White,
-                            fontWeight = FontWeight.SemiBold,
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    if (pagerState.currentPage == 1) {
+                        val aaPressState = remember(scope) { LiquidInteractiveState(scope) }
+                        Box(
+                            modifier = Modifier
+                                .height(40.dp)
+                                .liquidPressEffect(aaPressState)
+                                .clip(CircleShape)
+                                .liquidGlassSurface(
+                                    shape = CircleShape,
+                                    tint = Color.White.copy(alpha = 0.14f),
+                                    highlightAlpha = 1.2f,
+                                    borderWidth = 0.85.dp
+                                )
+                                .clickable(role = Role.Button) { showLyricStyleSheet = true }
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Aa",
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    } else {
+                        LiquidGlassIconButton(
+                            onClick = {
+                                if (settings != null) {
+                                    vm.saveSettings(settings.copy(npCoverMode = if (isVinyl) "square" else "vinyl"))
+                                }
+                            },
+                            icon = Icons.Rounded.Album,
+                            contentDescription = "切换封面模式",
+                            size = 40.dp,
+                            iconSize = 20.dp,
+                            highlighted = isVinyl,
+                            tint = Color.White
                         )
                     }
-                } else {
-                    IconButton(onClick = {
-                        if (settings != null) {
-                            vm.saveSettings(settings.copy(npCoverMode = if (isVinyl) "square" else "vinyl"))
-                        }
-                    }) {
-                        Icon(Icons.Rounded.Album, contentDescription = "切换封面模式", tint = Color.White)
-                    }
                 }
-            }
 
             // Pager: Page 0 = Artwork, Page 1 = Full Lyrics
             HorizontalPager(
@@ -515,7 +592,18 @@ fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(14.dp))
-                                            .background(if (active) Color.White.copy(alpha = 0.08f) else Color.Transparent)
+                                            .then(
+                                                if (active) {
+                                                    Modifier.liquidGlassSurface(
+                                                        shape = RoundedCornerShape(14.dp),
+                                                        tint = Color.White.copy(alpha = 0.10f),
+                                                        highlightAlpha = 0.9f,
+                                                        borderWidth = 0.65.dp
+                                                    )
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
                                             .clickable { vm.seekTo(line.timeMs) }
                                             .padding(horizontal = 14.dp, vertical = 8.dp)
                                             .graphicsLayer {
@@ -565,7 +653,8 @@ fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
                 val isFav = track.trackKey() in state.favoriteKeys
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -584,77 +673,115 @@ fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(onClick = { vm.toggleFavorite(track) }) {
-                        Icon(
-                            imageVector = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = "喜欢",
-                            tint = if (isFav) Color(0xFFFF375F) else Color.White
-                        )
-                    }
+                    LiquidGlassIconButton(
+                        onClick = { vm.toggleFavorite(track) },
+                        icon = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = "喜欢",
+                        size = 42.dp,
+                        iconSize = 21.dp,
+                        highlighted = isFav,
+                        tint = if (isFav) Color(0xFFFF375F) else Color.White
+                    )
                 }
 
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(10.dp))
                 NowPlayingProgressSection(
                     progressFlow = vm.progress,
                     onSeek = { vm.seekTo(it) }
                 )
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(14.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { vm.cyclePlayMode() }) {
+                    LiquidGlassIconButton(
+                        onClick = { vm.cyclePlayMode() },
+                        icon = when (state.playMode) {
+                            PlayMode.LOOP_LIST -> Icons.Rounded.Repeat
+                            PlayMode.LOOP_ONE -> Icons.Rounded.RepeatOne
+                            PlayMode.SHUFFLE -> Icons.Rounded.Shuffle
+                        },
+                        contentDescription = "播放模式",
+                        size = 44.dp,
+                        iconSize = 21.dp,
+                        highlighted = state.playMode != PlayMode.LOOP_LIST,
+                        tint = Color.White
+                    )
+                    LiquidGlassIconButton(
+                        onClick = { vm.playPrev() },
+                        icon = Icons.Rounded.SkipPrevious,
+                        contentDescription = "上一首",
+                        size = 52.dp,
+                        iconSize = 28.dp,
+                        tint = Color.White
+                    )
+                    val playPressState = remember(scope) { LiquidInteractiveState(scope) }
+                    Box(
+                        modifier = Modifier
+                            .size(70.dp)
+                            .liquidPressEffect(playPressState)
+                            .clip(CircleShape)
+                            .liquidGlassSurface(
+                                shape = CircleShape,
+                                tint = Color.White.copy(alpha = 0.22f),
+                                highlightAlpha = 1.45f,
+                                borderWidth = 1.2.dp
+                            )
+                            .clickable(role = Role.Button) { vm.togglePlay() },
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
-                            imageVector = when (state.playMode) {
-                                PlayMode.LOOP_LIST -> Icons.Rounded.Repeat
-                                PlayMode.LOOP_ONE -> Icons.Rounded.RepeatOne
-                                PlayMode.SHUFFLE -> Icons.Rounded.Shuffle
-                            },
-                            contentDescription = "播放模式",
-                            tint = Color.White
-                        )
-                    }
-                    IconButton(onClick = { vm.playPrev() }) {
-                        Icon(Icons.Rounded.SkipPrevious, contentDescription = "上一首", tint = Color.White, modifier = Modifier.size(38.dp))
-                    }
-                    IconButton(onClick = { vm.togglePlay() }, modifier = Modifier.size(68.dp)) {
-                        Icon(
-                            imageVector = if (state.isPlaying) Icons.Rounded.PauseCircle else Icons.Rounded.PlayCircle,
+                            imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = "播放/暂停",
                             tint = Color.White,
-                            modifier = Modifier.size(64.dp)
+                            modifier = Modifier.size(36.dp)
                         )
                     }
-                    IconButton(onClick = { vm.playNext() }) {
-                        Icon(Icons.Rounded.SkipNext, contentDescription = "下一首", tint = Color.White, modifier = Modifier.size(38.dp))
-                    }
-                    IconButton(onClick = { vm.setShowQueueSheet(true) }) {
-                        Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "播放队列", tint = Color.White)
-                    }
+                    LiquidGlassIconButton(
+                        onClick = { vm.playNext() },
+                        icon = Icons.Rounded.SkipNext,
+                        contentDescription = "下一首",
+                        size = 52.dp,
+                        iconSize = 28.dp,
+                        tint = Color.White
+                    )
+                    LiquidGlassIconButton(
+                        onClick = { vm.setShowQueueSheet(true) },
+                        icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                        contentDescription = "播放队列",
+                        size = 44.dp,
+                        iconSize = 21.dp,
+                        tint = Color.White
+                    )
                 }
 
+                Spacer(Modifier.height(14.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = { vm.openTrackSourceSheet() }) {
-                        Icon(Icons.Rounded.SwapHoriz, null, tint = Color.White.copy(alpha = 0.88f))
-                        Spacer(Modifier.size(4.dp))
-                        Text("音源调整", color = Color.White.copy(alpha = 0.88f))
-                    }
-                    TextButton(onClick = { vm.setShowEqSheet(true) }) {
-                        Icon(Icons.Rounded.Equalizer, null, tint = Color.White.copy(alpha = 0.85f))
-                        Spacer(Modifier.size(4.dp))
-                        Text("均衡器", color = Color.White.copy(alpha = 0.85f))
-                    }
-                    TextButton(onClick = { showLyricStyleSheet = true }) {
-                        Text("Aa  歌词样式", color = Color.White.copy(alpha = 0.85f))
-                    }
+                    NowPlayingGlassPill(
+                        label = "音源调整",
+                        icon = Icons.Rounded.SwapHoriz,
+                        onClick = { vm.openTrackSourceSheet() }
+                    )
+                    NowPlayingGlassPill(
+                        label = "均衡器",
+                        icon = Icons.Rounded.Equalizer,
+                        onClick = { vm.setShowEqSheet(true) }
+                    )
+                    NowPlayingGlassPill(
+                        label = "歌词样式",
+                        leadingText = "Aa",
+                        onClick = { showLyricStyleSheet = true }
+                    )
                 }
             }
         }
+    }
     }
 
     if (showLyricStyleSheet && settings != null) {
@@ -662,6 +789,53 @@ fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
             settings = settings,
             onDismiss = { showLyricStyleSheet = false },
             vm = vm
+        )
+    }
+}
+
+@Composable
+private fun NowPlayingGlassPill(
+    label: String,
+    onClick: () -> Unit,
+    icon: ImageVector? = null,
+    leadingText: String? = null
+) {
+    val scope = rememberCoroutineScope()
+    val pressState = remember(scope) { LiquidInteractiveState(scope) }
+    Row(
+        modifier = Modifier
+            .liquidPressEffect(pressState)
+            .clip(CircleShape)
+            .liquidGlassSurface(
+                shape = CircleShape,
+                tint = Color.White.copy(alpha = 0.11f),
+                highlightAlpha = 1.05f,
+                borderWidth = 0.8.dp
+            )
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.90f),
+                modifier = Modifier.size(16.dp)
+            )
+        } else if (!leadingText.isNullOrBlank()) {
+            Text(
+                text = leadingText,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color.White.copy(alpha = 0.92f)
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White.copy(alpha = 0.90f)
         )
     }
 }
@@ -706,47 +880,58 @@ private fun NowPlayingProgressSection(
     onSeek: (Long) -> Unit
 ) {
     val prog by progressFlow.collectAsState()
-    var draggingMs by remember { mutableStateOf<Float?>(null) }
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubMs by remember { mutableFloatStateOf(0f) }
     val maxDur = prog.durationMs.coerceAtLeast(1L).toFloat()
-    val shownMs = draggingMs ?: prog.currentMs.toFloat().coerceIn(0f, maxDur)
+    val shownMs = if (isScrubbing) scrubMs.coerceIn(0f, maxDur) else prog.currentMs.toFloat().coerceIn(0f, maxDur)
+    val shownFraction = (shownMs / maxDur).coerceIn(0f, 1f)
 
-    Slider(
-        value = shownMs,
-        onValueChange = { draggingMs = it },
-        onValueChangeFinished = {
-            draggingMs?.let { onSeek(it.toLong()) }
-            draggingMs = null
+    LiquidGlassSlider(
+        value = shownFraction,
+        onValueChange = { frac ->
+            isScrubbing = true
+            scrubMs = frac * maxDur
         },
-        valueRange = 0f..maxDur,
-        colors = SliderDefaults.colors(
-            thumbColor = Color.White,
-            activeTrackColor = Color.White,
-            inactiveTrackColor = Color.White.copy(alpha = 0.28f)
-        )
+        onValueChangeFinished = {
+            if (isScrubbing) {
+                onSeek(scrubMs.toLong().coerceIn(0L, prog.durationMs.coerceAtLeast(0L)))
+                isScrubbing = false
+            }
+        },
+        valueRange = 0f..1f,
+        activeColor = Color.White
     )
+    Spacer(Modifier.height(4.dp))
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(formatDurationMs(shownMs.toLong()), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.72f))
-        Text(formatDurationMs(prog.durationMs), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.72f))
+        Text(
+            formatDurationMs(shownMs.toLong()),
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = if (isScrubbing) 0.96f else 0.72f)
+        )
+        Text(
+            formatDurationMs(prog.durationMs),
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.72f)
+        )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LyricStyleBottomSheet(
     settings: FfiAppSettings,
     onDismiss: () -> Unit,
     vm: AriaViewModel
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    LiquidGlassBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -754,89 +939,96 @@ private fun LyricStyleBottomSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("歌词排版与样式", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                TextButton(onClick = { vm.resetLyricStyle() }) {
-                    Text("恢复默认")
+                LiquidGlassButton(
+                    onClick = { vm.resetLyricStyle() },
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp)
+                ) {
+                    Text("恢复默认", style = MaterialTheme.typography.labelMedium)
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("对齐方式", style = MaterialTheme.typography.bodyMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = settings.lyricAlign != "left",
-                        onClick = { vm.saveSettings(settings.copy(lyricAlign = "center")) },
-                        label = { Text("居中对齐") }
-                    )
-                    FilterChip(
-                        selected = settings.lyricAlign == "left",
-                        onClick = { vm.saveSettings(settings.copy(lyricAlign = "left")) },
-                        label = { Text("左对齐") }
+            LiquidGlassSection(title = "版式与显示") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("对齐方式", style = MaterialTheme.typography.bodyMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LiquidGlassChip(
+                            selected = settings.lyricAlign != "left",
+                            onClick = { vm.saveSettings(settings.copy(lyricAlign = "center")) },
+                            label = "居中对齐"
+                        )
+                        LiquidGlassChip(
+                            selected = settings.lyricAlign == "left",
+                            onClick = { vm.saveSettings(settings.copy(lyricAlign = "left")) },
+                            label = "左对齐"
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("显示双语翻译歌词", style = MaterialTheme.typography.bodyMedium)
+                    LiquidGlassSwitch(
+                        checked = settings.showTranslation,
+                        onCheckedChange = { vm.saveSettings(settings.copy(showTranslation = it)) }
                     )
                 }
             }
 
-            val anchorOffset = settings.lyricAnchorOffset.toFloat().coerceIn(-0.20f, 0.30f)
-            val anchorLabel = when {
-                kotlin.math.abs(anchorOffset) < 0.01f -> "默认位置"
-                anchorOffset < 0f -> "偏高 -${(kotlin.math.abs(anchorOffset) * 100).toInt()}%"
-                else -> "偏低 +${(anchorOffset * 100).toInt()}%"
-            }
-            Text("高亮行高度位置：$anchorLabel", style = MaterialTheme.typography.bodySmall)
-            Slider(
-                value = anchorOffset,
-                onValueChange = { v ->
-                    val stepped = kotlin.math.round(v * 50f) / 50f
-                    vm.previewSettings { it.copy(lyricAnchorOffset = stepped.toDouble()) }
-                },
-                onValueChangeFinished = { vm.persistCurrentSettings() },
-                valueRange = -0.20f..0.30f
-            )
+            LiquidGlassSection(title = "排版与视觉参数") {
+                val anchorOffset = settings.lyricAnchorOffset.toFloat().coerceIn(-0.20f, 0.30f)
+                val anchorLabel = when {
+                    kotlin.math.abs(anchorOffset) < 0.01f -> "默认位置"
+                    anchorOffset < 0f -> "偏高 -${(kotlin.math.abs(anchorOffset) * 100).toInt()}%"
+                    else -> "偏低 +${(anchorOffset * 100).toInt()}%"
+                }
+                Text("高亮行高度位置：$anchorLabel", style = MaterialTheme.typography.bodySmall)
+                LiquidGlassSlider(
+                    value = anchorOffset,
+                    onValueChange = { v ->
+                        val stepped = kotlin.math.round(v * 50f) / 50f
+                        vm.previewSettings { it.copy(lyricAnchorOffset = stepped.toDouble()) }
+                    },
+                    onValueChangeFinished = { vm.persistCurrentSettings() },
+                    valueRange = -0.20f..0.30f
+                )
 
-            Text("字体大小：${settings.lyricFontSize.toInt()}sp", style = MaterialTheme.typography.bodySmall)
-            Slider(
-                value = settings.lyricFontSize.toFloat().coerceIn(16f, 34f),
-                onValueChange = { v -> vm.previewSettings { it.copy(lyricFontSize = v.toDouble()) } },
-                onValueChangeFinished = { vm.persistCurrentSettings() },
-                valueRange = 16f..34f
-            )
+                Text("字体大小：${settings.lyricFontSize.toInt()}sp", style = MaterialTheme.typography.bodySmall)
+                LiquidGlassSlider(
+                    value = settings.lyricFontSize.toFloat().coerceIn(16f, 34f),
+                    onValueChange = { v -> vm.previewSettings { it.copy(lyricFontSize = v.toDouble()) } },
+                    onValueChangeFinished = { vm.persistCurrentSettings() },
+                    valueRange = 16f..34f
+                )
 
-            Text("行间距：${settings.lyricLineGap.toInt()}dp", style = MaterialTheme.typography.bodySmall)
-            Slider(
-                value = settings.lyricLineGap.toFloat().coerceIn(8f, 40f),
-                onValueChange = { v -> vm.previewSettings { it.copy(lyricLineGap = v.toDouble()) } },
-                onValueChangeFinished = { vm.persistCurrentSettings() },
-                valueRange = 8f..40f
-            )
+                Text("行间距：${settings.lyricLineGap.toInt()}dp", style = MaterialTheme.typography.bodySmall)
+                LiquidGlassSlider(
+                    value = settings.lyricLineGap.toFloat().coerceIn(8f, 40f),
+                    onValueChange = { v -> vm.previewSettings { it.copy(lyricLineGap = v.toDouble()) } },
+                    onValueChangeFinished = { vm.persistCurrentSettings() },
+                    valueRange = 8f..40f
+                )
 
-            Text("高亮行放大：${"%.2f".format(settings.lyricActiveScale)}x", style = MaterialTheme.typography.bodySmall)
-            Slider(
-                value = settings.lyricActiveScale.toFloat().coerceIn(1.0f, 1.25f),
-                onValueChange = { v -> vm.previewSettings { it.copy(lyricActiveScale = v.toDouble()) } },
-                onValueChangeFinished = { vm.persistCurrentSettings() },
-                valueRange = 1.0f..1.25f
-            )
+                Text("高亮行放大：${"%.2f".format(settings.lyricActiveScale)}x", style = MaterialTheme.typography.bodySmall)
+                LiquidGlassSlider(
+                    value = settings.lyricActiveScale.toFloat().coerceIn(1.0f, 1.25f),
+                    onValueChange = { v -> vm.previewSettings { it.copy(lyricActiveScale = v.toDouble()) } },
+                    onValueChangeFinished = { vm.persistCurrentSettings() },
+                    valueRange = 1.0f..1.25f
+                )
 
-            Text("背景行淡化强度：${"%.2f".format(settings.lyricDimStrength)}", style = MaterialTheme.typography.bodySmall)
-            Slider(
-                value = settings.lyricDimStrength.toFloat().coerceIn(0.1f, 1.4f),
-                onValueChange = { v -> vm.previewSettings { it.copy(lyricDimStrength = v.toDouble()) } },
-                onValueChangeFinished = { vm.persistCurrentSettings() },
-                valueRange = 0.1f..1.4f
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("显示双语翻译歌词", style = MaterialTheme.typography.bodyMedium)
-                Switch(
-                    checked = settings.showTranslation,
-                    onCheckedChange = { vm.saveSettings(settings.copy(showTranslation = it)) }
+                Text("背景行淡化强度：${"%.2f".format(settings.lyricDimStrength)}", style = MaterialTheme.typography.bodySmall)
+                LiquidGlassSlider(
+                    value = settings.lyricDimStrength.toFloat().coerceIn(0.1f, 1.4f),
+                    onValueChange = { v -> vm.previewSettings { it.copy(lyricDimStrength = v.toDouble()) } },
+                    onValueChangeFinished = { vm.persistCurrentSettings() },
+                    valueRange = 0.1f..1.4f
                 )
             }
 

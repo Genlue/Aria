@@ -3,31 +3,27 @@ package com.aria.music.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -43,6 +40,16 @@ import androidx.compose.ui.unit.dp
 import com.aria.music.data.formatBytes
 import com.aria.music.ui.AriaUiState
 import com.aria.music.ui.AriaViewModel
+import com.aria.music.ui.liquidglass.LiquidGlassButton
+import com.aria.music.ui.liquidglass.LiquidGlassChip
+import com.aria.music.ui.liquidglass.LiquidGlassDivider
+import com.aria.music.ui.liquidglass.LiquidGlassSection
+import com.aria.music.ui.liquidglass.LiquidGlassSlider
+import com.aria.music.ui.liquidglass.LiquidGlassSwitch
+import com.aria.music.ui.liquidglass.LiquidGlassTextField
+import com.aria.music.ui.liquidglass.LiquidGlassTopHeader
+import com.aria.music.ui.liquidglass.LocalLiquidContentPadding
+import com.aria.music.ui.theme.resolveAccentColor
 import uniffi.aria_uniffi.FfiWebDavConfig
 
 private val THEME_MODES = listOf("dark" to "深色", "light" to "浅色", "system" to "跟随系统")
@@ -53,6 +60,7 @@ private val QUALITIES = listOf("128k" to "标准 128k", "320k" to "高品 320k",
 fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
     val settings = state.settings ?: return
     val context = LocalContext.current
+    val bottomPad = LocalLiquidContentPadding.current.calculateBottomPadding()
 
     var webdavUrl by remember(settings.webdavUrl) { mutableStateOf(settings.webdavUrl) }
     var webdavUser by remember(settings.webdavUsername) { mutableStateOf(settings.webdavUsername) }
@@ -87,115 +95,206 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
         }
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Spacer(Modifier.height(12.dp))
-            Text("设置", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        }
+    Column(modifier = Modifier.fillMaxSize()) {
+        LiquidGlassTopHeader(
+            title = "设置",
+            subtitle = "外观主题、音质歌词、缓存与云同步"
+        )
 
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("外观主题", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomPad + 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                LiquidGlassSection(
+                    title = "外观主题",
+                    subtitle = "切换明暗风格与强调色"
+                ) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(THEME_MODES) { (id, label) ->
-                            FilterChip(
+                            LiquidGlassChip(
                                 selected = settings.themeMode == id,
                                 onClick = { vm.saveSettings(settings.copy(themeMode = id)) },
-                                label = { Text(label) }
+                                label = label
                             )
                         }
                     }
+
+                    LiquidGlassDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(resolveAccentColor(settings.accentColor))
+                        )
+                        Text(
+                            text = "强调色",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(ACCENTS) { (id, label) ->
-                            FilterChip(
+                            LiquidGlassChip(
                                 selected = settings.accentColor == id,
                                 onClick = { vm.saveSettings(settings.copy(accentColor = id)) },
-                                label = { Text(label) }
+                                label = label,
+                                selectedTint = resolveAccentColor(id)
                             )
                         }
                     }
                 }
             }
-        }
 
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("音质与歌词", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            item {
+                LiquidGlassSection(
+                    title = "音质与歌词",
+                    subtitle = "默认流媒体音质、歌词排版与音效"
+                ) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(QUALITIES) { (id, label) ->
-                            FilterChip(
+                            LiquidGlassChip(
                                 selected = settings.quality == id,
                                 onClick = { vm.saveSettings(settings.copy(quality = id)) },
-                                label = { Text(label) }
+                                label = label
                             )
                         }
                     }
+
+                    LiquidGlassDivider(modifier = Modifier.padding(vertical = 2.dp))
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("显示双语翻译歌词")
-                        Switch(
+                        Text("显示双语翻译歌词", style = MaterialTheme.typography.bodyMedium)
+                        LiquidGlassSwitch(
                             checked = settings.showTranslation,
                             onCheckedChange = { vm.saveSettings(settings.copy(showTranslation = it)) }
                         )
                     }
+
+                    LiquidGlassDivider()
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("黑胶唱片封面模式")
-                        Switch(
+                        Text("黑胶唱片封面模式", style = MaterialTheme.typography.bodyMedium)
+                        LiquidGlassSwitch(
                             checked = settings.npCoverMode == "vinyl",
                             onCheckedChange = { vm.saveSettings(settings.copy(npCoverMode = if (it) "vinyl" else "square")) }
                         )
                     }
-                    Text("歌词字号: ${settings.lyricFontSize.toInt()}sp", style = MaterialTheme.typography.bodySmall)
-                    Slider(
-                        value = settings.lyricFontSize.toFloat().coerceIn(16f, 34f),
-                        onValueChange = { v -> vm.previewSettings { it.copy(lyricFontSize = v.toDouble()) } },
-                        onValueChangeFinished = { vm.persistCurrentSettings() },
-                        valueRange = 16f..34f
-                    )
-                    Text("歌词行间距: ${settings.lyricLineGap.toInt()}dp", style = MaterialTheme.typography.bodySmall)
-                    Slider(
-                        value = settings.lyricLineGap.toFloat().coerceIn(8f, 40f),
-                        onValueChange = { v -> vm.previewSettings { it.copy(lyricLineGap = v.toDouble()) } },
-                        onValueChangeFinished = { vm.persistCurrentSettings() },
-                        valueRange = 8f..40f
-                    )
-                    Text("高亮行放大: ${"%.2f".format(settings.lyricActiveScale)}x", style = MaterialTheme.typography.bodySmall)
-                    Slider(
-                        value = settings.lyricActiveScale.toFloat().coerceIn(1.0f, 1.25f),
-                        onValueChange = { v -> vm.previewSettings { it.copy(lyricActiveScale = v.toDouble()) } },
-                        onValueChangeFinished = { vm.persistCurrentSettings() },
-                        valueRange = 1.0f..1.25f
-                    )
+
+                    LiquidGlassDivider()
+
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("歌词字号", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "${settings.lyricFontSize.toInt()}sp",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        LiquidGlassSlider(
+                            value = settings.lyricFontSize.toFloat().coerceIn(16f, 34f),
+                            onValueChange = { v -> vm.previewSettings { it.copy(lyricFontSize = v.toDouble()) } },
+                            onValueChangeFinished = { vm.persistCurrentSettings() },
+                            valueRange = 16f..34f
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("歌词行间距", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "${settings.lyricLineGap.toInt()}dp",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        LiquidGlassSlider(
+                            value = settings.lyricLineGap.toFloat().coerceIn(8f, 40f),
+                            onValueChange = { v -> vm.previewSettings { it.copy(lyricLineGap = v.toDouble()) } },
+                            onValueChangeFinished = { vm.persistCurrentSettings() },
+                            valueRange = 8f..40f
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("高亮行放大", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "${"%.2f".format(settings.lyricActiveScale)}x",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        LiquidGlassSlider(
+                            value = settings.lyricActiveScale.toFloat().coerceIn(1.0f, 1.25f),
+                            onValueChange = { v -> vm.previewSettings { it.copy(lyricActiveScale = v.toDouble()) } },
+                            onValueChangeFinished = { vm.persistCurrentSettings() },
+                            valueRange = 1.0f..1.25f
+                        )
+                    }
+
                     val anchorOffset = settings.lyricAnchorOffset.toFloat().coerceIn(-0.20f, 0.30f)
                     val anchorLabel = when {
                         kotlin.math.abs(anchorOffset) < 0.01f -> "默认位置"
                         anchorOffset < 0f -> "偏高 -${(kotlin.math.abs(anchorOffset) * 100).toInt()}%"
                         else -> "偏低 +${(anchorOffset * 100).toInt()}%"
                     }
-                    Text("高亮行高度位置: $anchorLabel", style = MaterialTheme.typography.bodySmall)
-                    Slider(
-                        value = anchorOffset,
-                        onValueChange = { v ->
-                            val stepped = kotlin.math.round(v * 50f) / 50f
-                            vm.previewSettings { it.copy(lyricAnchorOffset = stepped.toDouble()) }
-                        },
-                        onValueChangeFinished = { vm.persistCurrentSettings() },
-                        valueRange = -0.20f..0.30f
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("高亮行高度位置", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                anchorLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        LiquidGlassSlider(
+                            value = anchorOffset,
+                            onValueChange = { v ->
+                                val stepped = kotlin.math.round(v * 50f) / 50f
+                                vm.previewSettings { it.copy(lyricAnchorOffset = stepped.toDouble()) }
+                            },
+                            onValueChangeFinished = { vm.persistCurrentSettings() },
+                            valueRange = -0.20f..0.30f
+                        )
+                    }
+
+                    LiquidGlassDivider()
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -203,97 +302,125 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                     ) {
                         Text("歌词对齐方式", style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
+                            LiquidGlassChip(
                                 selected = settings.lyricAlign != "left",
                                 onClick = { vm.saveSettings(settings.copy(lyricAlign = "center")) },
-                                label = { Text("居中") }
+                                label = "居中"
                             )
-                            FilterChip(
+                            LiquidGlassChip(
                                 selected = settings.lyricAlign == "left",
                                 onClick = { vm.saveSettings(settings.copy(lyricAlign = "left")) },
-                                label = { Text("左对齐") }
+                                label = "左对齐"
                             )
                         }
                     }
+
+                    LiquidGlassDivider()
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(onClick = { vm.setShowEqSheet(true) }) {
+                        LiquidGlassButton(
+                            onClick = { vm.setShowEqSheet(true) },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
                             Text("打开 10 段均衡器 (${settings.eqPreset.uppercase()})")
                         }
-                        TextButton(onClick = { vm.resetLyricStyle() }) {
+                        LiquidGlassButton(
+                            onClick = { vm.resetLyricStyle() },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
                             Text("恢复默认排版")
                         }
                     }
                 }
             }
-        }
 
-        item {
-            val fc = state.favoriteCache
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("收藏歌曲提前缓存", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            item {
+                val fc = state.favoriteCache
+                LiquidGlassSection(title = "收藏歌曲提前缓存") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("自动提前缓存已收藏/喜欢歌曲")
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("自动提前缓存已收藏/喜欢歌曲", style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                "以真实音乐文件保存；切换音源、取消收藏或不足45秒将自动清除",
+                                text = "以真实音乐文件保存；切换音源、取消收藏或不足45秒将自动清除",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Switch(
+                        LiquidGlassSwitch(
                             checked = fc.enabled,
                             onCheckedChange = { vm.setAutoCacheFavorites(it) }
                         )
                     }
+
+                    LiquidGlassDivider()
+
                     Text(
                         text = "缓存路径：${fc.displayPath}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { cacheDirPickerLauncher.launch(null) }) {
+                        LiquidGlassButton(onClick = { cacheDirPickerLauncher.launch(null) }) {
                             Text("选择路径")
                         }
                         if (fc.customTreeUri != null) {
-                            TextButton(onClick = { vm.setFavoriteCacheTreeUri(null) }) {
+                            LiquidGlassButton(onClick = { vm.setFavoriteCacheTreeUri(null) }) {
                                 Text("恢复默认路径")
                             }
                         }
                     }
+
+                    LiquidGlassDivider()
+
                     Text(
                         text = "已缓存：${fc.cachedCount} / ${state.favorites.count { it.source != "local" }} 首 (${formatBytes(fc.totalBytes)})",
                         style = MaterialTheme.typography.bodySmall
                     )
+
                     if (fc.isSyncing && fc.syncingTotal > 0) {
                         val frac = (fc.syncingDone.toFloat() / fc.syncingTotal.toFloat()).coerceIn(0f, 1f)
-                        LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
+                        LinearProgressIndicator(
+                            progress = { frac },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                        )
                         Text(
                             text = "正在缓存 (${fc.syncingDone}/${fc.syncingTotal})：${fc.syncingTrackName.orEmpty()}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
+                        LiquidGlassButton(
                             onClick = { vm.syncFavoritesCacheNow() },
-                            enabled = !fc.isSyncing
+                            enabled = !fc.isSyncing,
+                            accent = true
                         ) {
                             Text(if (fc.isSyncing) "缓存中…" else "立即同步缓存")
                         }
-                        OutlinedButton(onClick = { vm.clearFavoriteCache() }) {
+                        LiquidGlassButton(onClick = { vm.clearFavoriteCache() }) {
                             Text("清空喜欢缓存")
                         }
                     }
+
                     if (fc.unrecognizedKeys.isNotEmpty()) {
+                        LiquidGlassDivider()
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -302,57 +429,85 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                             Text(
                                 text = "已过滤无法识别(<45s)曲目：${fc.unrecognizedKeys.size} 首",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.weight(1f)
                             )
-                            TextButton(onClick = { vm.clearUnrecognizedMarks() }) {
-                                Text("清除标记")
+                            LiquidGlassButton(
+                                onClick = { vm.clearUnrecognizedMarks() },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text("清除标记", style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
                 }
             }
-        }
 
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("存储与普通缓存", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    val cs = state.cacheStats
+            item {
+                val cs = state.cacheStats
+                LiquidGlassSection(title = "存储与普通缓存") {
                     Text(
-                        "在线试听缓存：${cs?.audioCount ?: 0} 首 (${formatBytes((cs?.audioBytes ?: 0UL).toLong())})",
+                        text = "在线试听缓存：${cs?.audioCount ?: 0} 首 (${formatBytes((cs?.audioBytes ?: 0UL).toLong())})",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Text(
-                        "歌词缓存：${cs?.lyricCount ?: 0} 首 (${formatBytes((cs?.lyricBytes ?: 0UL).toLong())})",
+                        text = "歌词缓存：${cs?.lyricCount ?: 0} 首 (${formatBytes((cs?.lyricBytes ?: 0UL).toLong())})",
                         style = MaterialTheme.typography.bodySmall
                     )
+                    LiquidGlassDivider()
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { vm.clearCache("all") }) { Text("清空普通缓存") }
+                        LiquidGlassButton(onClick = { vm.clearCache("all") }) {
+                            Text("清空普通缓存")
+                        }
                         if ((cs?.libraryDownloadCount ?: 0UL) > 0UL) {
-                            OutlinedButton(onClick = { vm.clearCache("library_downloads") }) { Text("清理旧版曲库缓存") }
+                            LiquidGlassButton(onClick = { vm.clearCache("library_downloads") }) {
+                                Text("清理旧版曲库缓存")
+                            }
                         }
                     }
                 }
             }
-        }
 
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("备份与 WebDAV 同步（坚果云兼容）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    OutlinedTextField(value = webdavUrl, onValueChange = { webdavUrl = it }, label = { Text("服务器地址") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = webdavUser, onValueChange = { webdavUser = it }, label = { Text("用户名（邮箱）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(
+            item {
+                LiquidGlassSection(
+                    title = "备份与 WebDAV 同步",
+                    subtitle = "坚果云兼容 · 支持本地 JSON 导出与恢复"
+                ) {
+                    LiquidGlassTextField(
+                        value = webdavUrl,
+                        onValueChange = { webdavUrl = it },
+                        label = "服务器地址",
+                        placeholder = "https://dav.jianguoyun.com/dav/",
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LiquidGlassTextField(
+                        value = webdavUser,
+                        onValueChange = { webdavUser = it },
+                        label = "用户名（邮箱）",
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LiquidGlassTextField(
                         value = webdavPass,
                         onValueChange = { webdavPass = it },
-                        label = { Text("应用专用密码") },
+                        label = "应用专用密码",
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(value = webdavPath, onValueChange = { webdavPath = it }, label = { Text("远程路径") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    LiquidGlassTextField(
+                        value = webdavPath,
+                        onValueChange = { webdavPath = it },
+                        label = "远程路径",
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
                     val cfg = FfiWebDavConfig(webdavUrl, webdavUser, webdavPass, webdavPath)
+
+                    LiquidGlassDivider(modifier = Modifier.padding(vertical = 2.dp))
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -360,72 +515,82 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                     ) {
                         Text("恢复模式", style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
+                            LiquidGlassChip(
                                 selected = mergeRestore,
                                 onClick = { mergeRestore = true },
-                                label = { Text("合并去重") }
+                                label = "合并去重"
                             )
-                            FilterChip(
+                            LiquidGlassChip(
                                 selected = !mergeRestore,
                                 onClick = { mergeRestore = false },
-                                label = { Text("覆盖替换") }
+                                label = "覆盖替换"
                             )
                         }
                     }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { vm.testWebDav(cfg) { webdavMsg = it } }) { Text("测试") }
-                        Button(onClick = { vm.uploadWebDav(cfg) { webdavMsg = it } }) { Text("上传") }
-                        OutlinedButton(onClick = { vm.downloadWebDav(cfg, mergeRestore) { webdavMsg = it } }) { Text("拉取恢复") }
+                        LiquidGlassButton(onClick = { vm.testWebDav(cfg) { webdavMsg = it } }) {
+                            Text("测试")
+                        }
+                        LiquidGlassButton(
+                            onClick = { vm.uploadWebDav(cfg) { webdavMsg = it } },
+                            accent = true
+                        ) {
+                            Text("上传")
+                        }
+                        LiquidGlassButton(onClick = { vm.downloadWebDav(cfg, mergeRestore) { webdavMsg = it } }) {
+                            Text("拉取恢复")
+                        }
                     }
+
                     if (webdavMsg.isNotEmpty()) {
-                        Text(webdavMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        Text(
+                            text = webdavMsg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
+
+                    LiquidGlassDivider(modifier = Modifier.padding(vertical = 2.dp))
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { exportLauncher.launch("aria-backup.json") }) { Text("导出 JSON") }
-                        OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) }) { Text("导入 JSON") }
+                        LiquidGlassButton(onClick = { exportLauncher.launch("aria-backup.json") }) {
+                            Text("导出 JSON")
+                        }
+                        LiquidGlassButton(onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) }) {
+                            Text("导入 JSON")
+                        }
                     }
                 }
             }
-        }
 
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val curVer = state.appVersion.ifBlank { "1.3.0" }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("软件更新与关于", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "当前版本：v$curVer",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+            item {
+                val curVer = state.appVersion.ifBlank { "1.3.0" }
+                LiquidGlassSection(
+                    title = "软件更新与关于",
+                    subtitle = "当前版本：v$curVer"
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LiquidGlassButton(
+                            onClick = { vm.checkForUpdates(silent = false) },
+                            enabled = !state.isCheckingUpdate && !state.isDownloadingUpdate
+                        ) {
+                            if (state.isCheckingUpdate) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(6.dp))
+                                Text("检查中")
+                            } else {
+                                Text("检查更新")
+                            }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = { vm.checkForUpdates(silent = false) },
-                                enabled = !state.isCheckingUpdate && !state.isDownloadingUpdate
-                            ) {
-                                if (state.isCheckingUpdate) {
-                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("检查中")
-                                } else {
-                                    Text("检查更新")
-                                }
-                            }
-                            TextButton(onClick = { vm.openReleasePage() }) {
-                                Text("发布页")
-                            }
+                        LiquidGlassButton(onClick = { vm.openReleasePage() }) {
+                            Text("发布页")
                         }
                     }
 
                     val upd = state.updateInfo
                     if (upd != null) {
+                        LiquidGlassDivider(modifier = Modifier.padding(vertical = 2.dp))
                         if (upd.hasUpdate) {
                             val sizeLabel = if (upd.assetSize > 0L) " (${formatBytes(upd.assetSize)})" else ""
                             Text(
@@ -445,7 +610,10 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                             if (state.isDownloadingUpdate && prog != null) {
                                 LinearProgressIndicator(
                                     progress = { prog.coerceIn(0f, 1f) },
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(CircleShape)
                                 )
                                 Text(
                                     text = "正在下载更新包 ${(prog * 100).toInt()}%…",
@@ -454,9 +622,10 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                                 )
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
+                                LiquidGlassButton(
                                     onClick = { vm.downloadAndInstallUpdate() },
-                                    enabled = !state.isDownloadingUpdate
+                                    enabled = !state.isDownloadingUpdate,
+                                    accent = true
                                 ) {
                                     Text(
                                         when {
@@ -467,7 +636,7 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                                         }
                                     )
                                 }
-                                OutlinedButton(onClick = { vm.openReleasePage(upd.htmlUrl) }) {
+                                LiquidGlassButton(onClick = { vm.openReleasePage(upd.htmlUrl) }) {
                                     Text("浏览器下载")
                                 }
                             }
@@ -482,7 +651,5 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                 }
             }
         }
-
-        item { Spacer(Modifier.height(80.dp)) }
     }
 }

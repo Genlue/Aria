@@ -18,12 +18,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -32,25 +35,14 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -63,6 +55,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -80,6 +75,19 @@ import com.aria.music.data.trackKey
 import com.aria.music.lx.LxInitResult
 import com.aria.music.ui.PlaybackProgress
 import com.aria.music.ui.SourceCandidateInfo
+import com.aria.music.ui.liquidglass.LayerBackdrop
+import com.aria.music.ui.liquidglass.LiquidGlassBottomSheet
+import com.aria.music.ui.liquidglass.LiquidGlassButton
+import com.aria.music.ui.liquidglass.LiquidGlassChip
+import com.aria.music.ui.liquidglass.LiquidGlassDivider
+import com.aria.music.ui.liquidglass.LiquidGlassIconButton
+import com.aria.music.ui.liquidglass.LiquidGlassSearchBar
+import com.aria.music.ui.liquidglass.LiquidGlassSlider
+import com.aria.music.ui.liquidglass.LiquidGlassTextField
+import com.aria.music.ui.liquidglass.LocalLiquidBackdrop
+import com.aria.music.ui.liquidglass.liquidGlass
+import com.aria.music.ui.liquidglass.liquidGlassSurface
+import com.aria.music.ui.theme.LocalAriaDarkTheme
 import kotlinx.coroutines.flow.StateFlow
 import uniffi.aria_uniffi.FfiLxSourceMeta
 import uniffi.aria_uniffi.FfiTrack
@@ -146,7 +154,6 @@ fun CoverArtwork(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TrackListItem(
     track: FfiTrack,
@@ -164,23 +171,37 @@ fun TrackListItem(
     onRemoveFromPlaylist: (() -> Unit)? = null
 ) {
     var showActions by remember { mutableStateOf(false) }
+    val isDark = LocalAriaDarkTheme.current
+    val activeRowModifier = if (isCurrent) {
+        Modifier
+            .padding(horizontal = 10.dp, vertical = 2.dp)
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(16.dp),
+                tint = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.16f else 0.10f)
+            )
+    } else {
+        Modifier.padding(horizontal = 10.dp, vertical = 1.dp)
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(activeRowModifier)
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onPlay)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (index != null) {
             Text(
                 text = "${index + 1}",
                 style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
                 color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.width(28.dp)
             )
         }
-        CoverArtwork(url = track.coverUrl, size = 48.dp, cornerRadius = 8.dp)
+        CoverArtwork(url = track.coverUrl, size = 48.dp, cornerRadius = 11.dp)
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -201,8 +222,8 @@ fun TrackListItem(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .background(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(4.dp)
+                            color = if (isDark) Color.White.copy(alpha = 0.09f) else Color(0xFF0F172A).copy(alpha = 0.06f),
+                            shape = RoundedCornerShape(6.dp)
                         )
                         .padding(horizontal = 5.dp, vertical = 1.dp)
                 )
@@ -224,9 +245,9 @@ fun TrackListItem(
                         modifier = Modifier
                             .background(
                                 color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
-                                shape = RoundedCornerShape(4.dp)
+                                shape = RoundedCornerShape(6.dp)
                             )
-                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
                     )
                 }
             }
@@ -250,7 +271,7 @@ fun TrackListItem(
             Icon(
                 imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                 contentDescription = "收藏",
-                tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                tint = if (isFavorite) Color(0xFFFF375F) else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         IconButton(onClick = { showActions = true }) {
@@ -263,46 +284,96 @@ fun TrackListItem(
     }
 
     if (showActions) {
-        ModalBottomSheet(onDismissRequest = { showActions = false }) {
-            Column(modifier = Modifier.padding(bottom = 24.dp)) {
-                ListItem(
-                    headlineContent = { Text(track.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    supportingContent = { Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    leadingContent = { CoverArtwork(url = track.coverUrl, size = 44.dp) }
+        LiquidGlassBottomSheet(onDismissRequest = { showActions = false }) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlassSurface(shape = RoundedCornerShape(16.dp))
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CoverArtwork(url = track.coverUrl, size = 48.dp, cornerRadius = 10.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            track.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            "${track.artist} · ${sourceLabel(track.source)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                SheetActionRow(
+                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                    label = "下一首播放",
+                    onClick = { showActions = false; onEnqueueNext() }
                 )
-                HorizontalDivider()
-                ListItem(
-                    headlineContent = { Text("下一首播放") },
-                    leadingContent = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null) },
-                    modifier = Modifier.clickable { showActions = false; onEnqueueNext() }
-                )
-                ListItem(
-                    headlineContent = { Text("添加到歌单") },
-                    leadingContent = { Icon(Icons.Rounded.PlaylistAdd, null) },
-                    modifier = Modifier.clickable { showActions = false; onAddToPlaylist() }
+                SheetActionRow(
+                    icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                    label = "添加到歌单",
+                    onClick = { showActions = false; onAddToPlaylist() }
                 )
                 if (onFindFallback != null && track.source != "local") {
-                    ListItem(
-                        headlineContent = { Text("跨源换源匹配") },
-                        leadingContent = { Icon(Icons.Rounded.SwapHoriz, null) },
-                        modifier = Modifier.clickable { showActions = false; onFindFallback() }
+                    SheetActionRow(
+                        icon = Icons.Rounded.SwapHoriz,
+                        label = "跨源换源匹配",
+                        onClick = { showActions = false; onFindFallback() }
                     )
                 }
                 if (onDownload != null && track.source != "local") {
-                    ListItem(
-                        headlineContent = { Text("下载到本地") },
-                        leadingContent = { Icon(Icons.Rounded.Download, null) },
-                        modifier = Modifier.clickable { showActions = false; onDownload() }
+                    SheetActionRow(
+                        icon = Icons.Rounded.Download,
+                        label = "下载到本地",
+                        onClick = { showActions = false; onDownload() }
                     )
                 }
                 if (onRemoveFromPlaylist != null) {
-                    ListItem(
-                        headlineContent = { Text("从当前歌单移除", color = MaterialTheme.colorScheme.error) },
-                        modifier = Modifier.clickable { showActions = false; onRemoveFromPlaylist() }
+                    SheetActionRow(
+                        icon = Icons.Rounded.DeleteOutline,
+                        label = "从当前歌单移除",
+                        tint = MaterialTheme.colorScheme.error,
+                        onClick = { showActions = false; onRemoveFromPlaylist() }
                     )
                 }
+                Spacer(Modifier.height(12.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun SheetActionRow(
+    icon: ImageVector,
+    label: String,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
+        Spacer(Modifier.width(14.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+            color = tint
+        )
     }
 }
 
@@ -312,18 +383,21 @@ fun MiniPlayerBar(
     isPlaying: Boolean,
     isLoading: Boolean,
     progressFlow: StateFlow<PlaybackProgress>,
+    backdrop: LayerBackdrop? = null,
     onClick: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
     onOpenQueue: () -> Unit
 ) {
+    val activeBackdrop = backdrop ?: LocalLiquidBackdrop.current
+    val isDark = LocalAriaDarkTheme.current
     val currentOnClick by rememberUpdatedState(onClick)
-    val swipeUpThresholdPx = with(LocalDensity.current) { 28.dp.toPx() }
+    val swipeUpThresholdPx = with(LocalDensity.current) { 26.dp.toPx() }
+    val pillShape = RoundedCornerShape(24.dp)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
             .pointerInput(swipeUpThresholdPx) {
                 var totalDragY = 0f
                 var triggered = false
@@ -348,72 +422,85 @@ fun MiniPlayerBar(
                     }
                 }
             }
+            .liquidGlass(
+                backdrop = activeBackdrop,
+                shape = pillShape,
+                blurRadius = 18.dp,
+                refractionHeight = 14.dp,
+                refractionAmount = 18.dp,
+                drawShadow = true
+            )
+            .clip(pillShape)
+            .clickable { currentOnClick() }
     ) {
-        Surface(
-            onClick = { currentOnClick() },
-            tonalElevation = 6.dp,
-            shadowElevation = 8.dp,
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 5.dp),
+                contentAlignment = Alignment.Center
+            ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 5.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(32.dp)
-                            .height(3.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f))
+                        .width(34.dp)
+                        .height(3.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isDark) Color.White.copy(alpha = 0.28f) else Color(0xFF0F172A).copy(alpha = 0.18f)
+                        )
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CoverArtwork(url = track.coverUrl, size = 44.dp, cornerRadius = 11.dp)
+                Spacer(Modifier.width(11.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = track.artist,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CoverArtwork(url = track.coverUrl, size = 44.dp, cornerRadius = 8.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = track.name,
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = track.artist,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                Spacer(Modifier.width(4.dp))
+                if (isLoading) {
+                    Box(
+                        modifier = Modifier.size(38.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                     }
-                    IconButton(onClick = onTogglePlay) {
-                        if (isLoading) {
-                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = "播放/暂停"
-                            )
-                        }
-                    }
-                    IconButton(onClick = onNext) {
-                        Icon(Icons.Rounded.SkipNext, contentDescription = "下一首")
-                    }
-                    IconButton(onClick = onOpenQueue) {
-                        Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "播放队列")
-                    }
+                } else {
+                    LiquidGlassIconButton(
+                        onClick = onTogglePlay,
+                        icon = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = "播放/暂停",
+                        size = 38.dp,
+                        iconSize = 21.dp,
+                        highlighted = isPlaying
+                    )
                 }
-                MiniPlaybackProgressBar(progressFlow = progressFlow)
+                Spacer(Modifier.width(4.dp))
+                IconButton(onClick = onNext, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Rounded.SkipNext, contentDescription = "下一首")
+                }
+                IconButton(onClick = onOpenQueue, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "播放队列")
+                }
             }
+            MiniPlaybackProgressBar(progressFlow = progressFlow)
         }
     }
 }
@@ -424,15 +511,30 @@ private fun MiniPlaybackProgressBar(progressFlow: StateFlow<PlaybackProgress>) {
     val fraction = if (prog.durationMs > 0L) {
         (prog.currentMs.toFloat() / prog.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
-    LinearProgressIndicator(
-        progress = { fraction },
+    val accent = MaterialTheme.colorScheme.primary
+    val isDark = LocalAriaDarkTheme.current
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 3.dp)
             .height(2.dp)
-    )
+            .clip(CircleShape)
+            .background(
+                if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFF0F172A).copy(alpha = 0.08f)
+            )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(fraction)
+                .height(2.dp)
+                .clip(CircleShape)
+                .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.7f), accent)))
+        )
+    }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaylistPickerSheet(
     track: FfiTrack,
@@ -442,46 +544,62 @@ fun PlaylistPickerSheet(
     onSelectPlaylist: (String) -> Unit
 ) {
     var newName by remember { mutableStateOf("") }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    LiquidGlassBottomSheet(onDismissRequest = onDismiss) {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             Text("添加到歌单", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
+                LiquidGlassTextField(
                     value = newName,
                     onValueChange = { newName = it },
-                    placeholder = { Text("新建歌单名称…") },
+                    placeholder = "新建歌单名称…",
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(Modifier.width(8.dp))
-                OutlinedButton(
+                LiquidGlassButton(
                     onClick = {
                         if (newName.isNotBlank()) {
                             onCreateAndAdd(newName.trim())
                             onDismiss()
                         }
                     },
-                    enabled = newName.isNotBlank()
+                    enabled = newName.isNotBlank(),
+                    accent = true,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                 ) {
-                    Icon(Icons.Rounded.Add, null)
+                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
                 }
             }
             Spacer(Modifier.height(12.dp))
-            LazyColumn(modifier = Modifier.height(260.dp)) {
+            LazyColumn(
+                modifier = Modifier.height(260.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 itemsIndexed(playlists) { _, pl ->
-                    ListItem(
-                        headlineContent = { Text(pl.name) },
-                        supportingContent = { Text("${pl.tracks.size} 首歌曲") },
-                        modifier = Modifier.clickable { onSelectPlaylist(pl.id) }
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlassSurface(shape = RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onSelectPlaylist(pl.id) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(pl.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                        Text(
+                            "${pl.tracks.size} 首",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FallbackPickerSheet(
     track: FfiTrack,
@@ -490,8 +608,8 @@ fun FallbackPickerSheet(
     onDismiss: () -> Unit,
     onPick: (FfiTrack) -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(modifier = Modifier.padding(16.dp)) {
+    LiquidGlassBottomSheet(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             Text("跨源换源匹配", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(
                 text = "原曲：${track.name} - ${track.artist} [${sourceLabel(track.source)}]",
@@ -513,23 +631,42 @@ fun FallbackPickerSheet(
                     modifier = Modifier.padding(vertical = 24.dp)
                 )
 
-                else -> LazyColumn(modifier = Modifier.height(280.dp)) {
+                else -> LazyColumn(
+                    modifier = Modifier.height(280.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     itemsIndexed(candidates) { _, cand ->
-                        ListItem(
-                            headlineContent = { Text(cand.name) },
-                            supportingContent = { Text("${cand.artist} · ${sourceLabel(cand.source)}") },
-                            trailingContent = {
-                                TextButton(onClick = { onPick(cand) }) { Text("替换播放") }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlassSurface(shape = RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onPick(cand) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CoverArtwork(url = cand.coverUrl, size = 40.dp, cornerRadius = 8.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(cand.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                                Text(
+                                    "${cand.artist} · ${sourceLabel(cand.source)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                        )
+                            TextButton(onClick = { onPick(cand) }) { Text("替换播放") }
+                        }
                     }
                 }
             }
+            Spacer(Modifier.height(8.dp))
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QueueSheet(
     queue: List<FfiTrack>,
@@ -537,34 +674,60 @@ fun QueueSheet(
     onDismiss: () -> Unit,
     onSelectIndex: (Int) -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    val isDark = LocalAriaDarkTheme.current
+    LiquidGlassBottomSheet(onDismissRequest = onDismiss) {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             Text("播放队列 (${queue.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            LazyColumn(modifier = Modifier.height(360.dp)) {
+            Spacer(Modifier.height(10.dp))
+            LazyColumn(
+                modifier = Modifier.height(360.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 itemsIndexed(queue, key = { idx, t -> "${t.trackKey()}_$idx" }) { idx, track ->
                     val active = idx == currentIndex
-                    ListItem(
-                        headlineContent = {
+                    val tint = if (active) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.22f else 0.14f)
+                    } else Color.Unspecified
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlassSurface(shape = RoundedCornerShape(14.dp), tint = tint)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                onSelectIndex(idx)
+                                onDismiss()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CoverArtwork(url = track.coverUrl, size = 40.dp, cornerRadius = 8.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 track.name,
                                 color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                        },
-                        supportingContent = { Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        trailingContent = {
-                            Text(sourceLabel(track.source), style = MaterialTheme.typography.labelSmall)
-                        },
-                        modifier = Modifier.clickable {
-                            onSelectIndex(idx)
-                            onDismiss()
+                            Text(
+                                track.artist,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
-                    )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            sourceLabel(track.source),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
+            Spacer(Modifier.height(8.dp))
         }
     }
 }
@@ -578,7 +741,6 @@ private val EQ_PRESETS = listOf(
     "vocal" to listOf(-2.0, -1.0, 0.0, 2.0, 4.0, 4.0, 3.0, 1.0, 0.0, -1.0)
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EqualizerSheet(
     currentPreset: String,
@@ -592,8 +754,8 @@ fun EqualizerSheet(
     }
     var preset by remember(currentPreset) { mutableStateOf(currentPreset) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(modifier = Modifier.padding(16.dp)) {
+    LiquidGlassBottomSheet(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -610,26 +772,29 @@ fun EqualizerSheet(
                 }
             }
             Spacer(Modifier.height(8.dp))
-            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(EQ_PRESETS.size) { idx ->
                     val (name, values) = EQ_PRESETS[idx]
-                    androidx.compose.material3.FilterChip(
+                    LiquidGlassChip(
                         selected = preset == name,
                         onClick = {
                             preset = name
                             bands = values
                             onApply(name, values)
                         },
-                        label = { Text(name.uppercase()) }
+                        label = name.uppercase()
                     )
                 }
             }
             Spacer(Modifier.height(12.dp))
-            LazyColumn(modifier = Modifier.height(300.dp)) {
+            LazyColumn(
+                modifier = Modifier.height(300.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 itemsIndexed(EQ_FREQS) { idx, freq ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(freq, modifier = Modifier.width(42.dp), style = MaterialTheme.typography.labelMedium)
-                        Slider(
+                        LiquidGlassSlider(
                             value = bands[idx].toFloat(),
                             onValueChange = { v ->
                                 val next = bands.toMutableList()
@@ -644,14 +809,17 @@ fun EqualizerSheet(
                             valueRange = -12f..12f,
                             modifier = Modifier.weight(1f)
                         )
+                        Spacer(Modifier.width(8.dp))
                         Text(
                             "%+.1f".format(bands[idx]),
-                            modifier = Modifier.width(44.dp),
-                            style = MaterialTheme.typography.labelSmall
+                            modifier = Modifier.width(42.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             }
+            Spacer(Modifier.height(8.dp))
         }
     }
 }
@@ -663,7 +831,6 @@ private val SOURCE_SHEET_QUALITIES = listOf(
     "flac24bit" to "Hi-Res"
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TrackSourceSheet(
     track: FfiTrack,
@@ -687,7 +854,7 @@ fun TrackSourceSheet(
     onSelectCandidate: (FfiTrack) -> Unit,
     onDismiss: () -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    LiquidGlassBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -695,10 +862,13 @@ fun TrackSourceSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlassSurface(shape = RoundedCornerShape(16.dp))
+                    .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CoverArtwork(url = track.coverUrl, size = 46.dp, cornerRadius = 8.dp)
+                CoverArtwork(url = track.coverUrl, size = 46.dp, cornerRadius = 10.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -726,10 +896,10 @@ fun TrackSourceSheet(
                 Text("音质切换", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(SOURCE_SHEET_QUALITIES) { (qCode, qLabel) ->
-                        FilterChip(
+                        LiquidGlassChip(
                             selected = preferredQuality.equals(qCode, ignoreCase = true),
                             onClick = { onSelectQuality(qCode) },
-                            label = { Text(qLabel) }
+                            label = qLabel
                         )
                     }
                 }
@@ -743,42 +913,41 @@ fun TrackSourceSheet(
                     Text("自定义解析源 (点击立即重新解析并清理旧缓存)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         item {
-                            FilterChip(
+                            LiquidGlassChip(
                                 selected = activeLxSourceId == null && !fromFavoriteCache,
                                 onClick = { onSelectLxSource(null) },
-                                label = { Text("自动优先级") }
+                                label = "自动优先级"
                             )
                         }
                         items(readyLxSources, key = { it.id }) { src ->
-                            FilterChip(
+                            LiquidGlassChip(
                                 selected = activeLxSourceId == src.id,
                                 onClick = { onSelectLxSource(src.id) },
-                                label = { Text(src.name) }
+                                label = src.name
                             )
                         }
                     }
                 }
             }
 
-            HorizontalDivider()
+            LiquidGlassDivider()
 
             Text("跨平台换源（有封面歌词优先 · 已过滤 <45s）", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    placeholder = { Text("手动搜索替代版本…") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
+                LiquidGlassSearchBar(
+                    query = searchQuery,
+                    onQueryChange = onSearchQueryChange,
+                    placeholder = "手动搜索替代版本…",
+                    onSearch = onSearchSubmit,
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(Modifier.width(8.dp))
-                OutlinedButton(
+                LiquidGlassButton(
                     onClick = onSearchSubmit,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                    accent = true,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                 ) {
-                    Icon(Icons.Rounded.Search, contentDescription = "搜索", modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Search, contentDescription = "搜索", modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("检索")
                 }
@@ -824,18 +993,31 @@ fun TrackSourceSheet(
                     )
                 }
 
-                else -> LazyColumn(modifier = Modifier.height(260.dp)) {
+                else -> LazyColumn(
+                    modifier = Modifier.height(260.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     itemsIndexed(candidates, key = { idx, c -> "${c.track.trackKey()}_$idx" }) { _, candInfo ->
                         val cand = candInfo.track
                         val durLabel = if (cand.durationMs > 0UL) " · ${formatDurationMs(cand.durationMs.toLong())}" else ""
-                        ListItem(
-                            leadingContent = { CoverArtwork(url = cand.coverUrl, size = 44.dp, cornerRadius = 8.dp) },
-                            headlineContent = {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlassSurface(shape = RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onSelectCandidate(cand) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CoverArtwork(url = cand.coverUrl, size = 44.dp, cornerRadius = 8.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         cand.name,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
+                                        fontWeight = FontWeight.Medium,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
                                     if (candInfo.hasCover) {
@@ -847,7 +1029,7 @@ fun TrackSourceSheet(
                                             modifier = Modifier
                                                 .background(
                                                     MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                                                    RoundedCornerShape(4.dp)
+                                                    RoundedCornerShape(5.dp)
                                                 )
                                                 .padding(horizontal = 4.dp, vertical = 1.dp)
                                         )
@@ -861,27 +1043,24 @@ fun TrackSourceSheet(
                                             modifier = Modifier
                                                 .background(
                                                     MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                                                    RoundedCornerShape(4.dp)
+                                                    RoundedCornerShape(5.dp)
                                                 )
                                                 .padding(horizontal = 4.dp, vertical = 1.dp)
                                         )
                                     }
                                 }
-                            },
-                            supportingContent = {
                                 Text(
                                     "${cand.artist} · ${sourceLabel(cand.source)}$durLabel",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                            },
-                            trailingContent = {
-                                TextButton(onClick = { onSelectCandidate(cand) }) {
-                                    Text("切换播放")
-                                }
-                            },
-                            modifier = Modifier.clickable { onSelectCandidate(cand) }
-                        )
+                            }
+                            TextButton(onClick = { onSelectCandidate(cand) }) {
+                                Text("切换播放")
+                            }
+                        }
                     }
                 }
             }

@@ -3,7 +3,9 @@ package com.aria.music.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -12,11 +14,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -24,19 +27,10 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,17 +38,31 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.aria.music.data.sourceLabel
 import com.aria.music.ui.AriaUiState
 import com.aria.music.ui.AriaViewModel
+import com.aria.music.ui.liquidglass.LiquidGlassButton
+import com.aria.music.ui.liquidglass.LiquidGlassDivider
+import com.aria.music.ui.liquidglass.LiquidGlassIconButton
+import com.aria.music.ui.liquidglass.LiquidGlassSection
+import com.aria.music.ui.liquidglass.LiquidGlassSwitch
+import com.aria.music.ui.liquidglass.LiquidGlassTextField
+import com.aria.music.ui.liquidglass.LiquidGlassTopHeader
+import com.aria.music.ui.liquidglass.LocalLiquidContentPadding
+import com.aria.music.ui.liquidglass.liquidGlassSurface
+import com.aria.music.ui.theme.LocalAriaDarkTheme
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SourcesScreen(state: AriaUiState, vm: AriaViewModel) {
     val context = LocalContext.current
+    val isDark = LocalAriaDarkTheme.current
+    val bottomPad = LocalLiquidContentPadding.current.calculateBottomPadding()
     var urlInput by remember { mutableStateOf("") }
     var textInput by remember { mutableStateOf("") }
 
@@ -71,137 +79,175 @@ fun SourcesScreen(state: AriaUiState, vm: AriaViewModel) {
         }
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Spacer(Modifier.height(12.dp))
-            Text("自定义音源 (LX v2)", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            Text(
-                "支持多音源同时启用，优先使用「主音源 #1」，解析失败自动顺延备用音源与内置引擎",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+    Column(modifier = Modifier.fillMaxSize()) {
+        LiquidGlassTopHeader(
+            title = "自定义音源 (LX v2)",
+            subtitle = "多音源顺延调度 · 主音源 #1 优先，失败自动切换备用源"
+        )
 
-        if (activeIds.isNotEmpty()) {
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomPad + 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            if (activeIds.isNotEmpty()) {
+                item {
+                    LiquidGlassSection(
+                        cornerRadius = 20.dp,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
                     ) {
-                        Text(
-                            text = if (activeIds.size == 1) "已启用 1 个主音源"
-                            else "已启用 ${activeIds.size} 个音源（按 #1 → #${activeIds.size} 优先级顺延）",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = { vm.deactivateAllLxSources() }) {
-                            Text("全部停用")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (activeIds.size == 1) "已启用 1 个主音源"
+                                    else "已启用 ${activeIds.size} 个音源（按 #1 → #${activeIds.size} 优先级顺延）",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "支持多音源同时启用，解析失败自动顺延备用音源与内置引擎",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            LiquidGlassButton(
+                                onClick = { vm.deactivateAllLxSources() },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text("全部停用", style = MaterialTheme.typography.labelMedium)
+                            }
                         }
                     }
                 }
             }
-        }
 
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("导入 .js 音源", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    OutlinedTextField(
+            item {
+                LiquidGlassSection(
+                    title = "导入 .js 音源",
+                    subtitle = "支持远程 URL、本地脚本文件或直接粘贴源码"
+                ) {
+                    LiquidGlassTextField(
                         value = urlInput,
                         onValueChange = { urlInput = it },
-                        label = { Text("音源脚本 URL") },
+                        label = "音源脚本 URL",
+                        placeholder = "https://example.com/lx-source.js",
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
+                        LiquidGlassButton(
                             onClick = {
                                 vm.importLxUrl(urlInput.trim())
                                 urlInput = ""
                             },
-                            enabled = urlInput.isNotBlank()
-                        ) { Text("URL 导入") }
+                            enabled = urlInput.isNotBlank(),
+                            accent = true
+                        ) {
+                            Text("URL 导入")
+                        }
 
-                        OutlinedButton(onClick = { filePicker.launch(arrayOf("*/*")) }) {
+                        LiquidGlassButton(
+                            onClick = { filePicker.launch(arrayOf("*/*")) }
+                        ) {
                             Text("本地 .js 文件")
                         }
                     }
 
-                    OutlinedTextField(
+                    LiquidGlassDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                    LiquidGlassTextField(
                         value = textInput,
                         onValueChange = { textInput = it },
-                        label = { Text("或直接粘贴脚本源码") },
-                        minLines = 3,
-                        maxLines = 5,
+                        label = "或直接粘贴脚本源码",
+                        placeholder = "粘贴 LX Music v2 脚本内容...",
+                        singleLine = false,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Button(
+                    LiquidGlassButton(
                         onClick = {
                             vm.importLxText(textInput)
                             textInput = ""
                         },
-                        enabled = textInput.isNotBlank()
-                    ) { Text("从源码导入") }
+                        enabled = textInput.isNotBlank(),
+                        accent = true
+                    ) {
+                        Text("从源码导入")
+                    }
                 }
             }
-        }
 
-        item {
-            Text("已导入音源 (${state.lxSources.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        }
+            item {
+                Text(
+                    text = "已导入音源 (${state.lxSources.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+            }
 
-        itemsIndexed(state.lxSources, key = { _, s -> s.id }) { idx, src ->
-            val priorityIndex = activeIds.indexOf(src.id)
-            val isEnabled = priorityIndex >= 0
-            val isPrimary = priorityIndex == 0
-            val initRes = state.lxInitResults[src.id]
-            val testRes = state.lxTestResults[src.id]
-            val isTesting = state.testingLxSourceId == src.id
+            itemsIndexed(state.lxSources, key = { _, s -> s.id }) { idx, src ->
+                val priorityIndex = activeIds.indexOf(src.id)
+                val isEnabled = priorityIndex >= 0
+                val isPrimary = priorityIndex == 0
+                val initRes = state.lxInitResults[src.id]
+                val testRes = state.lxTestResults[src.id]
+                val isTesting = state.testingLxSourceId == src.id
+                val canMoveUp = idx > 0
+                val canMoveDown = idx < state.lxSources.lastIndex
 
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                LiquidGlassSection {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    "${src.name} (v${src.version})",
+                                    text = "${src.name} (v${src.version})",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 if (isEnabled) {
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = if (isPrimary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer
+                                    val badgeTint = if (isPrimary) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.30f else 0.18f)
+                                    } else {
+                                        if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFF0F172A).copy(alpha = 0.08f)
+                                    }
+                                    val badgeTextColor = if (isPrimary) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .liquidGlassSurface(shape = CircleShape, tint = badgeTint)
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
                                     ) {
                                         Text(
                                             text = if (isPrimary) "主音源 #1" else "备用 #${priorityIndex + 1}",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = if (isPrimary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = badgeTextColor
                                         )
                                     }
                                 }
@@ -215,24 +261,34 @@ fun SourcesScreen(state: AriaUiState, vm: AriaViewModel) {
                                 )
                             }
                         }
-                        Switch(checked = isEnabled, onCheckedChange = { vm.toggleLxSource(src.id) })
+                        LiquidGlassSwitch(
+                            checked = isEnabled,
+                            onCheckedChange = { vm.toggleLxSource(src.id) }
+                        )
                     }
 
                     if (initRes != null) {
                         if (initRes.ok) {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 initRes.platforms.forEach { p ->
-                                    Surface(
-                                        shape = RoundedCornerShape(4.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant
+                                    val chipTint = if (isDark) {
+                                        Color.White.copy(alpha = 0.08f)
+                                    } else {
+                                        Color(0xFF0F172A).copy(alpha = 0.06f)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .liquidGlassSurface(shape = RoundedCornerShape(8.dp), tint = chipTint)
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
                                     ) {
                                         Text(
                                             text = "${sourceLabel(p)} ($p)",
                                             style = MaterialTheme.typography.labelSmall,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -254,55 +310,78 @@ fun SourcesScreen(state: AriaUiState, vm: AriaViewModel) {
                         )
                     }
 
+                    LiquidGlassDivider()
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (!isPrimary) {
-                            OutlinedButton(
+                            LiquidGlassButton(
                                 onClick = { vm.setPrimaryLxSource(src.id) },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp)
                             ) {
-                                Icon(Icons.Rounded.Star, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text(" 设为主音源", style = MaterialTheme.typography.labelMedium)
+                                Icon(
+                                    imageVector = Icons.Rounded.Star,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("设为主音源", style = MaterialTheme.typography.labelMedium)
                             }
                         }
-                        OutlinedButton(
+
+                        LiquidGlassButton(
                             onClick = { vm.testLxSource(src.id) },
                             enabled = !isTesting && isEnabled,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp)
                         ) {
                             if (isTesting) {
-                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp
+                                )
                             } else {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
                             }
-                            Text(" 探测", style = MaterialTheme.typography.labelMedium)
+                            Spacer(Modifier.width(4.dp))
+                            Text("探测", style = MaterialTheme.typography.labelMedium)
                         }
 
                         Spacer(Modifier.weight(1f))
 
-                        IconButton(
-                            onClick = { vm.moveLxSource(src.id, -1) },
-                            enabled = idx > 0
-                        ) {
-                            Icon(Icons.Rounded.ArrowUpward, contentDescription = "上移")
-                        }
-                        IconButton(
-                            onClick = { vm.moveLxSource(src.id, 1) },
-                            enabled = idx < state.lxSources.lastIndex
-                        ) {
-                            Icon(Icons.Rounded.ArrowDownward, contentDescription = "下移")
-                        }
-                        IconButton(onClick = { vm.removeLxSource(src.id) }) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "删除")
-                        }
+                        LiquidGlassIconButton(
+                            onClick = { if (canMoveUp) vm.moveLxSource(src.id, -1) },
+                            icon = Icons.Rounded.ArrowUpward,
+                            contentDescription = "上移",
+                            size = 34.dp,
+                            iconSize = 18.dp,
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (canMoveUp) 1f else 0.30f)
+                        )
+                        LiquidGlassIconButton(
+                            onClick = { if (canMoveDown) vm.moveLxSource(src.id, 1) },
+                            icon = Icons.Rounded.ArrowDownward,
+                            contentDescription = "下移",
+                            size = 34.dp,
+                            iconSize = 18.dp,
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (canMoveDown) 1f else 0.30f)
+                        )
+                        LiquidGlassIconButton(
+                            onClick = { vm.removeLxSource(src.id) },
+                            icon = Icons.Rounded.Delete,
+                            contentDescription = "删除",
+                            size = 34.dp,
+                            iconSize = 18.dp,
+                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.88f)
+                        )
                     }
                 }
             }
         }
-
-        item { Spacer(Modifier.height(80.dp)) }
     }
 }

@@ -8,8 +8,12 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+
+val LocalAriaDarkTheme = compositionLocalOf { true }
 
 fun resolveAccentColor(raw: String): Color = when (raw.lowercase()) {
     "blue", "#0a84ff" -> Color(0xFF0A84FF)
@@ -36,38 +40,49 @@ fun AriaTheme(
     val context = LocalContext.current
 
     val colorScheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && themeMode.lowercase() == "system") {
-        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        val dyn = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        dyn.copy(
+            primary = accent,
+            primaryContainer = accent.copy(alpha = if (darkTheme) 0.24f else 0.14f)
+        )
     } else if (darkTheme) {
         darkColorScheme(
             primary = accent,
             onPrimary = Color.White,
-            primaryContainer = accent.copy(alpha = 0.22f),
+            primaryContainer = accent.copy(alpha = 0.24f),
             onPrimaryContainer = Color.White,
-            secondary = Color(0xFF9EA2B8),
-            background = Color(0xFF0D0E12),
-            surface = Color(0xFF14161D),
-            surfaceVariant = Color(0xFF1E212B),
-            onBackground = Color(0xFFF3F4F8),
-            onSurface = Color(0xFFF3F4F8),
-            onSurfaceVariant = Color(0xFFA0A5B8),
+            secondary = Color(0xFFA6ABC2),
+            background = Color(0xFF080A10),
+            surface = Color(0xFF10131C),
+            surfaceVariant = Color(0xFF1A1E2C),
+            onBackground = Color(0xFFF5F7FC),
+            onSurface = Color(0xFFF5F7FC),
+            onSurfaceVariant = Color(0xFFA4A9BF),
+            outline = Color.White.copy(alpha = 0.14f),
+            outlineVariant = Color.White.copy(alpha = 0.08f)
         )
     } else {
         lightColorScheme(
             primary = accent,
             onPrimary = Color.White,
-            primaryContainer = accent.copy(alpha = 0.14f),
+            primaryContainer = accent.copy(alpha = 0.15f),
             onPrimaryContainer = accent,
-            background = Color(0xFFF7F8FC),
+            secondary = Color(0xFF5C6278),
+            background = Color(0xFFF2F5FB),
             surface = Color(0xFFFFFFFF),
-            surfaceVariant = Color(0xFFEEF0F7),
-            onBackground = Color(0xFF12131A),
-            onSurface = Color(0xFF12131A),
-            onSurfaceVariant = Color(0xFF5D6275),
+            surfaceVariant = Color(0xFFE7ECF6),
+            onBackground = Color(0xFF0F1320),
+            onSurface = Color(0xFF0F1320),
+            onSurfaceVariant = Color(0xFF5B6178),
+            outline = Color(0xFF0F172A).copy(alpha = 0.12f),
+            outlineVariant = Color(0xFF0F172A).copy(alpha = 0.06f)
         )
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        content = content
-    )
+    CompositionLocalProvider(LocalAriaDarkTheme provides darkTheme) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            content = content
+        )
+    }
 }
