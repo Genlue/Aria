@@ -708,6 +708,73 @@ fn updater_semver_and_asset_selection_works() {
 }
 
 #[test]
+fn updater_github_web_fallback_parsers_work() {
+    use crate::updater::{
+        extract_tag_from_web_latest, is_no_releases_web_response, parse_expanded_assets_html,
+        parse_human_byte_size, parse_releases_atom,
+    };
+
+    let json = r#"{"id":470194419,"tag_name":"v1.6.4","update_url":"/Genlue/Aria/releases/tag/v1.6.4"}"#;
+    assert_eq!(
+        extract_tag_from_web_latest(
+            json,
+            "https://github.com/Genlue/Aria/releases/tag/v1.6.4",
+            "Genlue/Aria"
+        )
+        .as_deref(),
+        Some("v1.6.4")
+    );
+    assert!(is_no_releases_web_response(
+        r#"{"payload":{"releasesIndexRoute":{}}}"#,
+        "https://github.com/octocat/Hello-World/releases"
+    ));
+    assert!(!is_no_releases_web_response(
+        json,
+        "https://github.com/Genlue/Aria/releases/tag/v1.6.4"
+    ));
+
+    let assets_html = r#"
+    <ul>
+      <li class="Box-row">
+        <a href="/Genlue/Aria/releases/download/v1.6.4/Aria.exe"><span>Aria.exe</span></a>
+        <span>sha256:8b5581</span>
+        <span>13.2 MB</span>
+      </li>
+      <li class="Box-row">
+        <a href="/Genlue/Aria/releases/download/v1.6.4/Aria_1.6.4_x64-setup.exe"><span>Aria_1.6.4_x64-setup.exe</span></a>
+        <span>5.6 MB</span>
+      </li>
+    </ul>
+    "#;
+    let assets = parse_expanded_assets_html(assets_html, "Genlue/Aria");
+    assert_eq!(assets.len(), 2);
+    assert_eq!(assets[1].0, "Aria_1.6.4_x64-setup.exe");
+    assert_eq!(
+        assets[1].1,
+        "https://github.com/Genlue/Aria/releases/download/v1.6.4/Aria_1.6.4_x64-setup.exe"
+    );
+    assert!(assets[1].2 > 5_000_000);
+    assert_eq!(parse_human_byte_size("3 KB"), Some(3072));
+
+    let atom = r#"
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <updated>2026-12-05T09:56:35Z</updated>
+        <link rel="alternate" type="text/html" href="https://github.com/Genlue/Aria/releases/tag/v1.6.4"/>
+        <title>Aria v1.6.4</title>
+        <content type="html">&lt;p&gt;Fix updater &amp;amp; layout&lt;/p&gt;</content>
+      </entry>
+    </feed>
+    "#;
+    let entries = parse_releases_atom(atom, "Genlue/Aria");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].tag_name, "v1.6.4");
+    assert_eq!(entries[0].title, "Aria v1.6.4");
+    assert_eq!(entries[0].notes, "Fix updater & layout");
+    assert_eq!(entries[0].published_at, "2026-12-05T09:56:35Z");
+}
+
+#[test]
 fn audio_magic_bytes_detection_distinguishes_audio_from_html() {
     use crate::http_utils::looks_like_audio_bytes;
 

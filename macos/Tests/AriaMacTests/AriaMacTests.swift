@@ -93,4 +93,65 @@ final class AriaMacTests: XCTestCase {
         XCTAssertFalse(UpdateService.isNewerVersion(current: "1.4.0", latest: "1.4.0"))
         XCTAssertFalse(UpdateService.isNewerVersion(current: "1.5.0", latest: "1.4.9"))
     }
+
+    func testUpdateServiceGitHubWebFallbackParsers() {
+        let jsonStr = #"{"id":470194419,"tag_name":"v1.6.4","update_url":"/Genlue/Aria/releases/tag/v1.6.4"}"#
+        let tag = UpdateService.extractTagFromWebLatest(
+            data: Data(jsonStr.utf8),
+            body: jsonStr,
+            finalUrl: "https://github.com/Genlue/Aria/releases/tag/v1.6.4",
+            repoSlug: "Genlue/Aria"
+        )
+        XCTAssertEqual(tag, "v1.6.4")
+
+        XCTAssertTrue(
+            UpdateService.isNoReleasesWebResponse(
+                body: #"{"payload":{"releasesIndexRoute":{}}}"#,
+                finalUrl: "https://github.com/octocat/Hello-World/releases"
+            )
+        )
+        XCTAssertFalse(
+            UpdateService.isNoReleasesWebResponse(
+                body: jsonStr,
+                finalUrl: "https://github.com/Genlue/Aria/releases/tag/v1.6.4"
+            )
+        )
+
+        let assetsHtml = """
+        <ul>
+          <li class="Box-row">
+            <a href="/Genlue/Aria/releases/download/v1.6.4/Aria-1.6.4-android.apk"><span>Aria-1.6.4-android.apk</span></a>
+            <span>sha256:07e447c4c4ca90f5</span>
+            <span>22.2 MB</span>
+          </li>
+          <li class="Box-row">
+            <a href="/Genlue/Aria/releases/download/v1.6.4/Aria-1.6.4-macOS.dmg"><span>Aria-1.6.4-macOS.dmg</span></a>
+            <span>3.08 MB</span>
+          </li>
+        </ul>
+        """
+        let assets = UpdateService.parseExpandedAssetsHtml(html: assetsHtml, repoSlug: "Genlue/Aria")
+        XCTAssertEqual(assets.count, 2)
+        let bestMac = UpdateService.selectBestMacOSAsset(from: assets)
+        XCTAssertEqual(bestMac?.name, "Aria-1.6.4-macOS.dmg")
+        XCTAssertEqual(bestMac?.downloadUrl, "https://github.com/Genlue/Aria/releases/download/v1.6.4/Aria-1.6.4-macOS.dmg")
+        XCTAssertTrue((bestMac?.size ?? 0) > 3_000_000)
+
+        let atomXml = """
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <entry>
+            <updated>2026-12-05T09:56:35Z</updated>
+            <link rel="alternate" type="text/html" href="https://github.com/Genlue/Aria/releases/tag/v1.6.4"/>
+            <title>Aria v1.6.4</title>
+            <content type="html">&lt;p&gt;Fix updater &amp;amp; layout&lt;/p&gt;</content>
+          </entry>
+        </feed>
+        """
+        let entries = UpdateService.parseReleasesAtom(xml: atomXml, repoSlug: "Genlue/Aria")
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertEqual(entries[0].tagName, "v1.6.4")
+        XCTAssertEqual(entries[0].title, "Aria v1.6.4")
+        XCTAssertEqual(entries[0].notes, "Fix updater & layout")
+        XCTAssertEqual(entries[0].publishedAt, "2026-12-05T09:56:35Z")
+    }
 }

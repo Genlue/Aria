@@ -33,6 +33,24 @@ final class UpdateService: Sendable {
         }
     }
 
+    private struct WebLatestPayload: Decodable {
+        let tagName: String?
+        let updateUrl: String?
+
+        enum CodingKeys: String, CodingKey {
+            case tagName = "tag_name"
+            case updateUrl = "update_url"
+        }
+    }
+
+    struct AtomReleaseEntry: Sendable, Equatable {
+        let tagName: String
+        let title: String
+        let notes: String
+        let publishedAt: String
+        let htmlUrl: String
+    }
+
     init() {}
 
     /// Parses version strings such as `"v1.3.0"` or `"V1.3.0-beta.1+42"` into `(major, minor, patch)`.
@@ -75,57 +93,56 @@ final class UpdateService: Sendable {
 
     func checkForUpdates() async throws -> UpdateInfo {
         let cur = AriaAppInfo.currentVersion
-        let apiUrlString = "https://api.github.com/repos/\(AriaAppInfo.repoSlug)/releases/latest"
+        let repoSlug = AriaAppInfo.repoSlug
+        let apiUrlString = "https://api.github.com/repos/\(repoSlug)/releases/latest"
         let releasesHtml = "\(AriaAppInfo.repoUrl)/releases"
+        let userAgent = "Aria-Music-Player/\(cur)"
 
-        guard let apiUrl = URL(string: apiUrlString) else {
-            throw MusicSourceError.invalidResponse("无效的更新检查地址")
+        var apiErrorMessage: String?
+
+        // Tier 1: GitHub Releases REST API
+        if let apiUrl = URL(string: apiUrlString) {
+            do {
+                let (data, http) = try await performGet(
+                    url: apiUrl,
+                    headers: [
+                        "Accept": "application/vnd.github+json",
+                        "User-Agent": userAgent
+                    ],
+                    timeout: 12
+                )
+                if (200..<300).contains(http.statusCode) {
+                    do {
+                        let payload = try JSONDecoder().decode(GitHubReleasePayload.self, from: data)
+                        return buildUpdateInfo(from: payload, currentVersion: cur, releasesHtml: releasesHtml)
+                    } catch {
+                        apiErrorMessage = "解析 GitHub Release 数据失败: \(error.localizedDescription)"
+                    }
+                } else {
+                    apiErrorMessage = "GitHub Releases API 返回 HTTP \(http.statusCode)"
+                }
+            } catch {
+                apiErrorMessage = error.localizedDescription
+            }
         }
 
-        var req = URLRequest(url: apiUrl)
-        req.httpMethod = "GET"
-        req.timeoutInterval = 12
-        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        req.setValue("Aria-Music-Player/\(cur)", forHTTPHeaderField: "User-Agent")
-
-        let data: Data
-        let response: URLResponse
+        // Tier 2: GitHub Web endpoints (avoids api.github.com unauthenticated 403 rate limit)
         do {
-            (data, response) = try await URLSession.shared.data(for: req)
+            return try await checkViaGitHubWeb(currentVersion: cur, repoSlug: repoSlug, userAgent: userAgent)
         } catch {
-            throw MusicSourceError.unavailable("检查更新网络请求失败: \(error.localizedDescription)")
+            let webErr = error.localizedDescription
+            if let apiErr = apiErrorMessage, !apiErr.isEmpty {
+                throw MusicSourceError.unavailable("\(apiErr)；\(webErr)")
+            }
+            throw error
         }
+    }
 
-        guard let http = response as? HTTPURLResponse else {
-            throw MusicSourceError.invalidResponse("非 HTTP 响应")
-        }
-
-        if http.statusCode == 404 {
-            return UpdateInfo(
-                currentVersion: cur,
-                latestVersion: cur,
-                hasUpdate: false,
-                releaseName: "",
-                releaseNotes: "仓库暂未发布 Release 版本",
-                publishedAt: "",
-                htmlUrl: releasesHtml,
-                assetName: nil,
-                downloadUrl: nil,
-                assetSize: 0
-            )
-        }
-
-        guard (200..<300).contains(http.statusCode) else {
-            throw MusicSourceError.httpError(http.statusCode, "GitHub Releases API 返回 HTTP \(http.statusCode)")
-        }
-
-        let payload: GitHubReleasePayload
-        do {
-            payload = try JSONDecoder().decode(GitHubReleasePayload.self, from: data)
-        } catch {
-            throw MusicSourceError.invalidResponse("解析 GitHub Release 数据失败: \(error.localizedDescription)")
-        }
-
+    private func buildUpdateInfo(
+        from payload: GitHubReleasePayload,
+        currentVersion cur: String,
+        releasesHtml: String
+    ) -> UpdateInfo {
         let rawTag = (payload.tagName ?? cur).trimmingCharacters(in: .whitespacesAndNewlines)
         let strippedTag = Self.stripVersionPrefix(rawTag)
         let latestVersion = strippedTag.isEmpty ? cur : strippedTag
@@ -158,6 +175,410 @@ final class UpdateService: Sendable {
             assetName: bestAsset?.name,
             downloadUrl: bestAsset?.downloadUrl,
             assetSize: bestAsset?.size ?? 0
+        )
+    }
+
+    private func noReleaseUpdateInfo(currentVersion cur: String, releasesHtml: String) -> UpdateInfo {
+        UpdateInfo(
+            currentVersion: cur,
+            latestVersion: cur,
+            hasUpdate: false,
+            releaseName: "",
+            releaseNotes: "仓库暂未发布 Release 版本",
+            publishedAt: "",
+            htmlUrl: releasesHtml,
+            assetName: nil,
+            downloadUrl: nil,
+            assetSize: 0
+        )
+    }
+
+    private func checkViaGitHubWeb(
+        currentVersion cur: String,
+        repoSlug: String,
+        userAgent: String
+    ) async throws -> UpdateInfo {
+        let releasesHtml = "https://github.com/\(repoSlug)/releases"
+        let latestWebUrlString = "https://github.com/\(repoSlug)/releases/latest"
+        let atomUrlString = "https://github.com/\(repoSlug)/releases.atom"
+
+        var resolvedTag: String?
+        var atomEntries: [AtomReleaseEntry]?
+
+        if let latestWebUrl = URL(string: latestWebUrlString) {
+            if let (data, http) = try? await performGet(
+                url: latestWebUrl,
+                headers: [
+                    "Accept": "application/json, text/html;q=0.9, */*;q=0.8",
+                    "User-Agent": userAgent
+                ],
+                timeout: 12
+            ), (200..<300).contains(http.statusCode) {
+                let body = String(data: data, encoding: .utf8) ?? ""
+                let finalUrl = http.url?.absoluteString ?? ""
+                if Self.isNoReleasesWebResponse(body: body, finalUrl: finalUrl) {
+                    return noReleaseUpdateInfo(currentVersion: cur, releasesHtml: releasesHtml)
+                }
+                resolvedTag = Self.extractTagFromWebLatest(data: data, body: body, finalUrl: finalUrl, repoSlug: repoSlug)
+            }
+        }
+
+        if resolvedTag == nil || resolvedTag?.isEmpty == true {
+            guard let atomUrl = URL(string: atomUrlString) else {
+                throw MusicSourceError.invalidResponse("无效的更新检查地址")
+            }
+            let (atomData, atomHttp) = try await performGet(
+                url: atomUrl,
+                headers: [
+                    "Accept": "application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+                    "User-Agent": userAgent
+                ],
+                timeout: 10
+            )
+            guard (200..<300).contains(atomHttp.statusCode) else {
+                throw MusicSourceError.httpError(atomHttp.statusCode, "GitHub Releases 页面返回 HTTP \(atomHttp.statusCode)")
+            }
+            let atomXml = String(data: atomData, encoding: .utf8) ?? ""
+            let parsedAtom = Self.parseReleasesAtom(xml: atomXml, repoSlug: repoSlug)
+            atomEntries = parsedAtom
+            guard let first = parsedAtom.first else {
+                return noReleaseUpdateInfo(currentVersion: cur, releasesHtml: releasesHtml)
+            }
+            resolvedTag = first.tagName
+        }
+
+        guard let rawTag = resolvedTag?.trimmingCharacters(in: .whitespacesAndNewlines), !rawTag.isEmpty else {
+            return noReleaseUpdateInfo(currentVersion: cur, releasesHtml: releasesHtml)
+        }
+
+        let encodedTag = Self.encodePathSegment(rawTag)
+        let tagHtmlUrl = "https://github.com/\(repoSlug)/releases/tag/\(encodedTag)"
+        let strippedTag = Self.stripVersionPrefix(rawTag)
+        let latestVersion = strippedTag.isEmpty ? cur : strippedTag
+        let hasUpdate = Self.isNewerVersion(current: cur, latest: latestVersion)
+
+        var candidates: [(name: String, downloadUrl: String, size: UInt64)] = []
+        if let assetsUrl = URL(string: "https://github.com/\(repoSlug)/releases/expanded_assets/\(encodedTag)"),
+           let (assetsData, assetsHttp) = try? await performGet(
+               url: assetsUrl,
+               headers: [
+                   "Accept": "text/html, */*",
+                   "X-Requested-With": "XMLHttpRequest",
+                   "User-Agent": userAgent
+               ],
+               timeout: 12
+           ),
+           (200..<300).contains(assetsHttp.statusCode),
+           let assetsHtml = String(data: assetsData, encoding: .utf8) {
+            candidates = Self.parseExpandedAssetsHtml(html: assetsHtml, repoSlug: repoSlug)
+        }
+
+        let bestAsset = Self.selectBestMacOSAsset(from: candidates)
+
+        if atomEntries == nil, let atomUrl = URL(string: atomUrlString) {
+            if let (atomData, atomHttp) = try? await performGet(
+                url: atomUrl,
+                headers: [
+                    "Accept": "application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+                    "User-Agent": userAgent
+                ],
+                timeout: 8
+            ), (200..<300).contains(atomHttp.statusCode),
+               let atomXml = String(data: atomData, encoding: .utf8) {
+                atomEntries = Self.parseReleasesAtom(xml: atomXml, repoSlug: repoSlug)
+            }
+        }
+
+        let matchingEntry = atomEntries?.first(where: { $0.tagName.caseInsensitiveCompare(rawTag) == .orderedSame })
+        let releaseName = matchingEntry.flatMap { $0.title.isEmpty ? nil : $0.title } ?? rawTag
+        let releaseNotes = matchingEntry?.notes ?? ""
+        let publishedAt = matchingEntry?.publishedAt ?? ""
+        let htmlUrl = matchingEntry.flatMap { $0.htmlUrl.isEmpty ? nil : $0.htmlUrl } ?? tagHtmlUrl
+
+        return UpdateInfo(
+            currentVersion: cur,
+            latestVersion: latestVersion,
+            hasUpdate: hasUpdate,
+            releaseName: releaseName,
+            releaseNotes: releaseNotes,
+            publishedAt: publishedAt,
+            htmlUrl: htmlUrl,
+            assetName: bestAsset?.name,
+            downloadUrl: bestAsset?.downloadUrl,
+            assetSize: bestAsset?.size ?? 0
+        )
+    }
+
+    private func performGet(
+        url: URL,
+        headers: [String: String],
+        timeout: TimeInterval
+    ) async throws -> (Data, HTTPURLResponse) {
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = timeout
+        for (k, v) in headers {
+            req.setValue(v, forHTTPHeaderField: k)
+        }
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: req)
+        } catch {
+            throw MusicSourceError.unavailable("检查更新网络请求失败: \(error.localizedDescription)")
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw MusicSourceError.invalidResponse("非 HTTP 响应")
+        }
+        return (data, http)
+    }
+
+    static func isNoReleasesWebResponse(body: String, finalUrl: String) -> Bool {
+        let trimmedUrl = finalUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if trimmedUrl.lowercased().hasSuffix("/releases") {
+            return true
+        }
+        return body.contains("releasesIndexRoute")
+            || body.contains("There aren’t any releases here")
+            || body.contains("There aren't any releases here")
+    }
+
+    static func extractTagFromWebLatest(
+        data: Data,
+        body: String,
+        finalUrl: String,
+        repoSlug: String
+    ) -> String? {
+        if let decoded = try? JSONDecoder().decode(WebLatestPayload.self, from: data) {
+            if let tag = decoded.tagName?.trimmingCharacters(in: .whitespacesAndNewlines), !tag.isEmpty {
+                return tag
+            }
+            if let updateUrl = decoded.updateUrl,
+               let tag = extractTagFromPath(updateUrl, repoSlug: repoSlug) {
+                return tag
+            }
+        }
+        if let tag = extractTagFromPath(finalUrl, repoSlug: repoSlug) {
+            return tag
+        }
+        let escapedSlug = NSRegularExpression.escapedPattern(for: repoSlug)
+        let pattern = "/\(escapedSlug)/releases/(?:tag|expanded_assets)/([^\"/?#<\\s\\\\]+)"
+        if let tag = firstCaptureGroup(pattern: pattern, in: body) {
+            let decodedTag = tag.removingPercentEncoding ?? tag
+            return decodedTag.isEmpty ? nil : decodedTag
+        }
+        return nil
+    }
+
+    static func parseExpandedAssetsHtml(
+        html: String,
+        repoSlug: String
+    ) -> [(name: String, downloadUrl: String, size: UInt64)] {
+        let escapedSlug = NSRegularExpression.escapedPattern(for: repoSlug)
+        let liPattern = "<li\\b[^>]*>([\\s\\S]*?)</li>"
+        let linkPattern = "href=\"((?:https://github\\.com)?/\(escapedSlug)/releases/download/[^\"]+)\""
+        let sizePattern = ">(\\d+(?:\\.\\d+)?)\\s*(Bytes|KiB|MiB|GiB|KB|MB|GB|B)<"
+
+        var results: [(name: String, downloadUrl: String, size: UInt64)] = []
+        var seenUrls = Set<String>()
+
+        for liMatch in allMatches(pattern: liPattern, in: html, options: [.caseInsensitive, .dotMatchesLineSeparators]) {
+            let block = liMatch.group(1)
+            guard let linkMatch = firstMatch(pattern: linkPattern, in: block, options: [.caseInsensitive]) else {
+                continue
+            }
+            let rawHref = linkMatch.group(1).trimmingCharacters(in: .whitespacesAndNewlines)
+            let fullUrl = rawHref.hasPrefix("/") ? "https://github.com\(rawHref)" : rawHref
+            guard seenUrls.insert(fullUrl).inserted else { continue }
+
+            guard let name = assetFileName(from: fullUrl) else { continue }
+
+            let afterLinkStart = linkMatch.range.location + linkMatch.range.length
+            let nsBlock = block as NSString
+            let tail = afterLinkStart <= nsBlock.length ? nsBlock.substring(from: afterLinkStart) : ""
+            let sizeBytes: UInt64
+            if let sizeMatch = firstMatch(pattern: sizePattern, in: tail, options: [.caseInsensitive]) {
+                sizeBytes = parseHumanByteSize(number: sizeMatch.group(1), unit: sizeMatch.group(2))
+            } else {
+                sizeBytes = 0
+            }
+
+            results.append((name: name, downloadUrl: fullUrl, size: sizeBytes))
+        }
+
+        if results.isEmpty {
+            for linkMatch in allMatches(pattern: linkPattern, in: html, options: [.caseInsensitive]) {
+                let rawHref = linkMatch.group(1).trimmingCharacters(in: .whitespacesAndNewlines)
+                let fullUrl = rawHref.hasPrefix("/") ? "https://github.com\(rawHref)" : rawHref
+                guard seenUrls.insert(fullUrl).inserted else { continue }
+                if let name = assetFileName(from: fullUrl) {
+                    results.append((name: name, downloadUrl: fullUrl, size: 0))
+                }
+            }
+        }
+
+        return results
+    }
+
+    static func parseReleasesAtom(xml: String, repoSlug: String) -> [AtomReleaseEntry] {
+        let entryPattern = "<entry\\b[^>]*>([\\s\\S]*?)</entry>"
+        let linkPattern = "<link\\b[^>]*href=\"([^\"]+)\"[^>]*/?>"
+        let titlePattern = "<title\\b[^>]*>([\\s\\S]*?)</title>"
+        let updatedPattern = "<updated\\b[^>]*>([\\s\\S]*?)</updated>"
+        let contentPattern = "<content\\b[^>]*>([\\s\\S]*?)</content>"
+
+        var entries: [AtomReleaseEntry] = []
+        for entryMatch in allMatches(pattern: entryPattern, in: xml, options: [.caseInsensitive, .dotMatchesLineSeparators]) {
+            let block = entryMatch.group(1)
+            let href = firstCaptureGroup(pattern: linkPattern, in: block, options: [.caseInsensitive])?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard let tag = extractTagFromPath(href, repoSlug: repoSlug) else { continue }
+
+            let rawTitle = firstCaptureGroup(pattern: titlePattern, in: block, options: [.caseInsensitive, .dotMatchesLineSeparators]) ?? ""
+            let title = unescapeHtmlEntities(rawTitle).trimmingCharacters(in: .whitespacesAndNewlines)
+            let publishedAt = firstCaptureGroup(pattern: updatedPattern, in: block, options: [.caseInsensitive, .dotMatchesLineSeparators])?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let rawContent = firstCaptureGroup(pattern: contentPattern, in: block, options: [.caseInsensitive, .dotMatchesLineSeparators]) ?? ""
+            let notes = htmlToPlainText(unescapeHtmlEntities(rawContent))
+            let fullUrl = href.hasPrefix("/") ? "https://github.com\(href)" : href
+
+            entries.append(
+                AtomReleaseEntry(
+                    tagName: tag,
+                    title: title,
+                    notes: notes,
+                    publishedAt: publishedAt,
+                    htmlUrl: fullUrl
+                )
+            )
+        }
+        return entries
+    }
+
+    private static func extractTagFromPath(_ urlOrPath: String, repoSlug: String) -> String? {
+        let escapedSlug = NSRegularExpression.escapedPattern(for: repoSlug)
+        let pattern = "/\(escapedSlug)/releases/tag/([^/?#\\s\"']+)"
+        guard let raw = firstCaptureGroup(pattern: pattern, in: urlOrPath, options: [.caseInsensitive]) else {
+            return nil
+        }
+        let decoded = raw.removingPercentEncoding ?? raw
+        return decoded.isEmpty ? nil : decoded
+    }
+
+    private static func assetFileName(from urlString: String) -> String? {
+        let clean = urlString.split(separator: "?", maxSplits: 1).first
+            .map { String($0).split(separator: "#", maxSplits: 1).first.map(String.init) ?? "" } ?? ""
+        guard let last = clean.split(separator: "/").last else { return nil }
+        let raw = String(last)
+        let decoded = (raw.removingPercentEncoding ?? raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        return decoded.isEmpty ? nil : decoded
+    }
+
+    static func parseHumanByteSize(number: String, unit: String) -> UInt64 {
+        guard let val = Double(number), val >= 0 else { return 0 }
+        let mult: Double
+        switch unit.lowercased() {
+        case "b", "bytes": mult = 1
+        case "kb", "kib": mult = 1024
+        case "mb", "mib": mult = 1024 * 1024
+        case "gb", "gib": mult = 1024 * 1024 * 1024
+        default: mult = 1
+        }
+        let bytes = val * mult
+        guard bytes.isFinite, bytes >= 0, bytes < Double(UInt64.max) else { return 0 }
+        return UInt64(bytes)
+    }
+
+    private static func encodePathSegment(_ segment: String) -> String {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/?#")
+        return segment.addingPercentEncoding(withAllowedCharacters: allowed) ?? segment
+    }
+
+    private static func unescapeHtmlEntities(_ input: String) -> String {
+        input
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&apos;", with: "'")
+            .replacingOccurrences(of: "&nbsp;", with: " ")
+            .replacingOccurrences(of: "&amp;", with: "&")
+    }
+
+    private static func htmlToPlainText(_ html: String) -> String {
+        var s = regexReplace(pattern: "<br\\s*/?>", in: html, with: "\n", options: [.caseInsensitive])
+        s = regexReplace(pattern: "</(?:p|div|li|h[1-6]|tr)>", in: s, with: "\n", options: [.caseInsensitive])
+        s = regexReplace(pattern: "<li\\b[^>]*>", in: s, with: "• ", options: [.caseInsensitive])
+        s = regexReplace(pattern: "<[^>]+>", in: s, with: "", options: [])
+        s = unescapeHtmlEntities(s)
+        let lines = s.components(separatedBy: .newlines).map {
+            $0.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+        }
+        let joined = lines.joined(separator: "\n")
+        return regexReplace(pattern: "\\n{3,}", in: joined, with: "\n\n", options: [])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private struct RegexMatch {
+        let range: NSRange
+        let text: NSString
+        let result: NSTextCheckingResult
+
+        func group(_ idx: Int) -> String {
+            guard idx < result.numberOfRanges else { return "" }
+            let r = result.range(at: idx)
+            guard r.location != NSNotFound else { return "" }
+            return text.substring(with: r)
+        }
+    }
+
+    private static func firstMatch(
+        pattern: String,
+        in input: String,
+        options: NSRegularExpression.Options = []
+    ) -> RegexMatch? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return nil }
+        let ns = input as NSString
+        guard let res = regex.firstMatch(in: input, range: NSRange(location: 0, length: ns.length)) else {
+            return nil
+        }
+        return RegexMatch(range: res.range, text: ns, result: res)
+    }
+
+    private static func allMatches(
+        pattern: String,
+        in input: String,
+        options: NSRegularExpression.Options = []
+    ) -> [RegexMatch] {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return [] }
+        let ns = input as NSString
+        return regex.matches(in: input, range: NSRange(location: 0, length: ns.length))
+            .map { RegexMatch(range: $0.range, text: ns, result: $0) }
+    }
+
+    private static func firstCaptureGroup(
+        pattern: String,
+        in input: String,
+        options: NSRegularExpression.Options = []
+    ) -> String? {
+        firstMatch(pattern: pattern, in: input, options: options)?.group(1)
+    }
+
+    private static func regexReplace(
+        pattern: String,
+        in input: String,
+        with template: String,
+        options: NSRegularExpression.Options = []
+    ) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return input }
+        let ns = input as NSString
+        return regex.stringByReplacingMatches(
+            in: input,
+            range: NSRange(location: 0, length: ns.length),
+            withTemplate: template
         )
     }
 
