@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -506,7 +507,10 @@ fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
     }
 
     // Force dark glass polarity on the dark ambient stage so LiquidGlass controls keep crisp specular contrast
-    CompositionLocalProvider(LocalAriaDarkTheme provides true) {
+    CompositionLocalProvider(
+        LocalAriaDarkTheme provides true,
+        LocalContentColor provides Color.White
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()

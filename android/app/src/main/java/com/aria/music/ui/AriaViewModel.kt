@@ -101,6 +101,7 @@ data class AriaUiState(
     val chartTracks: List<FfiTrack> = emptyList(),
     val openedPlaylist: FfiPlaylistDetail? = null,
     val isLoadingDiscover: Boolean = false,
+    val discoverError: String? = null,
 
     val searchQuery: String = "",
     val searchSource: String = "all",
@@ -175,6 +176,9 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
 
     private var mediaController: MediaController? = null
     private var playGeneration: Long = 0L
+    private var discoverGeneration: Long = 0L
+    private var discoverJob: Job? = null
+    private var chartTracksJob: Job? = null
     private var lxSyncJob: Job? = null
     private var playStreamJob: Job? = null
     private var playLyricJob: Job? = null
@@ -320,6 +324,12 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectTab(tab: MainTab) {
         _ui.update { it.copy(activeTab = tab) }
+        if (tab == MainTab.DISCOVER) {
+            val cur = _ui.value
+            if (!cur.isLoadingDiscover && cur.hotPlaylists.isEmpty() && cur.charts.isEmpty()) {
+                loadDiscoverData(cur.discoverSource)
+            }
+        }
     }
 
     fun showToast(msg: String) {
@@ -333,21 +343,95 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Discover ----
 
     fun loadDiscoverData(source: String) {
-        _ui.update { it.copy(discoverSource = source, openedPlaylist = null, isLoadingDiscover = true) }
-        viewModelScope.launch {
-            val playlists = runCatching { repo.getHotPlaylists(source, 1, 12) }.getOrDefault(emptyList())
-            val charts = runCatching { repo.getCharts(source) }.getOrDefault(emptyList())
+        discoverJob?.cancel()
+        chartTracksJob?.cancel()
+        val gen = ++discoverGeneration
+        val switchingSource = _ui.value.discoverSource != source
+        _ui.update {
+            it.copy(
+                discoverSource = source,
+                openedPlaylist = null,
+                isLoadingDiscover = true,
+                discoverError = null,
+                hotPlaylists = if (switchingSource) emptyList() else it.hotPlaylists,
+                charts = if (switchingSource) emptyList() else it.charts,
+                selectedChartId = if (switchingSource) "" else it.selectedChartId,
+                chartTracks = if (switchingSource) emptyList() else it.chartTracks
+            )
+        }
+        discoverJob = viewModelScope.launch {
+            suspend fun fetchPlaylistsOnce(): Result<List<FfiPlaylistSummary>> =
+                runCatching { repo.getHotPlaylists(source, 1, 12) }
+
+            suspend fun fetchChartsOnce(): Result<List<FfiChartInfo>> =
+                runCatching { repo.getCharts(source) }
+
+            val playlistsDeferred = async {
+                var res = fetchPlaylistsOnce()
+                if (res.isFailure || res.getOrNull().isNullOrEmpty()) {
+                    delay(500)
+                    val retry = fetchPlaylistsOnce()
+                    if (retry.isSuccess && !retry.getOrNull().isNullOrEmpty()) {
+                        res = retry
+                    }
+                }
+                res
+            }
+            val chartsDeferred = async {
+                var res = fetchChartsOnce()
+                if (res.isFailure || res.getOrNull().isNullOrEmpty()) {
+                    delay(500)
+                    val retry = fetchChartsOnce()
+                    if (retry.isSuccess && !retry.getOrNull().isNullOrEmpty()) {
+                        res = retry
+                    }
+                }
+                res
+            }
+
+            val playlistsRes = playlistsDeferred.await()
+            if (gen != discoverGeneration) return@launch
+            val playlists = playlistsRes.getOrNull().orEmpty()
+            if (playlists.isNotEmpty()) {
+                _ui.update { it.copy(hotPlaylists = playlists) }
+            }
+
+            val chartsRes = chartsDeferred.await()
+            if (gen != discoverGeneration) return@launch
+            val charts = chartsRes.getOrNull().orEmpty()
             val firstId = charts.firstOrNull()?.id.orEmpty()
-            val tracks = if (firstId.isNotEmpty()) {
-                runCatching { repo.getChartTracks(source, firstId, 1, 50).tracks }.getOrDefault(emptyList())
-            } else emptyList()
+            _ui.update {
+                it.copy(
+                    hotPlaylists = playlists,
+                    charts = charts,
+                    selectedChartId = firstId
+                )
+            }
+
+            val tracksRes = if (firstId.isNotEmpty()) {
+                runCatching { repo.getChartTracks(source, firstId, 1, 50).tracks }
+            } else {
+                Result.success(emptyList())
+            }
+            if (gen != discoverGeneration) return@launch
+            val tracks = tracksRes.getOrNull().orEmpty()
+            val errMsg = when {
+                playlists.isEmpty() && charts.isEmpty() ->
+                    playlistsRes.exceptionOrNull()?.message
+                        ?: chartsRes.exceptionOrNull()?.message
+                        ?: "未获取到平台推荐内容，请检查网络后重试"
+                tracksRes.isFailure && tracks.isEmpty() ->
+                    tracksRes.exceptionOrNull()?.message
+                else -> null
+            }
             _ui.update {
                 it.copy(
                     hotPlaylists = playlists,
                     charts = charts,
                     selectedChartId = firstId,
                     chartTracks = tracks,
-                    isLoadingDiscover = false
+                    isLoadingDiscover = false,
+                    discoverError = errMsg
                 )
             }
         }
@@ -355,10 +439,19 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectChart(chartId: String) {
         val src = _ui.value.discoverSource
-        _ui.update { it.copy(selectedChartId = chartId, isLoadingDiscover = true) }
-        viewModelScope.launch {
-            val tracks = runCatching { repo.getChartTracks(src, chartId, 1, 50).tracks }.getOrDefault(emptyList())
-            _ui.update { it.copy(chartTracks = tracks, isLoadingDiscover = false) }
+        val gen = discoverGeneration
+        chartTracksJob?.cancel()
+        _ui.update { it.copy(selectedChartId = chartId, isLoadingDiscover = true, discoverError = null) }
+        chartTracksJob = viewModelScope.launch {
+            val tracksRes = runCatching { repo.getChartTracks(src, chartId, 1, 50).tracks }
+            if (gen != discoverGeneration) return@launch
+            _ui.update {
+                it.copy(
+                    chartTracks = tracksRes.getOrNull().orEmpty(),
+                    isLoadingDiscover = false,
+                    discoverError = tracksRes.exceptionOrNull()?.message
+                )
+            }
         }
     }
 

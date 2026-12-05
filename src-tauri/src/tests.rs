@@ -450,9 +450,17 @@ async fn live_music_engine_search_charts_lyric_and_url() {
         "expected Kugou union_cover to be extracted"
     );
 
-    // 2. Live NetEase charts
+    // 2. Live NetEase charts & hot playlists
     let charts = engine.get_charts("wy").await.expect("live NetEase charts");
     assert!(!charts.is_empty(), "expected non-empty NetEase charts");
+    let hot_playlists = engine
+        .get_hot_playlists("wy", 1, 12)
+        .await
+        .expect("live NetEase hot playlists");
+    assert!(
+        !hot_playlists.is_empty(),
+        "expected non-empty NetEase hot playlists"
+    );
 
     // 3. Live lyric fetch
     let track = &sr.tracks[0];

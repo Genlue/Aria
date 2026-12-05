@@ -172,6 +172,9 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
         pendingConfirmation?.let { (title, action) ->
             AlertDialog(
                 onDismissRequest = { pendingConfirmation = null },
+                containerColor = MaterialTheme.colorScheme.surface,
+                titleContentColor = MaterialTheme.colorScheme.onSurface,
+                textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 title = { Text(title) },
                 text = { Text("此操作可能移除本地数据，且无法撤销。请确认后继续。") },
                 confirmButton = {
@@ -239,6 +242,8 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                             selectedCategory = category.ordinal
                             scope.launch { pagerState.animateScrollToPage(category.ordinal) }
                         },
+                        selectedContentColor = MaterialTheme.colorScheme.primary,
+                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         text = { Text(category.label, maxLines = 1) }
                     )
                 }
@@ -538,7 +543,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.aboutSettings(state: 
         }
     }
     item {
-        val curVer = state.appVersion.ifBlank { "1.6.6" }
+        val curVer = state.appVersion.ifBlank { "1.6.7" }
         LiquidGlassSection(title = "软件更新与关于") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 AriaBrandBadge(size = 44.dp)

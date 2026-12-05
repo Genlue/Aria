@@ -2,6 +2,7 @@ package com.aria.music.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -100,10 +101,14 @@ fun AriaTheme(
         )
     }
 
-    CompositionLocalProvider(LocalAriaDarkTheme provides darkTheme) {
-        MaterialTheme(
-            colorScheme = colorScheme,
-            content = content
-        )
+    MaterialTheme(
+        colorScheme = colorScheme
+    ) {
+        CompositionLocalProvider(
+            LocalAriaDarkTheme provides darkTheme,
+            LocalContentColor provides colorScheme.onBackground
+        ) {
+            content()
+        }
     }
 }

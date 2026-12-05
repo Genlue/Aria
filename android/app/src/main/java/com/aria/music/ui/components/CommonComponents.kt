@@ -463,6 +463,7 @@ fun MiniPlayerBar(
                         text = track.name,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -494,10 +495,18 @@ fun MiniPlayerBar(
                 }
                 Spacer(Modifier.width(4.dp))
                 IconButton(onClick = onNext, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Rounded.SkipNext, contentDescription = "下一首")
+                    Icon(
+                        Icons.Rounded.SkipNext,
+                        contentDescription = "下一首",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
                 }
                 IconButton(onClick = onOpenQueue, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "播放队列")
+                    Icon(
+                        Icons.AutoMirrored.Rounded.QueueMusic,
+                        contentDescription = "播放队列",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
                 }
             }
             MiniPlaybackProgressBar(progressFlow = progressFlow)

@@ -1,7 +1,9 @@
 use std::collections::HashMap;
+use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::http_utils::{fallback_fresh_http1_client, fallback_system_proxy_client};
 use crate::models::{
     ChartInfo, LyricData, PlaylistDetail, PlaylistSummary, SearchResult, Track,
 };
@@ -19,14 +21,68 @@ impl NeteaseProvider {
         Self { client }
     }
 
-    fn default_headers() -> [(&'static str, &'static str); 2] {
+    fn default_headers() -> [(&'static str, &'static str); 3] {
         [
             ("Referer", "https://music.163.com/"),
+            ("X-Real-IP", "118.88.88.88"),
             (
                 "User-Agent",
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
             ),
         ]
+    }
+
+    async fn request_json_resilient(
+        &self,
+        method: reqwest::Method,
+        url: &str,
+    ) -> Result<Value, String> {
+        let clients = [
+            &self.client,
+            fallback_fresh_http1_client(),
+            fallback_system_proxy_client(),
+        ];
+        let mut last_err = String::new();
+        for c in clients {
+            let mut req = c
+                .request(method.clone(), url)
+                .timeout(Duration::from_secs(8));
+            for (k, v) in Self::default_headers() {
+                req = req.header(k, v);
+            }
+            match req.send().await {
+                Ok(resp) => {
+                    let status = resp.status();
+                    if !status.is_success() {
+                        last_err = format!("HTTP {status}");
+                        continue;
+                    }
+                    match resp.json::<Value>().await {
+                        Ok(data) => {
+                            if let Some(code) = data.get("code").and_then(|v| v.as_i64()) {
+                                if code != 200 {
+                                    let msg = data
+                                        .get("message")
+                                        .or_else(|| data.get("msg"))
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or("API error");
+                                    last_err = format!("NetEase code {code}: {msg}");
+                                    continue;
+                                }
+                            }
+                            return Ok(data);
+                        }
+                        Err(e) => {
+                            last_err = format!("JSON error: {e}");
+                        }
+                    }
+                }
+                Err(e) => {
+                    last_err = e.to_string();
+                }
+            }
+        }
+        Err(last_err)
     }
 
     async fn fetch_songs_by_ids(&self, ids: &[u64]) -> Result<Vec<Track>, String> {
@@ -42,17 +98,10 @@ impl NeteaseProvider {
             "https://music.163.com/api/v3/song/detail?c={}",
             urlencoding::encode(&c_json)
         );
-        let mut req = self.client.get(&url);
-        for (k, v) in Self::default_headers() {
-            req = req.header(k, v);
-        }
-        let data: Value = req
-            .send()
+        let data = self
+            .request_json_resilient(reqwest::Method::GET, &url)
             .await
-            .map_err(|e| format!("NetEase song/detail error: {e}"))?
-            .json()
-            .await
-            .map_err(|e| format!("NetEase song/detail json error: {e}"))?;
+            .map_err(|e| format!("NetEase song/detail error: {e}"))?;
 
         let songs = data
             .get("songs")
@@ -83,17 +132,10 @@ impl MusicProvider for NeteaseProvider {
                 offset,
                 limit
             );
-            let mut req = self.client.post(&url);
-            for (k, v) in Self::default_headers() {
-                req = req.header(k, v);
-            }
-            let data: Value = req
-                .send()
+            let data = self
+                .request_json_resilient(reqwest::Method::POST, &url)
                 .await
-                .map_err(|e| format!("NetEase search failed: {e}"))?
-                .json()
-                .await
-                .map_err(|e| format!("NetEase search JSON failed: {e}"))?;
+                .map_err(|e| format!("NetEase search failed: {e}"))?;
 
             let result = data.get("result").unwrap_or(&Value::Null);
             let total = result
@@ -118,55 +160,31 @@ impl MusicProvider for NeteaseProvider {
 
     fn get_charts<'a>(&'a self) -> BoxFuture<'a, Result<Vec<ChartInfo>, String>> {
         Box::pin(async move {
-            let mut req = self.client.get("https://music.163.com/api/toplist");
-            for (k, v) in Self::default_headers() {
-                req = req.header(k, v);
+            let endpoints = [
+                "https://music.163.com/api/toplist",
+                "https://interface.music.163.com/api/toplist",
+                "http://music.163.com/api/toplist",
+            ];
+            let mut last_err = String::new();
+            for url in endpoints {
+                match self.request_json_resilient(reqwest::Method::GET, url).await {
+                    Ok(data) => {
+                        let charts: Vec<ChartInfo> = data
+                            .get("list")
+                            .and_then(|v| v.as_array())
+                            .map(|arr| arr.iter().take(24).filter_map(parse_netease_chart).collect())
+                            .unwrap_or_default();
+                        if !charts.is_empty() {
+                            return Ok(charts);
+                        }
+                        last_err = "NetEase toplist returned empty list".to_string();
+                    }
+                    Err(e) => {
+                        last_err = e;
+                    }
+                }
             }
-            let data: Value = req
-                .send()
-                .await
-                .map_err(|e| format!("NetEase toplist failed: {e}"))?
-                .json()
-                .await
-                .map_err(|e| format!("NetEase toplist JSON failed: {e}"))?;
-
-            let charts = data
-                .get("list")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .take(24)
-                        .filter_map(|item| {
-                            let id = item.get("id")?.as_u64()?.to_string();
-                            let name = clean_music_text(item.get("name")?.as_str()?);
-                            let description = item
-                                .get("description")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("")
-                                .to_string();
-                            let cover_url = item
-                                .get("coverImgUrl")
-                                .and_then(|v| v.as_str())
-                                .map(to_https);
-                            let update_freq = item
-                                .get("updateFrequency")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("")
-                                .to_string();
-                            Some(ChartInfo {
-                                id,
-                                source: "wy".to_string(),
-                                name,
-                                description,
-                                cover_url,
-                                update_freq,
-                            })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-
-            Ok(charts)
+            Err(format!("NetEase toplist failed: {last_err}"))
         })
     }
 
@@ -203,65 +221,49 @@ impl MusicProvider for NeteaseProvider {
     ) -> BoxFuture<'a, Result<Vec<PlaylistSummary>, String>> {
         Box::pin(async move {
             let offset = page.saturating_sub(1).saturating_mul(limit);
-            let url = format!(
-                "https://music.163.com/api/playlist/list?cat={}&order=hot&offset={}&limit={}",
-                urlencoding::encode("全部"),
-                offset,
-                limit
-            );
-            let mut req = self.client.get(&url);
-            for (k, v) in Self::default_headers() {
-                req = req.header(k, v);
-            }
-            let data: Value = req
-                .send()
-                .await
-                .map_err(|e| format!("NetEase hot playlists failed: {e}"))?
-                .json()
-                .await
-                .map_err(|e| format!("NetEase hot playlists JSON failed: {e}"))?;
-
-            let playlists = data
-                .get("playlists")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|item| {
-                            let id = item.get("id")?.as_u64()?.to_string();
-                            let name = clean_music_text(item.get("name")?.as_str()?);
-                            let creator = item
-                                .get("creator")
-                                .and_then(|c| c.get("nickname"))
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("NetEase")
-                                .to_string();
-                            let cover_url = item
-                                .get("coverImgUrl")
-                                .and_then(|v| v.as_str())
-                                .map(to_https);
-                            let play_count = item
-                                .get("playCount")
-                                .and_then(|v| v.as_u64())
-                                .unwrap_or(0);
-                            let track_count = item
-                                .get("trackCount")
-                                .and_then(|v| v.as_u64())
-                                .unwrap_or(0) as u32;
-                            Some(PlaylistSummary {
-                                id,
-                                source: "wy".to_string(),
-                                name,
-                                creator,
-                                cover_url,
-                                play_count,
-                                track_count,
+            let cat = urlencoding::encode("全部");
+            let endpoints = [
+                format!(
+                    "https://music.163.com/api/playlist/list?cat={cat}&order=hot&offset={offset}&limit={limit}"
+                ),
+                format!(
+                    "https://interface.music.163.com/api/playlist/list?cat={cat}&order=hot&offset={offset}&limit={limit}"
+                ),
+                format!(
+                    "https://music.163.com/api/playlist/highquality/list?cat={cat}&limit={limit}"
+                ),
+                format!(
+                    "http://music.163.com/api/playlist/list?cat={cat}&order=hot&offset={offset}&limit={limit}"
+                ),
+            ];
+            let mut last_err = String::new();
+            for url in endpoints {
+                match self
+                    .request_json_resilient(reqwest::Method::GET, &url)
+                    .await
+                {
+                    Ok(data) => {
+                        let playlists: Vec<PlaylistSummary> = data
+                            .get("playlists")
+                            .and_then(|v| v.as_array())
+                            .map(|arr| {
+                                arr.iter()
+                                    .take(limit as usize)
+                                    .filter_map(parse_netease_playlist_summary)
+                                    .collect()
                             })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-
-            Ok(playlists)
+                            .unwrap_or_default();
+                        if !playlists.is_empty() {
+                            return Ok(playlists);
+                        }
+                        last_err = "NetEase hot playlists returned empty list".to_string();
+                    }
+                    Err(e) => {
+                        last_err = e;
+                    }
+                }
+            }
+            Err(format!("NetEase hot playlists failed: {last_err}"))
         })
     }
 
@@ -270,25 +272,34 @@ impl MusicProvider for NeteaseProvider {
         playlist_id: &'a str,
     ) -> BoxFuture<'a, Result<PlaylistDetail, String>> {
         Box::pin(async move {
-            let url = format!(
-                "https://music.163.com/api/v6/playlist/detail?id={}&n=100&s=0",
-                urlencoding::encode(playlist_id)
-            );
-            let mut req = self.client.get(&url);
-            for (k, v) in Self::default_headers() {
-                req = req.header(k, v);
+            let pid = urlencoding::encode(playlist_id);
+            let endpoints = [
+                format!("https://music.163.com/api/v6/playlist/detail?id={pid}&n=100&s=0"),
+                format!("https://interface.music.163.com/api/v6/playlist/detail?id={pid}&n=100&s=0"),
+                format!("https://music.163.com/api/v3/playlist/detail?id={pid}&n=100&s=0"),
+            ];
+            let mut data = Value::Null;
+            let mut last_err = String::new();
+            for url in endpoints {
+                match self
+                    .request_json_resilient(reqwest::Method::GET, &url)
+                    .await
+                {
+                    Ok(v) if v.get("playlist").is_some() => {
+                        data = v;
+                        break;
+                    }
+                    Ok(_) => {
+                        last_err = "NetEase playlist missing 'playlist' field".to_string();
+                    }
+                    Err(e) => {
+                        last_err = e;
+                    }
+                }
             }
-            let data: Value = req
-                .send()
-                .await
-                .map_err(|e| format!("NetEase playlist detail failed: {e}"))?
-                .json()
-                .await
-                .map_err(|e| format!("NetEase playlist detail JSON failed: {e}"))?;
-
             let pl = data
                 .get("playlist")
-                .ok_or_else(|| "NetEase playlist missing 'playlist' field".to_string())?;
+                .ok_or_else(|| format!("NetEase playlist detail failed: {last_err}"))?;
 
             let summary = PlaylistSummary {
                 id: pl
@@ -501,17 +512,10 @@ impl MusicProvider for NeteaseProvider {
                 "https://music.163.com/api/song/lyric?id={}&lv=1&kv=1&tv=-1&rv=1",
                 urlencoding::encode(&track.id)
             );
-            let mut req = self.client.get(&url);
-            for (k, v) in Self::default_headers() {
-                req = req.header(k, v);
-            }
-            let data: Value = req
-                .send()
+            let data = self
+                .request_json_resilient(reqwest::Method::GET, &url)
                 .await
-                .map_err(|e| format!("NetEase lyric failed: {e}"))?
-                .json()
-                .await
-                .map_err(|e| format!("NetEase lyric JSON failed: {e}"))?;
+                .map_err(|e| format!("NetEase lyric failed: {e}"))?;
 
             let lyric = data
                 .get("lrc")
@@ -543,6 +547,68 @@ impl MusicProvider for NeteaseProvider {
             })
         })
     }
+}
+
+fn json_id_string(val: &Value) -> Option<String> {
+    val.as_u64()
+        .map(|n| n.to_string())
+        .or_else(|| val.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
+}
+
+fn parse_netease_chart(item: &Value) -> Option<ChartInfo> {
+    let id = json_id_string(item.get("id")?)?;
+    let name = clean_music_text(item.get("name")?.as_str()?);
+    let description = item
+        .get("description")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let cover_url = item
+        .get("coverImgUrl")
+        .and_then(|v| v.as_str())
+        .map(to_https);
+    let update_freq = item
+        .get("updateFrequency")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    Some(ChartInfo {
+        id,
+        source: "wy".to_string(),
+        name,
+        description,
+        cover_url,
+        update_freq,
+    })
+}
+
+fn parse_netease_playlist_summary(item: &Value) -> Option<PlaylistSummary> {
+    let id = json_id_string(item.get("id")?)?;
+    let name = clean_music_text(item.get("name")?.as_str()?);
+    let creator = item
+        .get("creator")
+        .and_then(|c| c.get("nickname"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("NetEase")
+        .to_string();
+    let cover_url = item
+        .get("coverImgUrl")
+        .and_then(|v| v.as_str())
+        .map(to_https);
+    let play_count = item.get("playCount").and_then(|v| v.as_u64()).unwrap_or(0);
+    let track_count = item
+        .get("trackCount")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as u32;
+    Some(PlaylistSummary {
+        id,
+        source: "wy".to_string(),
+        name,
+        creator,
+        cover_url,
+        play_count,
+        track_count,
+    })
 }
 
 fn parse_netease_track(song: &Value) -> Option<Track> {

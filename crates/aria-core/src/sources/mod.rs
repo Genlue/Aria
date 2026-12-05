@@ -75,7 +75,7 @@ pub struct MusicEngine {
 impl MusicEngine {
     pub fn new() -> Result<Self, String> {
         let client = crate::http_utils::build_direct_client(
-            Duration::from_secs(4),
+            Duration::from_secs(5),
             Some(Duration::from_secs(12)),
         )
         .map_err(|e| format!("Failed to build music HTTP client: {e}"))?;

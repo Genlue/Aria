@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -33,8 +34,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.aria.music.data.sourceLabel
 import com.aria.music.data.trackKey
 import com.aria.music.ui.AriaUiState
 import com.aria.music.ui.AriaViewModel
@@ -198,6 +201,43 @@ fun DiscoverScreen(state: AriaUiState, vm: AriaViewModel) {
             }
         }
 
+        if (!state.isLoadingDiscover && state.hotPlaylists.isEmpty() && state.charts.isEmpty()) {
+            item(key = "discover_empty_or_error", contentType = "empty") {
+                LiquidGlassSection(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 22.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "未能加载${sourceLabel(state.discoverSource)}推荐内容",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = state.discoverError ?: "请检查网络连接或稍后重试",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        LiquidGlassButton(
+                            onClick = { vm.loadDiscoverData(state.discoverSource) },
+                            accent = true,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("重新加载")
+                        }
+                    }
+                }
+            }
+        }
+
         if (state.hotPlaylists.isNotEmpty()) {
             item(key = "hot_playlists_section", contentType = "playlists_section") {
                 Column(modifier = Modifier.padding(top = 18.dp)) {
@@ -281,14 +321,46 @@ fun DiscoverScreen(state: AriaUiState, vm: AriaViewModel) {
                             key = { "${it.source}:${it.id}" },
                             contentType = { "chart_chip" }
                         ) { chart ->
-                            LiquidGlassChip(
-                                selected = state.selectedChartId == chart.id,
-                                onClick = { vm.selectChart(chart.id) },
-                                label = chart.name
-                            )
+                        LiquidGlassChip(
+                            selected = state.selectedChartId == chart.id,
+                            onClick = { vm.selectChart(chart.id) },
+                            label = chart.name
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+    }
+
+        if (!state.isLoadingDiscover && state.charts.isNotEmpty() && state.chartTracks.isEmpty()) {
+            item(key = "chart_tracks_empty", contentType = "empty") {
+                LiquidGlassSection(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = state.discoverError ?: "该榜单曲目加载失败",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f).padding(end = 10.dp)
+                        )
+                        LiquidGlassButton(
+                            onClick = {
+                                val cid = state.selectedChartId.ifBlank { state.charts.firstOrNull()?.id.orEmpty() }
+                                if (cid.isNotBlank()) vm.selectChart(cid) else vm.loadDiscoverData(state.discoverSource)
+                            },
+                            accent = true,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text("重试")
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
                 }
             }
         }
