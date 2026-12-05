@@ -112,13 +112,22 @@ final class AriaAppState {
     init() {
         let initialSettings = storage.getSettings()
         let customCacheRoot = initialSettings.cacheDir.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.cache = CacheService(
-            baseDir: storage.baseDir,
-            cacheRoot: customCacheRoot.isEmpty ? nil : URL(fileURLWithPath: customCacheRoot, isDirectory: true)
-        )
+        let cacheRoot = customCacheRoot.isEmpty ? nil : Self.usableCacheRoot(URL(fileURLWithPath: customCacheRoot, isDirectory: true))
+        self.cache = CacheService(baseDir: storage.baseDir, cacheRoot: cacheRoot)
         try? audioProxy.start()
         loadInitialData()
         wirePlayerCallbacks()
+    }
+
+    /// A custom cache root is only honoured when the folder exists or can be created
+    /// (unplugged drives / stale paths from an imported backup fall back to default).
+    private static func usableCacheRoot(_ url: URL) -> URL? {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        if fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+            return url
+        }
+        return (try? fm.createDirectory(at: url, withIntermediateDirectories: true)) != nil ? url : nil
     }
 
     private func loadInitialData() {
