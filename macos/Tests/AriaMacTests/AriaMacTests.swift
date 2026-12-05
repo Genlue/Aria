@@ -162,7 +162,7 @@ final class AriaMacTests: XCTestCase {
         XCTAssertEqual(AriaAppInfo.normalizeAccentKey("pink"), "pink")
         XCTAssertEqual(AriaAppInfo.accentLabel("#ff2d55"), "品红")
 
-        let json = #"{"accentColor":"#ff2d55","themeMode":"dark"}"#
+        let json = "{\"accentColor\":\"#ff2d55\",\"themeMode\":\"dark\"}"
         let decoded = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
         XCTAssertEqual(decoded.accentColor, "pink")
     }
