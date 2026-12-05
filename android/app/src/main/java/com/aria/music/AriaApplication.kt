@@ -6,6 +6,7 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.aria.music.data.AriaRepository
+import com.aria.music.data.FavoriteCacheManager
 import com.aria.music.lx.LxRuntimeEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -13,12 +14,15 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 class AriaApplication : Application(), ImageLoaderFactory {
     lateinit var repository: AriaRepository
         private set
+    lateinit var favoriteCache: FavoriteCacheManager
+        private set
     lateinit var lxEngine: LxRuntimeEngine
         private set
 
     override fun onCreate() {
         super.onCreate()
         repository = AriaRepository(this)
+        favoriteCache = FavoriteCacheManager(this)
         lxEngine = LxRuntimeEngine(this) { reqJson ->
             repository.httpProxyJson(reqJson)
         }

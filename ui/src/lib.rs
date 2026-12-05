@@ -550,10 +550,28 @@ fn App() -> impl IntoView {
                     on:pointermove=on_dock_move
                     on:pointerup=on_dock_up
                     on:pointercancel=on_dock_cancel
-                    on:click=move |_| {
+                    on:click=move |ev: web_sys::MouseEvent| {
                         if suppress_dock_click.get_value() {
                             suppress_dock_click.set_value(false);
+                            return;
                         }
+                        if state.now_playing_open.get_untracked() {
+                            return;
+                        }
+                        if let Some(target) = ev
+                            .target()
+                            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+                        {
+                            if target
+                                .closest("button, a, input, textarea, select, [role='slider'], .c-slider, [role='button'], .c-btn, .c-icon-btn, .c-iconbtn, .c-range")
+                                .ok()
+                                .flatten()
+                                .is_some()
+                            {
+                                return;
+                            }
+                        }
+                        state.now_playing_open.set(true);
                     }
                 >
                     <button

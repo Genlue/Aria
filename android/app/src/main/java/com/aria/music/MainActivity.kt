@@ -41,6 +41,7 @@ import com.aria.music.ui.components.FallbackPickerSheet
 import com.aria.music.ui.components.MiniPlayerBar
 import com.aria.music.ui.components.PlaylistPickerSheet
 import com.aria.music.ui.components.QueueSheet
+import com.aria.music.ui.components.TrackSourceSheet
 import com.aria.music.ui.screens.DiscoverScreen
 import com.aria.music.ui.screens.LibraryScreen
 import com.aria.music.ui.screens.NowPlayingScreen
@@ -176,6 +177,33 @@ class MainActivity : ComponentActivity() {
                             onDismiss = { vm.closeFallbackPicker() },
                             onPick = { cand -> vm.applyFallbackTrack(track, cand) }
                         )
+                    }
+
+                    if (state.showTrackSourceSheet) {
+                        state.currentTrack?.let { curTrack ->
+                            TrackSourceSheet(
+                                track = curTrack,
+                                activeSourceLabel = state.activeSourceLabel,
+                                activeQuality = state.activeQuality,
+                                activeLxSourceId = state.activeLxSourceId,
+                                activeLxSourceName = state.activeLxSourceName,
+                                fromFavoriteCache = state.currentPlayFromFavoriteCache,
+                                preferredQuality = state.settings?.quality ?: "320k",
+                                lxSources = state.lxSources,
+                                lxInitResults = state.lxInitResults,
+                                activeLxIds = vm.activeLxIdsInOrder(),
+                                candidates = state.sourceSheetCandidates,
+                                isLoadingCandidates = state.loadingSourceCandidates,
+                                filteredUnrecognizedCount = state.filteredUnrecognizedCandidatesCount,
+                                searchQuery = state.sourceSheetSearchQuery,
+                                onSearchQueryChange = { vm.updateSourceSheetSearchQuery(it) },
+                                onSearchSubmit = { vm.searchTrackSourceCandidates() },
+                                onSelectQuality = { q -> vm.switchCurrentTrackQuality(q) },
+                                onSelectLxSource = { sid -> vm.switchCurrentTrackLxSource(sid) },
+                                onSelectCandidate = { cand -> vm.applySourceSwitchTrack(curTrack, cand) },
+                                onDismiss = { vm.closeTrackSourceSheet() }
+                            )
+                        }
                     }
                 }
             }

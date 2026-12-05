@@ -221,6 +221,9 @@ class AriaRepository(private val context: Context) {
     suspend fun cacheSaveLyric(track: FfiTrack, lyric: FfiLyricData) =
         withContext(Dispatchers.IO) { core.cacheSaveLyric(track, lyric) }
 
+    suspend fun cacheInvalidateTrack(track: FfiTrack) =
+        withContext(Dispatchers.IO) { core.cacheInvalidateTrack(track) }
+
     suspend fun loadLibrary(): FfiLibraryState =
         withContext(Dispatchers.IO) { core.libraryLoad() }
 

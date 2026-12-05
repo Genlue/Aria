@@ -112,6 +112,8 @@ fun SearchScreen(state: AriaUiState, vm: AriaViewModel) {
                         index = idx,
                         isCurrent = currentKey == key,
                         isFavorite = key in state.favoriteKeys,
+                        isCached = key in state.favoriteCache.cachedKeys,
+                        isUnrecognized = key in state.favoriteCache.unrecognizedKeys,
                         onPlay = androidx.compose.runtime.remember(state.searchResults, idx) { { vm.playTracks(state.searchResults, idx) } },
                         onToggleFavorite = androidx.compose.runtime.remember(track) { { vm.toggleFavorite(track) } },
                         onEnqueueNext = androidx.compose.runtime.remember(track) { { vm.enqueueNext(track) } },

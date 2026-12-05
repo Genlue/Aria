@@ -2,9 +2,11 @@ package com.aria.music.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,8 +15,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
@@ -23,13 +29,17 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,14 +58,17 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -64,8 +77,11 @@ import coil.request.ImageRequest
 import com.aria.music.data.formatDurationMs
 import com.aria.music.data.sourceLabel
 import com.aria.music.data.trackKey
+import com.aria.music.lx.LxInitResult
 import com.aria.music.ui.PlaybackProgress
+import com.aria.music.ui.SourceCandidateInfo
 import kotlinx.coroutines.flow.StateFlow
+import uniffi.aria_uniffi.FfiLxSourceMeta
 import uniffi.aria_uniffi.FfiTrack
 import uniffi.aria_uniffi.FfiUserPlaylist
 
@@ -137,6 +153,8 @@ fun TrackListItem(
     index: Int? = null,
     isCurrent: Boolean = false,
     isFavorite: Boolean = false,
+    isCached: Boolean = false,
+    isUnrecognized: Boolean = false,
     onPlay: () -> Unit,
     onToggleFavorite: () -> Unit,
     onEnqueueNext: () -> Unit,
@@ -188,6 +206,29 @@ fun TrackListItem(
                         )
                         .padding(horizontal = 5.dp, vertical = 1.dp)
                 )
+                if (isCached) {
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.OfflinePin,
+                        contentDescription = "已缓存",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+                if (isUnrecognized) {
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "无法识别",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier
+                            .background(
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                                shape = RoundedCornerShape(4.dp)
+                            )
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                }
             }
             Spacer(Modifier.height(2.dp))
             val subtitle = remember(track.artist, track.album, track.durationMs) {
@@ -276,58 +317,103 @@ fun MiniPlayerBar(
     onNext: () -> Unit,
     onOpenQueue: () -> Unit
 ) {
-    Surface(
-        tonalElevation = 6.dp,
-        shadowElevation = 8.dp,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
+    val currentOnClick by rememberUpdatedState(onClick)
+    val swipeUpThresholdPx = with(LocalDensity.current) { 28.dp.toPx() }
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
-            .clickable(onClick = onClick)
-    ) {
-        Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                CoverArtwork(url = track.coverUrl, size = 44.dp, cornerRadius = 8.dp)
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = track.artist,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                IconButton(onClick = onTogglePlay) {
-                    if (isLoading) {
-                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = "播放/暂停"
-                        )
+            .pointerInput(swipeUpThresholdPx) {
+                var totalDragY = 0f
+                var triggered = false
+                detectVerticalDragGestures(
+                    onDragStart = {
+                        totalDragY = 0f
+                        triggered = false
+                    },
+                    onDragEnd = {
+                        totalDragY = 0f
+                        triggered = false
+                    },
+                    onDragCancel = {
+                        totalDragY = 0f
+                        triggered = false
+                    }
+                ) { _, dragAmount ->
+                    totalDragY += dragAmount
+                    if (!triggered && totalDragY <= -swipeUpThresholdPx) {
+                        triggered = true
+                        currentOnClick()
                     }
                 }
-                IconButton(onClick = onNext) {
-                    Icon(Icons.Rounded.SkipNext, contentDescription = "下一首")
-                }
-                IconButton(onClick = onOpenQueue) {
-                    Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "播放队列")
-                }
             }
-            MiniPlaybackProgressBar(progressFlow = progressFlow)
+    ) {
+        Surface(
+            onClick = { currentOnClick() },
+            tonalElevation = 6.dp,
+            shadowElevation = 8.dp,
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(32.dp)
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f))
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CoverArtwork(url = track.coverUrl, size = 44.dp, cornerRadius = 8.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = track.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = track.artist,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = onTogglePlay) {
+                        if (isLoading) {
+                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = "播放/暂停"
+                            )
+                        }
+                    }
+                    IconButton(onClick = onNext) {
+                        Icon(Icons.Rounded.SkipNext, contentDescription = "下一首")
+                    }
+                    IconButton(onClick = onOpenQueue) {
+                        Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "播放队列")
+                    }
+                }
+                MiniPlaybackProgressBar(progressFlow = progressFlow)
+            }
         }
     }
 }
@@ -566,6 +652,240 @@ fun EqualizerSheet(
                     }
                 }
             }
+        }
+    }
+}
+
+private val SOURCE_SHEET_QUALITIES = listOf(
+    "128k" to "128k",
+    "320k" to "320k",
+    "flac" to "FLAC",
+    "flac24bit" to "Hi-Res"
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TrackSourceSheet(
+    track: FfiTrack,
+    activeSourceLabel: String?,
+    activeQuality: String?,
+    activeLxSourceId: String?,
+    activeLxSourceName: String?,
+    fromFavoriteCache: Boolean,
+    preferredQuality: String,
+    lxSources: List<FfiLxSourceMeta>,
+    lxInitResults: Map<String, LxInitResult>,
+    activeLxIds: List<String>,
+    candidates: List<SourceCandidateInfo>,
+    isLoadingCandidates: Boolean,
+    filteredUnrecognizedCount: Int,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    onSearchSubmit: () -> Unit,
+    onSelectQuality: (String) -> Unit,
+    onSelectLxSource: (String?) -> Unit,
+    onSelectCandidate: (FfiTrack) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CoverArtwork(url = track.coverUrl, size = 46.dp, cornerRadius = 8.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "播放音源与换源调整",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    val curMeta = buildString {
+                        append(activeSourceLabel ?: sourceLabel(track.source))
+                        if (!activeQuality.isNullOrBlank()) append(" · $activeQuality")
+                        if (!activeLxSourceName.isNullOrBlank()) append(" · $activeLxSourceName")
+                        if (fromFavoriteCache) append(" · 已缓存")
+                    }
+                    Text(
+                        text = "${track.name} - ${track.artist} ($curMeta)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (track.source != "local") {
+                Text("音质切换", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(SOURCE_SHEET_QUALITIES) { (qCode, qLabel) ->
+                        FilterChip(
+                            selected = preferredQuality.equals(qCode, ignoreCase = true),
+                            onClick = { onSelectQuality(qCode) },
+                            label = { Text(qLabel) }
+                        )
+                    }
+                }
+
+                val readyLxSources = activeLxIds.mapNotNull { id ->
+                    val meta = lxSources.firstOrNull { it.id == id } ?: return@mapNotNull null
+                    val initRes = lxInitResults[id]
+                    if (initRes?.ok == true) meta else null
+                }
+                if (readyLxSources.isNotEmpty()) {
+                    Text("自定义解析源 (点击立即重新解析并清理旧缓存)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            FilterChip(
+                                selected = activeLxSourceId == null && !fromFavoriteCache,
+                                onClick = { onSelectLxSource(null) },
+                                label = { Text("自动优先级") }
+                            )
+                        }
+                        items(readyLxSources, key = { it.id }) { src ->
+                            FilterChip(
+                                selected = activeLxSourceId == src.id,
+                                onClick = { onSelectLxSource(src.id) },
+                                label = { Text(src.name) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            Text("跨平台换源（有封面歌词优先 · 已过滤 <45s）", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChange,
+                    placeholder = { Text("手动搜索替代版本…") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = onSearchSubmit,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Icon(Icons.Rounded.Search, contentDescription = "搜索", modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("检索")
+                }
+            }
+
+            if (filteredUnrecognizedCount > 0) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Rounded.WarningAmber,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "已自动过滤 $filteredUnrecognizedCount 个 <45s 无法识别的候选音源",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            when {
+                isLoadingCandidates -> Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(220.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator()
+                }
+
+                candidates.isEmpty() -> Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(160.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "未找到可用替代音源，可修改上方关键词重新检索",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                else -> LazyColumn(modifier = Modifier.height(260.dp)) {
+                    itemsIndexed(candidates, key = { idx, c -> "${c.track.trackKey()}_$idx" }) { _, candInfo ->
+                        val cand = candInfo.track
+                        val durLabel = if (cand.durationMs > 0UL) " · ${formatDurationMs(cand.durationMs.toLong())}" else ""
+                        ListItem(
+                            leadingContent = { CoverArtwork(url = cand.coverUrl, size = 44.dp, cornerRadius = 8.dp) },
+                            headlineContent = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        cand.name,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (candInfo.hasCover) {
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            "封面",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .background(
+                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                                                    RoundedCornerShape(4.dp)
+                                                )
+                                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                    if (candInfo.hasLyrics) {
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            "歌词",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier
+                                                .background(
+                                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                                                    RoundedCornerShape(4.dp)
+                                                )
+                                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                            },
+                            supportingContent = {
+                                Text(
+                                    "${cand.artist} · ${sourceLabel(cand.source)}$durLabel",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            trailingContent = {
+                                TextButton(onClick = { onSelectCandidate(cand) }) {
+                                    Text("切换播放")
+                                }
+                            },
+                            modifier = Modifier.clickable { onSelectCandidate(cand) }
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
         }
     }
 }

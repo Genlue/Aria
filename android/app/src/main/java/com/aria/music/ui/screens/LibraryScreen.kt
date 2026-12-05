@@ -28,8 +28,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.aria.music.data.formatBytes
 import com.aria.music.data.sourceLabel
 import com.aria.music.data.trackKey
 import com.aria.music.ui.AriaUiState
@@ -147,6 +150,8 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
                             index = idx,
                             isCurrent = state.currentTrack?.trackKey() == track.trackKey(),
                             isFavorite = track.trackKey() in state.favoriteKeys,
+                            isCached = track.trackKey() in state.favoriteCache.cachedKeys,
+                            isUnrecognized = track.trackKey() in state.favoriteCache.unrecognizedKeys,
                             onPlay = { vm.playTracks(filteredPlaylistTracks, idx) },
                             onToggleFavorite = { vm.toggleFavorite(track) },
                             onEnqueueNext = { vm.enqueueNext(track) },
@@ -256,16 +261,50 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
                         item {
-                            Row(
+                            val fc = state.favoriteCache
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.End
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Button(onClick = { vm.playTracks(filteredFavorites, 0) }) {
-                                    Icon(Icons.Rounded.PlayArrow, null)
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("播放全部")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "已缓存 ${fc.cachedCount}/${state.favorites.count { it.source != "local" }} 首 (${formatBytes(fc.totalBytes)})",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        if (fc.isSyncing && fc.syncingTotal > 0) {
+                                            Text(
+                                                text = "正在缓存 (${fc.syncingDone}/${fc.syncingTotal})：${fc.syncingTrackName.orEmpty()}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = { vm.syncFavoritesCacheNow() },
+                                            enabled = !fc.isSyncing,
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(if (fc.isSyncing) "缓存中" else "同步缓存")
+                                        }
+                                        Button(onClick = { vm.playTracks(filteredFavorites, 0) }) {
+                                            Icon(Icons.Rounded.PlayArrow, null)
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("播放全部")
+                                        }
+                                    }
+                                }
+                                if (fc.isSyncing && fc.syncingTotal > 0) {
+                                    val frac = (fc.syncingDone.toFloat() / fc.syncingTotal.toFloat()).coerceIn(0f, 1f)
+                                    LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
                                 }
                             }
                         }
@@ -274,11 +313,14 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
                             key = { idx, t -> "${t.trackKey()}_$idx" },
                             contentType = { _, _ -> "track" }
                         ) { idx, track ->
+                            val k = track.trackKey()
                             TrackListItem(
                                 track = track,
                                 index = idx,
-                                isCurrent = state.currentTrack?.trackKey() == track.trackKey(),
+                                isCurrent = state.currentTrack?.trackKey() == k,
                                 isFavorite = true,
+                                isCached = k in state.favoriteCache.cachedKeys,
+                                isUnrecognized = k in state.favoriteCache.unrecognizedKeys,
                                 onPlay = { vm.playTracks(filteredFavorites, idx) },
                                 onToggleFavorite = { vm.toggleFavorite(track) },
                                 onEnqueueNext = { vm.enqueueNext(track) },
@@ -357,6 +399,8 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
                                     index = idx,
                                     isCurrent = state.currentTrack?.trackKey() == stat.track.trackKey(),
                                     isFavorite = stat.track.trackKey() in state.favoriteKeys,
+                                    isCached = stat.track.trackKey() in state.favoriteCache.cachedKeys,
+                                    isUnrecognized = stat.track.trackKey() in state.favoriteCache.unrecognizedKeys,
                                     onPlay = { vm.playSingle(stat.track) },
                                     onToggleFavorite = { vm.toggleFavorite(stat.track) },
                                     onEnqueueNext = { vm.enqueueNext(stat.track) },
@@ -384,6 +428,8 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
                                 index = idx,
                                 isCurrent = state.currentTrack?.trackKey() == track.trackKey(),
                                 isFavorite = track.trackKey() in state.favoriteKeys,
+                                isCached = track.trackKey() in state.favoriteCache.cachedKeys,
+                                isUnrecognized = track.trackKey() in state.favoriteCache.unrecognizedKeys,
                                 onPlay = { vm.playTracks(filteredHistory, idx) },
                                 onToggleFavorite = { vm.toggleFavorite(track) },
                                 onEnqueueNext = { vm.enqueueNext(track) },

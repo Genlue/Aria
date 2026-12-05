@@ -57,6 +57,31 @@
   pointer-events: auto;
 }
 
+.aria-player-dock .c-playerbar {
+  cursor: pointer;
+}
+
+.aria-player-dock .c-playerbar :is(
+  button,
+  a,
+  input,
+  textarea,
+  select,
+  [role="slider"],
+  .c-slider,
+  [role="button"],
+  .c-btn,
+  .c-icon-btn,
+  .c-iconbtn,
+  .c-range
+) {
+  cursor: default;
+}
+
+.aria-player-dock .c-playerbar :is(input, textarea) {
+  cursor: text;
+}
+
 /* 底部播放栏顶沿抽屉抓握条：轻点或上拉即可丝滑拉出沉浸播放器 */
 .aria-dock-grabber {
   align-self: center;

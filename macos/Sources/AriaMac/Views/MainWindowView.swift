@@ -21,10 +21,18 @@ struct MainWindowView: View {
                 NavigationSplitView {
                     sidebar
                 } detail: {
-                    VStack(spacing: 0) {
+                    ZStack(alignment: .bottom) {
                         detailContent
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .safeAreaInset(edge: .bottom, spacing: 0) {
+                                Color.clear
+                                    .frame(height: 92)
+                                    .allowsHitTesting(false)
+                            }
+
                         PlayerBarView()
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 14)
                     }
                     .navigationTitle(state.selectedPage.title)
                     .toolbar {
@@ -66,7 +74,7 @@ struct MainWindowView: View {
                                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
                         )
                         .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
-                        .padding(.bottom, 96)
+                        .padding(.bottom, 108)
                 }
                 .allowsHitTesting(false)
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -267,257 +275,339 @@ struct MainWindowView: View {
     }
 }
 
-// MARK: - Bottom Player Bar
+// MARK: - Bottom Floating Liquid Glass Player Bar
 
 struct PlayerBarView: View {
     @Environment(AriaAppState.self) private var state
     @State private var isScrubbing = false
     @State private var scrubMs: Double = 0
     @State private var isHoveringCover = false
+    @State private var dragOffsetY: CGFloat = 0
+
+    private let barShape = RoundedRectangle(cornerRadius: 24, style: .continuous)
 
     private var displayedMs: Double {
         isScrubbing ? scrubMs : Double(state.currentMs)
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Divider()
-            HStack(spacing: 12) {
-                // Left Zone: Track Info & Cover
-                HStack(spacing: 10) {
-                    ZStack {
-                        CoverArtView(url: state.currentTrack?.coverUrl, size: 46, cornerRadius: 8)
-                        if state.currentTrack != nil && isHoveringCover {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Color.black.opacity(0.42))
-                            Image(systemName: "chevron.up")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(.white)
-                        }
+        HStack(spacing: 12) {
+            // Left Zone: Track Info & Cover
+            HStack(spacing: 10) {
+                ZStack {
+                    CoverArtView(url: state.currentTrack?.coverUrl, size: 46, cornerRadius: 12)
+                        .shadow(color: .black.opacity(0.16), radius: 4, x: 0, y: 2)
+                    if state.currentTrack != nil && isHoveringCover {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.black.opacity(0.42))
+                        Image(systemName: "chevron.up")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white)
                     }
-                    .frame(width: 46, height: 46)
-                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .onHover { isHoveringCover = $0 }
-                    .onTapGesture {
-                        if state.currentTrack != nil {
-                            state.nowPlayingOpen = true
-                        }
-                    }
-                    .help(state.currentTrack != nil ? "打开沉浸播放页 (Cmd+L)" : "")
+                }
+                .frame(width: 46, height: 46)
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .onHover { isHoveringCover = $0 }
+                .onTapGesture { openNowPlaying() }
+                .help(state.currentTrack != nil ? "打开沉浸播放页 (Cmd+L)" : "")
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 5) {
-                            Text(state.currentTrack?.name ?? "Aria 音乐")
-                                .font(.subheadline.weight(.semibold))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-
-                            if let sourceLabel = state.activeSourceLabel, state.currentTrack != nil {
-                                Text(sourceLabel)
-                                    .font(.caption2.weight(.medium))
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1.5)
-                                    .background(state.accentSwiftColor.opacity(0.14), in: Capsule())
-                                    .foregroundStyle(state.accentSwiftColor)
-                                    .layoutPriority(1)
-                            }
-
-                            if let qualityLabel = state.activeQualityLabel, state.currentTrack != nil {
-                                Text(qualityLabel)
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1.5)
-                                    .background(.quaternary, in: Capsule())
-                                    .foregroundStyle(.secondary)
-                                    .layoutPriority(1)
-                            }
-                        }
-                        Text(state.currentTrack?.artist ?? "选择一首歌曲开始聆听")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        Text(state.currentTrack?.name ?? "Aria 音乐")
+                            .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
                             .truncationMode(.tail)
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        if state.currentTrack != nil {
-                            state.nowPlayingOpen = true
-                        }
-                    }
 
-                    if let track = state.currentTrack {
-                        Button {
-                            state.toggleFavorite(track)
-                        } label: {
-                            Image(systemName: state.isFavorite(track) ? "heart.fill" : "heart")
-                                .foregroundStyle(state.isFavorite(track) ? .pink : .secondary)
+                        if let sourceLabel = state.activeSourceLabel, state.currentTrack != nil {
+                            Text(sourceLabel)
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(state.accentSwiftColor.opacity(0.14), in: Capsule())
+                                .foregroundStyle(state.accentSwiftColor)
+                                .layoutPriority(1)
                         }
-                        .buttonStyle(.borderless)
-                        .help(state.isFavorite(track) ? "取消喜欢" : "添加到我喜欢")
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
 
-                // Center Zone: Playback Controls + Progress Slider
-                VStack(spacing: 4) {
-                    HStack(spacing: 16) {
-                        Button { state.cyclePlayMode() } label: {
-                            Image(systemName: state.playMode.systemImage)
-                                .font(.callout)
+                        if let qualityLabel = state.activeQualityLabel, state.currentTrack != nil {
+                            Text(qualityLabel)
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(.quaternary, in: Capsule())
                                 .foregroundStyle(.secondary)
+                                .layoutPriority(1)
                         }
-                        .buttonStyle(.borderless)
-                        .help(state.playMode.label)
-
-                        Button { state.playPrev() } label: {
-                            Image(systemName: "backward.fill")
-                                .font(.title3)
-                        }
-                        .buttonStyle(.borderless)
-                        .help("上一首 (Cmd+←)")
-
-                        Button { state.togglePlay() } label: {
-                            Group {
-                                if state.isLoadingStream {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                } else {
-                                    Image(systemName: state.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                                        .font(.system(size: 30))
-                                        .foregroundStyle(state.currentTrack != nil ? state.accentSwiftColor : .primary)
-                                }
-                            }
-                            .frame(width: 32, height: 32)
-                        }
-                        .buttonStyle(.borderless)
-                        .help("播放 / 暂停 (Space)")
-
-                        Button { state.playNext() } label: {
-                            Image(systemName: "forward.fill")
-                                .font(.title3)
-                        }
-                        .buttonStyle(.borderless)
-                        .help("下一首 (Cmd+→)")
-
-                        Button {
-                            if state.currentTrack != nil { state.nowPlayingOpen = true }
-                        } label: {
-                            Image(systemName: "quote.bubble")
-                                .font(.callout)
-                                .foregroundStyle(state.nowPlayingOpen ? state.accentSwiftColor : .secondary)
-                        }
-                        .buttonStyle(.borderless)
-                        .disabled(state.currentTrack == nil)
-                        .help("沉浸播放与歌词 (Cmd+L)")
                     }
-
-                    HStack(spacing: 6) {
-                        Text(AriaFormatting.formatDuration(UInt64(max(0, displayedMs))))
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .frame(width: 38, alignment: .trailing)
-
-                        Slider(
-                            value: Binding(
-                                get: { displayedMs },
-                                set: { scrubMs = $0 }
-                            ),
-                            in: 0...Double(max(state.durationMs, 1)),
-                            onEditingChanged: { editing in
-                                isScrubbing = editing
-                                if !editing {
-                                    state.seek(ms: UInt64(max(0, scrubMs)))
-                                }
-                            }
-                        )
-                        .controlSize(.mini)
-                        .frame(width: 240)
-                        .disabled(state.currentTrack == nil || state.durationMs == 0)
-
-                        Text(AriaFormatting.formatDuration(state.durationMs))
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .frame(width: 38, alignment: .leading)
-                    }
+                    Text(state.currentTrack?.artist ?? "选择一首歌曲开始聆听")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
-                .fixedSize(horizontal: true, vertical: false)
+                .contentShape(Rectangle())
+                .onTapGesture { openNowPlaying() }
 
-                // Right Zone: EQ + Volume + Queue
-                HStack(spacing: 8) {
+                if let track = state.currentTrack {
                     Button {
-                        state.eqPopoverOpen.toggle()
+                        state.toggleFavorite(track)
                     } label: {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.callout)
-                            .foregroundStyle((state.eqPopoverOpen || state.eqPreset != "flat") ? state.accentSwiftColor : .secondary)
-                            .frame(width: 18)
+                        Image(systemName: state.isFavorite(track) ? "heart.fill" : "heart")
+                            .foregroundStyle(state.isFavorite(track) ? .pink : .secondary)
                     }
                     .buttonStyle(.borderless)
-                    .help("调音器 / 均衡器")
-                    .popover(isPresented: Binding(get: { state.eqPopoverOpen }, set: { state.eqPopoverOpen = $0 })) {
-                        EqPopoverView().environment(state)
-                    }
+                    .help(state.isFavorite(track) ? "取消喜欢" : "添加到我喜欢")
+                }
 
-                    Button { state.toggleMute() } label: {
-                        Image(systemName: state.isMuted || state.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { openNowPlaying() }
+
+            // Center Zone: Playback Controls + Progress Slider
+            VStack(spacing: 4) {
+                HStack(spacing: 16) {
+                    Button { state.cyclePlayMode() } label: {
+                        Image(systemName: state.playMode.systemImage)
                             .font(.callout)
-                            .foregroundStyle(state.isMuted ? state.accentSwiftColor : .secondary)
-                            .frame(width: 18)
+                            .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.borderless)
-                    .help(state.isMuted ? "取消静音 (Cmd+M)" : "静音 (Cmd+M)")
+                    .help(state.playMode.label)
+
+                    Button { state.playPrev() } label: {
+                        Image(systemName: "backward.fill")
+                            .font(.title3)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("上一首 (Cmd+←)")
+
+                    Button { state.togglePlay() } label: {
+                        Group {
+                            if state.isLoadingStream {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else {
+                                Image(systemName: state.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                                    .font(.system(size: 30))
+                                    .foregroundStyle(state.currentTrack != nil ? state.accentSwiftColor : .primary)
+                            }
+                        }
+                        .frame(width: 32, height: 32)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("播放 / 暂停 (Space)")
+
+                    Button { state.playNext() } label: {
+                        Image(systemName: "forward.fill")
+                            .font(.title3)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("下一首 (Cmd+→)")
+
+                    Button { openNowPlaying() } label: {
+                        Image(systemName: "quote.bubble")
+                            .font(.callout)
+                            .foregroundStyle(state.nowPlayingOpen ? state.accentSwiftColor : .secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(state.currentTrack == nil)
+                    .help("沉浸播放与歌词 (Cmd+L)")
+                }
+
+                HStack(spacing: 6) {
+                    Text(AriaFormatting.formatDuration(UInt64(max(0, displayedMs))))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 38, alignment: .trailing)
 
                     Slider(
                         value: Binding(
-                            get: { state.isMuted ? 0 : state.volume },
-                            set: { state.setVolume($0) }
+                            get: { displayedMs },
+                            set: { scrubMs = $0 }
                         ),
-                        in: 0...1
-                    )
-                    .controlSize(.mini)
-                    .frame(width: 78)
-
-                    Button {
-                        state.queuePopoverOpen.toggle()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "list.bullet")
-                                .font(.callout)
-                            if !state.queue.isEmpty {
-                                Text("\(state.queue.count)")
-                                    .font(.caption2.monospacedDigit().weight(.semibold))
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(
-                                        state.queuePopoverOpen
-                                            ? state.accentSwiftColor.opacity(0.22)
-                                            : Color.primary.opacity(0.08),
-                                        in: Capsule()
-                                    )
+                        in: 0...Double(max(state.durationMs, 1)),
+                        onEditingChanged: { editing in
+                            isScrubbing = editing
+                            if !editing {
+                                state.seek(ms: UInt64(max(0, scrubMs)))
                             }
                         }
-                        .foregroundStyle(state.queuePopoverOpen ? state.accentSwiftColor : .secondary)
-                    }
-                    .buttonStyle(.borderless)
-                    .help("播放队列")
-                    .popover(isPresented: Binding(get: { state.queuePopoverOpen }, set: { state.queuePopoverOpen = $0 })) {
-                        QueuePopoverView().environment(state)
-                    }
+                    )
+                    .controlSize(.mini)
+                    .frame(width: 240)
+                    .disabled(state.currentTrack == nil || state.durationMs == 0)
+
+                    Text(AriaFormatting.formatDuration(state.durationMs))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 38, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 9)
-            .background(.ultraThinMaterial)
+            .fixedSize(horizontal: true, vertical: false)
+
+            // Right Zone: EQ + Volume + Queue
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+
+                Button {
+                    state.eqPopoverOpen.toggle()
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.callout)
+                        .foregroundStyle((state.eqPopoverOpen || state.eqPreset != "flat") ? state.accentSwiftColor : .secondary)
+                        .frame(width: 18)
+                }
+                .buttonStyle(.borderless)
+                .help("调音器 / 均衡器")
+                .popover(isPresented: Binding(get: { state.eqPopoverOpen }, set: { state.eqPopoverOpen = $0 })) {
+                    EqPopoverView().environment(state)
+                }
+
+                Button { state.toggleMute() } label: {
+                    Image(systemName: state.isMuted || state.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.callout)
+                        .foregroundStyle(state.isMuted ? state.accentSwiftColor : .secondary)
+                        .frame(width: 18)
+                }
+                .buttonStyle(.borderless)
+                .help(state.isMuted ? "取消静音 (Cmd+M)" : "静音 (Cmd+M)")
+
+                Slider(
+                    value: Binding(
+                        get: { state.isMuted ? 0 : state.volume },
+                        set: { state.setVolume($0) }
+                    ),
+                    in: 0...1
+                )
+                .controlSize(.mini)
+                .frame(width: 78)
+
+                Button {
+                    state.queuePopoverOpen.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "list.bullet")
+                            .font(.callout)
+                        if !state.queue.isEmpty {
+                            Text("\(state.queue.count)")
+                                .font(.caption2.monospacedDigit().weight(.semibold))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(
+                                    state.queuePopoverOpen
+                                        ? state.accentSwiftColor.opacity(0.22)
+                                        : Color.primary.opacity(0.08),
+                                    in: Capsule()
+                                )
+                        }
+                    }
+                    .foregroundStyle(state.queuePopoverOpen ? state.accentSwiftColor : .secondary)
+                }
+                .buttonStyle(.borderless)
+                .help("播放队列")
+                .popover(isPresented: Binding(get: { state.queuePopoverOpen }, set: { state.queuePopoverOpen = $0 })) {
+                    QueuePopoverView().environment(state)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .contentShape(Rectangle())
+            .onTapGesture { openNowPlaying() }
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background {
+            Color.clear
+                .contentShape(barShape)
+                .onTapGesture { openNowPlaying() }
+                .gesture(expandDragGesture)
+        }
+        .frame(maxWidth: 980)
+        .contentShape(barShape)
+        .floatingLiquidGlass(in: barShape)
+        .offset(y: dragOffsetY)
         .onAppear {
             scrubMs = Double(state.currentMs)
+            dragOffsetY = 0
         }
         .onChange(of: state.currentMs) { _, newValue in
             if !isScrubbing {
                 scrubMs = Double(newValue)
             }
         }
+    }
+
+    private func openNowPlaying() {
+        guard state.currentTrack != nil else { return }
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+            state.nowPlayingOpen = true
+        }
+    }
+
+    private var expandDragGesture: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in
+                guard state.currentTrack != nil else { return }
+                let dy = value.translation.height
+                if dy < 0 && abs(dy) > abs(value.translation.width) {
+                    dragOffsetY = max(-18, dy * 0.25)
+                }
+            }
+            .onEnded { value in
+                let dy = value.translation.height
+                let predictedDy = value.predictedEndTranslation.height
+                let shouldOpen = state.currentTrack != nil
+                    && (dy < -24 || predictedDy < -60)
+                    && abs(dy) > abs(value.translation.width)
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                    dragOffsetY = 0
+                }
+                if shouldOpen {
+                    openNowPlaying()
+                }
+            }
+    }
+}
+
+private struct FloatingLiquidGlassModifier<S: InsettableShape>: ViewModifier {
+    let shape: S
+
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            content
+                .glassEffect(.regular.interactive(), in: shape)
+                .shadow(color: .black.opacity(0.20), radius: 18, x: 0, y: 8)
+        } else {
+            legacyGlass(content)
+        }
+        #else
+        legacyGlass(content)
+        #endif
+    }
+
+    private func legacyGlass(_ content: Content) -> some View {
+        content
+            .background(.ultraThinMaterial, in: shape)
+            .overlay(
+                shape
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [.white.opacity(0.32), .white.opacity(0.08)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 1
+                    )
+                    .allowsHitTesting(false)
+            )
+            .shadow(color: .black.opacity(0.22), radius: 18, x: 0, y: 8)
+    }
+}
+
+private extension View {
+    func floatingLiquidGlass<S: InsettableShape>(in shape: S) -> some View {
+        modifier(FloatingLiquidGlassModifier(shape: shape))
     }
 }
 

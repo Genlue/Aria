@@ -16,8 +16,12 @@ import androidx.media3.session.SessionToken
 import com.aria.music.AriaApplication
 import com.aria.music.data.AndroidUpdateInfo
 import com.aria.music.data.AppUpdater
+import com.aria.music.data.DownloadAudioOutcome
+import com.aria.music.data.FavoriteCacheManager
+import com.aria.music.data.FavoriteCacheSnapshot
 import com.aria.music.data.LrcParser
 import com.aria.music.data.LyricLine
+import com.aria.music.data.MIN_VALID_AUDIO_DURATION_MS
 import com.aria.music.data.PlayMode
 import com.aria.music.data.sourceLabel
 import com.aria.music.data.trackKey
@@ -38,6 +42,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import uniffi.aria_uniffi.FfiAppSettings
 import uniffi.aria_uniffi.FfiCacheStats
@@ -62,6 +67,24 @@ enum class MainTab(val label: String) {
 data class PlaybackProgress(
     val currentMs: Long = 0L,
     val durationMs: Long = 0L
+)
+
+data class SourceCandidateInfo(
+    val track: FfiTrack,
+    val hasCover: Boolean,
+    val hasLyrics: Boolean,
+    val isUnrecognized: Boolean
+)
+
+private data class ResolvedStreamCandidate(
+    val resolvedTrack: FfiTrack,
+    val playUri: String,
+    val rawUrl: String,
+    val headers: Map<String, String>,
+    val quality: String,
+    val actualSource: String,
+    val lxSourceId: String?,
+    val probedDurationMs: Long
 )
 
 data class AriaUiState(
@@ -102,12 +125,22 @@ data class AriaUiState(
     val isLoadingStream: Boolean = false,
     val activeQuality: String? = null,
     val activeSourceLabel: String? = null,
+    val activeLxSourceId: String? = null,
+    val activeLxSourceName: String? = null,
+    val currentPlayFromFavoriteCache: Boolean = false,
     val lyrics: List<LyricLine> = emptyList(),
     val activeLyricIndex: Int? = null,
+
+    val favoriteCache: FavoriteCacheSnapshot = FavoriteCacheSnapshot(),
 
     val nowPlayingExpanded: Boolean = false,
     val showQueueSheet: Boolean = false,
     val showEqSheet: Boolean = false,
+    val showTrackSourceSheet: Boolean = false,
+    val sourceSheetCandidates: List<SourceCandidateInfo> = emptyList(),
+    val loadingSourceCandidates: Boolean = false,
+    val sourceSheetSearchQuery: String = "",
+    val filteredUnrecognizedCandidatesCount: Int = 0,
     val playlistPickerTrack: FfiTrack? = null,
     val fallbackPickerTrack: FfiTrack? = null,
     val fallbackCandidates: List<FfiTrack> = emptyList(),
@@ -126,6 +159,7 @@ data class AriaUiState(
 class AriaViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as AriaApplication
     private val repo = app.repository
+    private val favCache = app.favoriteCache
     private val lxEngine = app.lxEngine
 
     private val _ui = MutableStateFlow(AriaUiState())
@@ -139,12 +173,18 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
     private var lxSyncJob: Job? = null
     private var playStreamJob: Job? = null
     private var playLyricJob: Job? = null
+    private var favCacheSyncJob: Job? = null
+    private var sourceSheetJob: Job? = null
+    private var activePlayFromFavCache: Boolean = false
+    private var activePlayLxSourceId: String? = null
+    private var activePlayAutoFallbackTried: Boolean = false
     private val shuffleHistory = mutableListOf<String>()
     private var listenAccumMs: Long = 0L
     private var lastTickMs: Long = 0L
     private var listenCounted: Boolean = false
 
     init {
+        refreshFavoriteCacheSnapshot()
         connectMediaController()
         loadInitialData()
         startProgressLoop()
@@ -162,7 +202,13 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
                     }
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
-                        if (playbackState == Player.STATE_ENDED) {
+                        if (playbackState == Player.STATE_READY) {
+                            val dur = controller.duration
+                            val curTrack = _ui.value.currentTrack
+                            if (curTrack != null && curTrack.source != "local" && dur in 1L until MIN_VALID_AUDIO_DURATION_MS) {
+                                handleDetectedShortPlayback(curTrack, dur)
+                            }
+                        } else if (playbackState == Player.STATE_ENDED) {
                             handleTrackEnded()
                         }
                     }
@@ -255,7 +301,7 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
                     appVersion = ver
                 )
             }
-            launchLxSync(lib.settings)
+            launchLxSync(lib.settings, triggerFavCache = true)
             loadDiscoverData(_ui.value.discoverSource)
             scanLocalAudio()
             checkForUpdates(silent = true)
@@ -449,14 +495,90 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private suspend fun hasLyricsQuick(track: FfiTrack): Boolean {
+        if (track.source == "local") return false
+        val cached = runCatching { repo.cacheLookupLyric(track) }.getOrNull()
+        if (cached != null && cached.lyric.isNotBlank()) return true
+        return withTimeoutOrNull(2_200L) {
+            val activeLx = activeReadyLxIds()
+            for (sid in activeLx) {
+                val res = try {
+                    lxEngine.requestLyric(track.source, track, sid)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    null
+                }
+                if (res != null && res.lyric.isNotBlank()) {
+                    runCatching { repo.cacheSaveLyric(track, res) }
+                    return@withTimeoutOrNull true
+                }
+            }
+            val builtIn = runCatching { repo.getLyric(track) }.getOrNull()
+            builtIn != null && builtIn.lyric.isNotBlank()
+        } ?: false
+    }
+
+    private suspend fun buildPrioritizedCandidateInfos(
+        rawCandidates: List<FfiTrack>,
+        ignoreUnrecognizedFilter: Boolean = false
+    ): Pair<List<SourceCandidateInfo>, Int> {
+        var filteredCount = 0
+        val valid = mutableListOf<FfiTrack>()
+        for (cand in rawCandidates) {
+            if (cand.source == "local") continue
+            val shortMeta = cand.durationMs in 1UL until MIN_VALID_AUDIO_DURATION_MS.toULong()
+            if (shortMeta) {
+                favCache.markTrackUnrecognized(cand.trackKey(), cand.durationMs.toLong(), "曲目时长不足45秒")
+            }
+            val unrec = shortMeta || favCache.isTrackUnrecognized(cand.trackKey())
+            if (unrec && !ignoreUnrecognizedFilter) {
+                filteredCount++
+            } else {
+                valid.add(cand)
+            }
+        }
+        val toProbeLyrics = valid.take(6)
+        val lyricMap = coroutineScope {
+            toProbeLyrics.map { cand ->
+                async { cand.trackKey() to hasLyricsQuick(cand) }
+            }.awaitAll().toMap()
+        }
+        val indexed = valid.mapIndexed { idx, cand ->
+            val info = SourceCandidateInfo(
+                track = cand,
+                hasCover = !cand.coverUrl.isNullOrBlank(),
+                hasLyrics = lyricMap[cand.trackKey()] == true,
+                isUnrecognized = (cand.durationMs in 1UL until MIN_VALID_AUDIO_DURATION_MS.toULong()) ||
+                    favCache.isTrackUnrecognized(cand.trackKey())
+            )
+            idx to info
+        }
+        val sorted = indexed.sortedWith(
+            compareByDescending<Pair<Int, SourceCandidateInfo>> { (_, info) ->
+                when {
+                    info.isUnrecognized -> -1
+                    info.hasCover && info.hasLyrics -> 3
+                    info.hasLyrics -> 2
+                    info.hasCover -> 1
+                    else -> 0
+                }
+            }.thenBy { it.first }
+        ).map { it.second }
+        return sorted to filteredCount
+    }
+
     private suspend fun tryResolveLxForTrack(
         orderedIds: List<String>,
         platform: String,
         track: FfiTrack,
-        quality: String
-    ): Triple<String, String, String>? {
+        quality: String,
+        allowUnrecognizedLx: Boolean = false
+    ): ResolvedStreamCandidate? {
+        val tKey = track.trackKey()
         for (sid in orderedIds) {
             currentCoroutineContext().ensureActive()
+            if (!allowUnrecognizedLx && favCache.isLxSourceUnrecognized(tKey, sid)) continue
             val initRes = _ui.value.lxInitResults[sid] ?: continue
             if (!initRes.ok || !initRes.platforms.contains(platform)) continue
             val lxRes = try {
@@ -467,20 +589,166 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
                 null
             } ?: continue
             val probeOk = runCatching { repo.audioProbeUrl(lxRes.url).ok }.getOrDefault(false)
-            if (probeOk) {
-                return Triple(lxRes.url, lxRes.quality, sid)
+            if (!probeOk) continue
+            val proxyUrl = repo.audioProxyRegister(lxRes.url, null, null, lxRes.quality, platform)
+            val probedDur = FavoriteCacheManager.probeRemoteAudioDurationMs(proxyUrl)
+            if (probedDur in 1L until MIN_VALID_AUDIO_DURATION_MS) {
+                favCache.markLxSourceUnrecognized(tKey, sid, probedDur)
+                refreshFavoriteCacheSnapshot()
+                continue
             }
+            return ResolvedStreamCandidate(
+                resolvedTrack = track,
+                playUri = proxyUrl,
+                rawUrl = lxRes.url,
+                headers = emptyMap(),
+                quality = lxRes.quality,
+                actualSource = platform,
+                lxSourceId = sid,
+                probedDurationMs = probedDur
+            )
         }
         return null
     }
 
-    private fun playTrackInternal(track: FfiTrack) {
+    private suspend fun tryResolveBuiltInForTrack(
+        track: FfiTrack,
+        quality: String
+    ): ResolvedStreamCandidate? {
+        val info = runCatching { repo.getUrl(track, quality, true) }.getOrNull() ?: return null
+        val playUri = if (track.source == "local") info.url else info.proxyUrl.ifBlank { info.url }
+        if (playUri.isBlank()) return null
+        if (track.source != "local") {
+            val probedDur = FavoriteCacheManager.probeRemoteAudioDurationMs(playUri, info.headers)
+            if (probedDur in 1L until MIN_VALID_AUDIO_DURATION_MS) {
+                repo.cacheInvalidateTrack(track)
+                favCache.markTrackUnrecognized(track.trackKey(), probedDur)
+                refreshFavoriteCacheSnapshot()
+                return null
+            }
+            return ResolvedStreamCandidate(
+                resolvedTrack = track,
+                playUri = playUri,
+                rawUrl = info.url,
+                headers = info.headers,
+                quality = info.quality,
+                actualSource = info.source,
+                lxSourceId = null,
+                probedDurationMs = probedDur
+            )
+        }
+        return ResolvedStreamCandidate(
+            resolvedTrack = track,
+            playUri = playUri,
+            rawUrl = info.url,
+            headers = info.headers,
+            quality = info.quality,
+            actualSource = info.source,
+            lxSourceId = null,
+            probedDurationMs = track.durationMs.toLong()
+        )
+    }
+
+    private suspend fun resolveBestOnlineStream(
+        track: FfiTrack,
+        quality: String,
+        preferredLxSourceId: String? = null
+    ): ResolvedStreamCandidate? {
+        val tKey = track.trackKey()
+        val activeLx = activeReadyLxIds()
+        val orderedLx = if (preferredLxSourceId != null) {
+            listOf(preferredLxSourceId) + activeLx.filterNot { it == preferredLxSourceId }
+        } else {
+            activeLx
+        }
+
+        val nativeShortMeta = track.durationMs in 1UL until MIN_VALID_AUDIO_DURATION_MS.toULong()
+        if (nativeShortMeta) {
+            favCache.markTrackUnrecognized(tKey, track.durationMs.toLong(), "曲目时长不足45秒")
+            refreshFavoriteCacheSnapshot()
+        }
+        val nativeBlocked = nativeShortMeta ||
+            (preferredLxSourceId == null && favCache.isTrackUnrecognized(tKey))
+
+        if (!nativeBlocked) {
+            val directHit = tryResolveLxForTrack(
+                orderedIds = orderedLx,
+                platform = track.source,
+                track = track,
+                quality = quality,
+                allowUnrecognizedLx = preferredLxSourceId != null
+            )
+            if (directHit != null) return directHit
+
+            if (preferredLxSourceId == null) {
+                val builtInHit = tryResolveBuiltInForTrack(track, quality)
+                if (builtInHit != null) return builtInHit
+            }
+            // Native sources failed or all returned < 45s -> mark track unrecognized before trying fallback
+            if (!favCache.isTrackUnrecognized(tKey) && activeLx.any { favCache.isLxSourceUnrecognized(tKey, it) }) {
+                favCache.markTrackUnrecognized(tKey, 0L)
+                refreshFavoriteCacheSnapshot()
+            }
+        }
+
+        // Auto-try other sources, prioritizing candidates with cover and lyrics
+        val rawCands = runCatching { repo.findFallbackCandidates(track) }.getOrDefault(emptyList())
+        val (prioritized, _) = buildPrioritizedCandidateInfos(rawCands)
+        for (item in prioritized) {
+            currentCoroutineContext().ensureActive()
+            val cand = item.track
+            val lxHit = tryResolveLxForTrack(orderedLx, cand.source, cand, quality)
+            if (lxHit != null) return lxHit
+
+            val builtInCand = tryResolveBuiltInForTrack(cand, quality)
+            if (builtInCand != null) return builtInCand
+        }
+        return null
+    }
+
+    private fun handleDetectedShortPlayback(track: FfiTrack, detectedDurationMs: Long) {
+        mediaController?.let { mc ->
+            mc.stop()
+            mc.clearMediaItems()
+        }
+        val key = track.trackKey()
+        val lxId = activePlayLxSourceId
+        viewModelScope.launch {
+            favCache.removeEntry(key)
+            repo.cacheInvalidateTrack(track)
+            if (lxId != null) {
+                favCache.markLxSourceUnrecognized(key, lxId, detectedDurationMs)
+            } else {
+                favCache.markTrackUnrecognized(key, detectedDurationMs)
+            }
+            refreshFavoriteCacheSnapshot()
+
+            if (!activePlayAutoFallbackTried) {
+                showToast("检测到音频不足45秒（${detectedDurationMs / 1000}s），已标记无法识别，正在自动尝试其他音源…")
+                playTrackInternal(track, skipCaches = true, autoFallbackRetry = true)
+            } else {
+                _ui.update { it.copy(isLoadingStream = false) }
+                showToast("该曲目当前可用音源均不足45秒，无法识别")
+            }
+        }
+    }
+
+    private fun playTrackInternal(
+        track: FfiTrack,
+        preferredLxSourceId: String? = null,
+        qualityOverride: String? = null,
+        skipCaches: Boolean = false,
+        autoFallbackRetry: Boolean = false
+    ) {
         val gen = ++playGeneration
         playStreamJob?.cancel()
         playLyricJob?.cancel()
         listenAccumMs = 0L
         lastTickMs = 0L
         listenCounted = false
+        activePlayFromFavCache = false
+        activePlayLxSourceId = null
+        activePlayAutoFallbackTried = autoFallbackRetry
 
         // Stop previous media synchronously so an expiring track cannot emit STATE_ENDED
         // and jump to the next song while the newly selected track is resolving.
@@ -495,6 +763,9 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
                 currentTrack = track,
                 isPlaying = false,
                 isLoadingStream = true,
+                activeLxSourceId = null,
+                activeLxSourceName = null,
+                currentPlayFromFavoriteCache = false,
                 lyrics = emptyList(),
                 activeLyricIndex = null
             )
@@ -514,91 +785,110 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
         playLyricJob = viewModelScope.launch {
             lxSyncJob?.join()
             if (playGeneration != gen) return@launch
-            val lyricData = repo.cacheLookupLyric(track) ?: run {
-                val activeLx = activeReadyLxIds()
-                var lxFound: uniffi.aria_uniffi.FfiLyricData? = null
-                for (sid in activeLx) {
-                    val res = try {
-                        lxEngine.requestLyric(track.source, track, sid)
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } catch (_: Throwable) {
-                        null
-                    }
-                    if (res != null) {
-                        lxFound = res
-                        runCatching { repo.cacheSaveLyric(track, res) }
-                        break
-                    }
-                }
-                lxFound ?: runCatching { repo.getLyric(track) }.getOrNull()
-            }
-            if (playGeneration != gen || lyricData == null) return@launch
-            val parsed = LrcParser.parse(lyricData.lyric, lyricData.tlyric)
-            _ui.update { it.copy(lyrics = parsed) }
+            fetchAndSetLyricsForTrack(track, gen)
         }
 
-        // Resolve stream URL (cache -> LX priority list + probe -> cross-source LX fallback + probe -> built-in)
+        // Resolve stream URL (favorite cache -> regular cache -> LX + 45s probe -> prioritized cover/lyrics fallback)
         playStreamJob = viewModelScope.launch {
             try {
                 lxSyncJob?.join()
                 if (playGeneration != gen) return@launch
                 val settings = _ui.value.settings
-                val quality = settings?.quality ?: "320k"
+                val quality = qualityOverride ?: settings?.quality ?: "320k"
                 var playUri: String? = null
                 var actualQuality = quality
                 var actualSource = track.source
+                var actualLxId: String? = null
+                var fromFavCache = false
+                var effectiveTrack = track
+                var resolvedForFavCache: ResolvedStreamCandidate? = null
 
-                if (track.source != "local") {
-                    repo.cacheLookupAudio(track, quality)?.let { cached ->
-                        playUri = cached.proxyUrl.ifBlank { cached.url }
-                        actualQuality = cached.quality
-                        actualSource = cached.source
+                if (track.source == "local") {
+                    val info = repo.getUrl(track, quality, false)
+                    playUri = info.url
+                    actualQuality = info.quality
+                    actualSource = "local"
+                } else {
+                    if (!skipCaches && preferredLxSourceId == null && qualityOverride == null) {
+                        favCache.lookupPlayableEntry(track.trackKey())?.let { favEntry ->
+                            playUri = favEntry.fileUri
+                            actualQuality = favEntry.quality
+                            actualSource = favEntry.actualSource.ifBlank { track.source }
+                            actualLxId = favEntry.lxSourceId
+                            fromFavCache = true
+                        }
                     }
-                }
 
-                if (playUri == null && track.source != "local") {
-                    val activeLx = activeReadyLxIds()
-                    val directHit = tryResolveLxForTrack(activeLx, track.source, track, quality)
-                    if (directHit != null) {
-                        val (rawUrl, q, _) = directHit
-                        playUri = repo.audioProxyRegister(rawUrl, null, track, q, track.source)
-                        actualQuality = q
-                        actualSource = track.source
-                    } else if (activeLx.isNotEmpty()) {
-                        val cands = runCatching { repo.findFallbackCandidates(track) }.getOrDefault(emptyList())
-                        for (cand in cands) {
-                            if (playGeneration != gen) return@launch
-                            val fbHit = tryResolveLxForTrack(activeLx, cand.source, cand, quality)
-                            if (fbHit != null) {
-                                val (rawUrl, q, _) = fbHit
-                                playUri = repo.audioProxyRegister(rawUrl, null, track, q, cand.source)
-                                actualQuality = q
-                                actualSource = cand.source
-                                break
+                    if (playUri == null && !skipCaches && preferredLxSourceId == null && qualityOverride == null &&
+                        !favCache.isTrackUnrecognized(track.trackKey())
+                    ) {
+                        repo.cacheLookupAudio(track, quality)?.let { cached ->
+                            val localPath = cached.url
+                            val localDur = if (localPath.isNotBlank() && !localPath.startsWith("http")) {
+                                FavoriteCacheManager.probeLocalAudioDurationMs(java.io.File(localPath))
+                            } else 0L
+                            if (localDur in 1L until MIN_VALID_AUDIO_DURATION_MS) {
+                                repo.cacheInvalidateTrack(track)
+                                favCache.markTrackUnrecognized(track.trackKey(), localDur)
+                                refreshFavoriteCacheSnapshot()
+                            } else {
+                                playUri = cached.proxyUrl.ifBlank { cached.url }
+                                actualQuality = cached.quality
+                                actualSource = cached.source
+                            }
+                        }
+                    }
+
+                    if (playUri == null) {
+                        val resolved = resolveBestOnlineStream(track, quality, preferredLxSourceId)
+                            ?: throw IllegalStateException("未找到可用的有效音源（已过滤45秒以下片段）")
+                        if (playGeneration != gen) return@launch
+
+                        effectiveTrack = resolved.resolvedTrack
+                        playUri = resolved.playUri
+                        actualQuality = resolved.quality
+                        actualSource = resolved.actualSource
+                        actualLxId = resolved.lxSourceId
+                        resolvedForFavCache = resolved
+
+                        if (effectiveTrack.trackKey() != track.trackKey()) {
+                            onAutoSwitchedTrack(track, effectiveTrack, gen)
+                        } else if (settings?.cacheEnabled == true &&
+                            effectiveTrack.trackKey() !in _ui.value.favoriteKeys &&
+                            resolved.rawUrl.startsWith("http")
+                        ) {
+                            // Cache non-favorite validated stream into Rust regular cache
+                            runCatching {
+                                repo.audioProxyRegister(
+                                    resolved.rawUrl,
+                                    resolved.headers.ifEmpty { null },
+                                    effectiveTrack,
+                                    actualQuality,
+                                    actualSource
+                                )
                             }
                         }
                     }
                 }
 
-                if (playUri == null) {
-                    val info = repo.getUrl(track, quality, false)
-                    playUri = if (track.source == "local") info.url else info.proxyUrl.ifBlank { info.url }
-                    actualQuality = info.quality
-                    actualSource = info.source
-                }
-
                 if (playGeneration != gen) return@launch
-                val uri = if (track.source == "local") Uri.fromFile(java.io.File(playUri!!)) else Uri.parse(playUri!!)
+                activePlayFromFavCache = fromFavCache
+                activePlayLxSourceId = actualLxId
+
+                val uri = if (effectiveTrack.source == "local") {
+                    Uri.fromFile(java.io.File(playUri!!))
+                } else {
+                    Uri.parse(playUri!!)
+                }
                 val metadata = MediaMetadata.Builder()
-                    .setTitle(track.name)
-                    .setArtist(track.artist)
-                    .setAlbumTitle(track.album)
-                    .setArtworkUri(track.coverUrl?.let { Uri.parse(it) })
+                    .setTitle(effectiveTrack.name)
+                    .setArtist(effectiveTrack.artist)
+                    .setAlbumTitle(effectiveTrack.album)
+                    .setArtworkUri(effectiveTrack.coverUrl?.let { Uri.parse(it) })
                     .build()
                 val mediaItem = MediaItem.Builder()
                     .setUri(uri)
-                    .setMediaId(track.trackKey())
+                    .setMediaId(effectiveTrack.trackKey())
                     .setMediaMetadata(metadata)
                     .build()
 
@@ -607,12 +897,34 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
                 mc?.prepare()
                 mc?.play()
 
+                val lxName = when {
+                    effectiveTrack.source == "local" -> "本地文件"
+                    actualLxId != null -> _ui.value.lxSources.firstOrNull { it.id == actualLxId }?.name ?: "自定义音源"
+                    else -> "内置引擎"
+                }
+
                 _ui.update {
                     it.copy(
+                        currentTrack = effectiveTrack,
                         isLoadingStream = false,
                         activeQuality = actualQuality.uppercase(),
-                        activeSourceLabel = sourceLabel(actualSource)
+                        activeSourceLabel = sourceLabel(actualSource),
+                        activeLxSourceId = actualLxId,
+                        activeLxSourceName = lxName,
+                        currentPlayFromFavoriteCache = fromFavCache
                     )
+                }
+
+                // If playing a favorite track online, immediately pre-cache it as a validated music file
+                if (!fromFavCache &&
+                    resolvedForFavCache != null &&
+                    effectiveTrack.source != "local" &&
+                    effectiveTrack.trackKey() in _ui.value.favoriteKeys &&
+                    favCache.isAutoCacheEnabled()
+                ) {
+                    viewModelScope.launch {
+                        cacheFavoriteFromResolved(effectiveTrack, quality, resolvedForFavCache)
+                    }
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -621,6 +933,370 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
                 _ui.update { it.copy(isLoadingStream = false) }
                 showToast("无法播放《${track.name}》：${e.message}")
             }
+        }
+    }
+
+    private suspend fun fetchAndSetLyricsForTrack(track: FfiTrack, gen: Long) {
+        val lyricData = repo.cacheLookupLyric(track) ?: run {
+            val activeLx = activeReadyLxIds()
+            var lxFound: uniffi.aria_uniffi.FfiLyricData? = null
+            for (sid in activeLx) {
+                val res = try {
+                    lxEngine.requestLyric(track.source, track, sid)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    null
+                }
+                if (res != null && res.lyric.isNotBlank()) {
+                    lxFound = res
+                    runCatching { repo.cacheSaveLyric(track, res) }
+                    break
+                }
+            }
+            lxFound ?: runCatching { repo.getLyric(track) }.getOrNull()
+        }
+        if (playGeneration != gen || lyricData == null) return
+        val parsed = LrcParser.parse(lyricData.lyric, lyricData.tlyric)
+        _ui.update { it.copy(lyrics = parsed) }
+    }
+
+    private suspend fun onAutoSwitchedTrack(oldTrack: FfiTrack, newTrack: FfiTrack, gen: Long) {
+        val oldKey = oldTrack.trackKey()
+        val wasUnrecognized = favCache.isTrackUnrecognized(oldKey)
+        if (wasUnrecognized) {
+            favCache.removeEntry(oldKey)
+            runCatching { repo.cacheInvalidateTrack(oldTrack) }
+            val inLib = _ui.value.favoriteKeys.contains(oldKey) ||
+                _ui.value.playlists.any { pl -> pl.tracks.any { it.trackKey() == oldKey } }
+            if (inLib) {
+                val lib = runCatching { repo.replaceTrack(oldTrack.id, oldTrack.source, newTrack) }.getOrNull()
+                if (lib != null) {
+                    _ui.update {
+                        it.copy(
+                            favorites = lib.favorites,
+                            favoriteKeys = lib.favorites.mapTo(HashSet(lib.favorites.size)) { t -> t.trackKey() },
+                            playlists = lib.playlists
+                        )
+                    }
+                }
+            }
+            showToast("原音源无法识别(<45s)，已自动切换至 ${sourceLabel(newTrack.source)}")
+        } else {
+            showToast("已自动匹配可用音源：${sourceLabel(newTrack.source)}")
+        }
+        // Update queue slot in-place so back/next stays consistent
+        _ui.update { cur ->
+            val updatedQueue = cur.queue.mapIndexed { idx, t ->
+                if (idx == cur.queueIndex || t.trackKey() == oldKey) newTrack else t
+            }
+            cur.copy(queue = updatedQueue, currentTrack = newTrack)
+        }
+        _progress.value = PlaybackProgress(0L, newTrack.durationMs.toLong())
+        playLyricJob?.cancel()
+        playLyricJob = viewModelScope.launch {
+            fetchAndSetLyricsForTrack(newTrack, gen)
+        }
+        refreshFavoriteCacheSnapshot()
+    }
+
+    // ---- Favorite Pre-Cache & Cleanup ----
+
+    private fun refreshFavoriteCacheSnapshot(
+        isSyncing: Boolean = _ui.value.favoriteCache.isSyncing,
+        syncingTrackName: String? = _ui.value.favoriteCache.syncingTrackName,
+        syncingDone: Int = _ui.value.favoriteCache.syncingDone,
+        syncingTotal: Int = _ui.value.favoriteCache.syncingTotal
+    ) {
+        val snap = favCache.snapshot(
+            isSyncing = isSyncing,
+            syncingTrackName = syncingTrackName,
+            syncingDone = syncingDone,
+            syncingTotal = syncingTotal
+        )
+        _ui.update { it.copy(favoriteCache = snap) }
+    }
+
+    fun setAutoCacheFavorites(enabled: Boolean) {
+        favCache.setAutoCacheEnabled(enabled)
+        refreshFavoriteCacheSnapshot()
+        if (enabled) {
+            launchFavoriteCacheSync()
+            showToast("已开启收藏歌曲自动提前缓存")
+        } else {
+            favCacheSyncJob?.cancel()
+            refreshFavoriteCacheSnapshot(isSyncing = false, syncingTrackName = null, syncingDone = 0, syncingTotal = 0)
+            showToast("已暂停收藏歌曲自动提前缓存")
+        }
+    }
+
+    fun setFavoriteCacheTreeUri(uri: Uri?) {
+        viewModelScope.launch {
+            showToast("正在更新缓存路径…")
+            favCache.setCustomDirectoryTreeUri(uri)
+            refreshFavoriteCacheSnapshot()
+            showToast("收藏缓存路径已更新：${favCache.getDisplayPath()}")
+            if (favCache.isAutoCacheEnabled()) {
+                launchFavoriteCacheSync()
+            }
+        }
+    }
+
+    fun syncFavoritesCacheNow() {
+        if (!favCache.isAutoCacheEnabled()) {
+            favCache.setAutoCacheEnabled(true)
+        }
+        launchFavoriteCacheSync(forceShowNotice = true)
+    }
+
+    fun clearFavoriteCache() {
+        favCacheSyncJob?.cancel()
+        viewModelScope.launch {
+            val count = favCache.clearAll()
+            refreshFavoriteCacheSnapshot(isSyncing = false, syncingTrackName = null, syncingDone = 0, syncingTotal = 0)
+            showToast("已清空 $count 首收藏缓存音乐文件")
+        }
+    }
+
+    fun clearUnrecognizedMarks() {
+        favCache.clearAllUnrecognized()
+        refreshFavoriteCacheSnapshot()
+        showToast("已清除无法识别标记")
+        if (favCache.isAutoCacheEnabled()) {
+            launchFavoriteCacheSync()
+        }
+    }
+
+    private fun launchFavoriteCacheSync(forceShowNotice: Boolean = false) {
+        favCacheSyncJob?.cancel()
+        favCacheSyncJob = viewModelScope.launch {
+            lxSyncJob?.join()
+            val favKeys = _ui.value.favoriteKeys
+            favCache.pruneNotInFavorites(favKeys)
+            refreshFavoriteCacheSnapshot()
+
+            if (!favCache.isAutoCacheEnabled()) return@launch
+            val pending = _ui.value.favorites.filter {
+                it.source != "local" &&
+                    !favCache.hasValidCache(it.trackKey()) &&
+                    !favCache.isTrackUnrecognized(it.trackKey())
+            }
+            if (pending.isEmpty()) {
+                if (forceShowNotice) {
+                    showToast("收藏歌曲已全部完成缓存")
+                }
+                return@launch
+            }
+            if (forceShowNotice) {
+                showToast("开始提前缓存 ${pending.size} 首收藏歌曲…")
+            }
+
+            val total = pending.size
+            var done = 0
+            for (track in pending) {
+                currentCoroutineContext().ensureActive()
+                if (!favCache.isAutoCacheEnabled()) break
+                val tKey = track.trackKey()
+                if (tKey !in _ui.value.favoriteKeys || favCache.hasValidCache(tKey)) {
+                    done++
+                    continue
+                }
+                refreshFavoriteCacheSnapshot(
+                    isSyncing = true,
+                    syncingTrackName = track.name,
+                    syncingDone = done,
+                    syncingTotal = total
+                )
+                runCatching { cacheSingleFavoriteTrack(track) }
+                done++
+                refreshFavoriteCacheSnapshot(
+                    isSyncing = true,
+                    syncingTrackName = track.name,
+                    syncingDone = done,
+                    syncingTotal = total
+                )
+            }
+            refreshFavoriteCacheSnapshot(
+                isSyncing = false,
+                syncingTrackName = null,
+                syncingDone = 0,
+                syncingTotal = 0
+            )
+            if (forceShowNotice) {
+                showToast("收藏缓存同步完成")
+            }
+        }
+    }
+
+    private suspend fun cacheFavoriteFromResolved(
+        track: FfiTrack,
+        quality: String,
+        resolved: ResolvedStreamCandidate
+    ) {
+        val tKey = track.trackKey()
+        if (tKey !in _ui.value.favoriteKeys || favCache.hasValidCache(tKey)) return
+        val gen = favCache.currentTrackGeneration(tKey)
+        val downloadUrl = resolved.playUri.ifBlank { resolved.rawUrl }
+        if (!downloadUrl.startsWith("http://") && !downloadUrl.startsWith("https://")) return
+
+        when (val outcome = favCache.downloadAndValidateToTemp(downloadUrl, resolved.headers, resolved.quality)) {
+            is DownloadAudioOutcome.Success -> {
+                favCache.commitTempAudioFile(
+                    tempFile = outcome.tempFile,
+                    track = track,
+                    ext = outcome.ext,
+                    quality = resolved.quality,
+                    actualSource = resolved.actualSource,
+                    lxSourceId = resolved.lxSourceId,
+                    durationMs = outcome.durationMs,
+                    expectedGen = gen,
+                    stillFavoritedCheck = { tKey in _ui.value.favoriteKeys }
+                )
+                refreshFavoriteCacheSnapshot()
+            }
+            is DownloadAudioOutcome.ShortAudio -> {
+                if (resolved.lxSourceId != null) {
+                    favCache.markLxSourceUnrecognized(tKey, resolved.lxSourceId, outcome.durationMs)
+                } else {
+                    favCache.markTrackUnrecognized(tKey, outcome.durationMs)
+                }
+                refreshFavoriteCacheSnapshot()
+            }
+            is DownloadAudioOutcome.Failed -> Unit
+        }
+    }
+
+    private suspend fun cacheSingleFavoriteTrack(track: FfiTrack) {
+        val origKey = track.trackKey()
+        if (origKey !in _ui.value.favoriteKeys || favCache.hasValidCache(origKey)) return
+        val quality = _ui.value.settings?.quality ?: "320k"
+        val activeLx = activeReadyLxIds()
+
+        // 1. Try native platform first unless already marked <45s unrecognized
+        val shortMeta = track.durationMs in 1UL until MIN_VALID_AUDIO_DURATION_MS.toULong()
+        if (shortMeta) {
+            favCache.markTrackUnrecognized(origKey, track.durationMs.toLong(), "曲目时长不足45秒")
+        }
+        if (!shortMeta && !favCache.isTrackUnrecognized(origKey)) {
+            if (tryDownloadAndCommitFavorite(track, track, quality, activeLx)) {
+                return
+            }
+        }
+
+        // 2. Native failed or <45s -> auto-try other sources with cover & lyrics priority
+        val rawCands = runCatching { repo.findFallbackCandidates(track) }.getOrDefault(emptyList())
+        val (prioritized, _) = buildPrioritizedCandidateInfos(rawCands)
+        for (item in prioritized) {
+            currentCoroutineContext().ensureActive()
+            if (origKey !in _ui.value.favoriteKeys) return
+            val cand = item.track
+            if (tryDownloadAndCommitFavorite(track, cand, quality, activeLx)) {
+                // If original was marked unrecognized (<45s), upgrade the favorite to the valid candidate
+                if (favCache.isTrackUnrecognized(origKey) && cand.trackKey() != origKey) {
+                    val lib = runCatching { repo.replaceTrack(track.id, track.source, cand) }.getOrNull()
+                    if (lib != null) {
+                        favCache.removeEntry(origKey)
+                        runCatching { repo.cacheInvalidateTrack(track) }
+                        _ui.update {
+                            it.copy(
+                                favorites = lib.favorites,
+                                favoriteKeys = lib.favorites.mapTo(HashSet(lib.favorites.size)) { t -> t.trackKey() },
+                                playlists = lib.playlists
+                            )
+                        }
+                    } else {
+                        favCache.removeEntry(cand.trackKey())
+                    }
+                }
+                return
+            }
+        }
+    }
+
+    private suspend fun tryDownloadAndCommitFavorite(
+        storageTrack: FfiTrack,
+        resolveTrack: FfiTrack,
+        quality: String,
+        activeLx: List<String>
+    ): Boolean {
+        val storageKey = storageTrack.trackKey()
+        val resolveKey = resolveTrack.trackKey()
+
+        for (sid in activeLx) {
+            currentCoroutineContext().ensureActive()
+            if (storageKey !in _ui.value.favoriteKeys) return false
+            if (favCache.isLxSourceUnrecognized(resolveKey, sid)) continue
+            val initRes = _ui.value.lxInitResults[sid] ?: continue
+            if (!initRes.ok || !initRes.platforms.contains(resolveTrack.source)) continue
+
+            val lxRes = try {
+                lxEngine.requestMusicUrl(resolveTrack.source, resolveTrack, quality, sid)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            } ?: continue
+            val probeOk = runCatching { repo.audioProbeUrl(lxRes.url).ok }.getOrDefault(false)
+            if (!probeOk) continue
+            val proxyUrl = repo.audioProxyRegister(lxRes.url, null, null, lxRes.quality, resolveTrack.source)
+
+            when (val outcome = favCache.downloadAndValidateToTemp(proxyUrl, emptyMap(), lxRes.quality)) {
+                is DownloadAudioOutcome.Success -> {
+                    val targetTrack = if (favCache.isTrackUnrecognized(storageKey)) resolveTrack else storageTrack
+                    val targetKey = targetTrack.trackKey()
+                    val targetGen = favCache.currentTrackGeneration(targetKey)
+                    val committed = favCache.commitTempAudioFile(
+                        tempFile = outcome.tempFile,
+                        track = targetTrack,
+                        ext = outcome.ext,
+                        quality = lxRes.quality,
+                        actualSource = resolveTrack.source,
+                        lxSourceId = sid,
+                        durationMs = outcome.durationMs,
+                        expectedGen = targetGen,
+                        stillFavoritedCheck = {
+                            storageKey in _ui.value.favoriteKeys || targetKey in _ui.value.favoriteKeys
+                        }
+                    )
+                    if (committed != null) return true
+                }
+                is DownloadAudioOutcome.ShortAudio -> {
+                    favCache.markLxSourceUnrecognized(resolveKey, sid, outcome.durationMs)
+                }
+                is DownloadAudioOutcome.Failed -> Unit
+            }
+        }
+
+        // Try built-in resolver if LX didn't succeed
+        val info = runCatching { repo.getUrl(resolveTrack, quality, true) }.getOrNull() ?: return false
+        val dlUrl = info.proxyUrl.ifBlank { info.url }
+        if (!dlUrl.startsWith("http://") && !dlUrl.startsWith("https://")) return false
+
+        return when (val outcome = favCache.downloadAndValidateToTemp(dlUrl, info.headers, info.quality)) {
+            is DownloadAudioOutcome.Success -> {
+                val targetTrack = if (favCache.isTrackUnrecognized(storageKey)) resolveTrack else storageTrack
+                val targetKey = targetTrack.trackKey()
+                val targetGen = favCache.currentTrackGeneration(targetKey)
+                val committed = favCache.commitTempAudioFile(
+                    tempFile = outcome.tempFile,
+                    track = targetTrack,
+                    ext = outcome.ext,
+                    quality = info.quality,
+                    actualSource = info.source,
+                    lxSourceId = null,
+                    durationMs = outcome.durationMs,
+                    expectedGen = targetGen,
+                    stillFavoritedCheck = {
+                        storageKey in _ui.value.favoriteKeys || targetKey in _ui.value.favoriteKeys
+                    }
+                )
+                committed != null
+            }
+            is DownloadAudioOutcome.ShortAudio -> {
+                favCache.markTrackUnrecognized(resolveKey, outcome.durationMs)
+                false
+            }
+            is DownloadAudioOutcome.Failed -> false
         }
     }
 
@@ -633,6 +1309,11 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
         val key = track.trackKey()
         viewModelScope.launch {
             val added = repo.toggleFavorite(track)
+            var removedCache = false
+            if (!added) {
+                removedCache = favCache.removeEntry(key)
+                runCatching { repo.cacheInvalidateTrack(track) }
+            }
             _ui.update { cur ->
                 val nextFavs = if (added) {
                     listOf(track) + cur.favorites.filterNot { it.trackKey() == key }
@@ -644,7 +1325,15 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
                     favoriteKeys = nextFavs.mapTo(HashSet(nextFavs.size)) { it.trackKey() }
                 )
             }
-            showToast(if (added) "已添加到我喜欢的音乐" else "已取消喜欢")
+            refreshFavoriteCacheSnapshot()
+            if (added) {
+                showToast("已添加到我喜欢的音乐")
+                if (favCache.isAutoCacheEnabled()) {
+                    launchFavoriteCacheSync()
+                }
+            } else {
+                showToast(if (removedCache) "已取消喜欢并自动清理缓存文件" else "已取消喜欢")
+            }
         }
     }
 
@@ -704,29 +1393,164 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ---- Fallback Picker ----
+    // ---- NowPlaying Source Adjustment & Fallback Picker ----
+
+    fun openTrackSourceSheet() {
+        val track = _ui.value.currentTrack ?: return
+        val defaultQuery = if (track.artist.isBlank()) track.name else "${track.name} ${track.artist}"
+        _ui.update {
+            it.copy(
+                showTrackSourceSheet = true,
+                sourceSheetCandidates = emptyList(),
+                loadingSourceCandidates = true,
+                sourceSheetSearchQuery = defaultQuery,
+                filteredUnrecognizedCandidatesCount = 0
+            )
+        }
+        sourceSheetJob?.cancel()
+        sourceSheetJob = viewModelScope.launch {
+            val raw = runCatching { repo.findFallbackCandidates(track) }.getOrDefault(emptyList())
+            val (prioritized, filtered) = buildPrioritizedCandidateInfos(raw)
+            _ui.update {
+                it.copy(
+                    sourceSheetCandidates = prioritized,
+                    loadingSourceCandidates = false,
+                    filteredUnrecognizedCandidatesCount = filtered
+                )
+            }
+        }
+    }
+
+    fun closeTrackSourceSheet() {
+        sourceSheetJob?.cancel()
+        _ui.update { it.copy(showTrackSourceSheet = false) }
+    }
+
+    fun updateSourceSheetSearchQuery(q: String) {
+        _ui.update { it.copy(sourceSheetSearchQuery = q) }
+    }
+
+    fun searchTrackSourceCandidates() {
+        val q = _ui.value.sourceSheetSearchQuery.trim()
+        if (q.isEmpty()) return
+        _ui.update {
+            it.copy(
+                loadingSourceCandidates = true,
+                sourceSheetCandidates = emptyList(),
+                filteredUnrecognizedCandidatesCount = 0
+            )
+        }
+        sourceSheetJob?.cancel()
+        sourceSheetJob = viewModelScope.launch {
+            val res = runCatching { repo.search("all", q, 1, 20) }.getOrNull()
+            val (prioritized, filtered) = buildPrioritizedCandidateInfos(res?.tracks.orEmpty())
+            _ui.update {
+                it.copy(
+                    sourceSheetCandidates = prioritized,
+                    loadingSourceCandidates = false,
+                    filteredUnrecognizedCandidatesCount = filtered
+                )
+            }
+        }
+    }
+
+    fun switchCurrentTrackLxSource(lxSourceId: String?) {
+        val track = _ui.value.currentTrack ?: return
+        val key = track.trackKey()
+        viewModelScope.launch {
+            favCache.removeEntry(key)
+            favCache.clearUnrecognizedForTrack(key)
+            runCatching { repo.cacheInvalidateTrack(track) }
+            refreshFavoriteCacheSnapshot()
+            _ui.update { it.copy(showTrackSourceSheet = false) }
+            val label = if (lxSourceId == null) {
+                "自动选择音源"
+            } else {
+                _ui.value.lxSources.firstOrNull { it.id == lxSourceId }?.name ?: "自定义音源"
+            }
+            showToast("正在切换音源：$label")
+            playTrackInternal(track, preferredLxSourceId = lxSourceId, skipCaches = true)
+        }
+    }
+
+    fun switchCurrentTrackQuality(quality: String) {
+        val cur = _ui.value.settings ?: return
+        saveSettings(cur.copy(quality = quality))
+        val track = _ui.value.currentTrack ?: return
+        val key = track.trackKey()
+        viewModelScope.launch {
+            favCache.removeEntry(key)
+            runCatching { repo.cacheInvalidateTrack(track) }
+            refreshFavoriteCacheSnapshot()
+            _ui.update { it.copy(showTrackSourceSheet = false) }
+            showToast("正在切换音质：${quality.uppercase()}")
+            playTrackInternal(track, qualityOverride = quality, skipCaches = true)
+        }
+    }
+
+    fun applySourceSwitchTrack(old: FfiTrack, replacement: FfiTrack) {
+        val oldKey = old.trackKey()
+        val newKey = replacement.trackKey()
+        viewModelScope.launch {
+            // Auto-delete cached music files when switching sources
+            favCache.removeEntry(oldKey)
+            favCache.removeEntry(newKey)
+            favCache.clearUnrecognizedForTrack(newKey)
+            runCatching { repo.cacheInvalidateTrack(old) }
+            runCatching { repo.cacheInvalidateTrack(replacement) }
+
+            val inLibrary = _ui.value.favoriteKeys.contains(oldKey) ||
+                _ui.value.playlists.any { pl -> pl.tracks.any { it.trackKey() == oldKey } }
+            if (inLibrary) {
+                val lib = repo.replaceTrack(old.id, old.source, replacement)
+                _ui.update {
+                    it.copy(
+                        favorites = lib.favorites,
+                        favoriteKeys = lib.favorites.mapTo(HashSet(lib.favorites.size)) { t -> t.trackKey() },
+                        playlists = lib.playlists
+                    )
+                }
+            }
+
+            _ui.update { cur ->
+                val updatedQueue = cur.queue.toMutableList()
+                val curIdx = cur.queueIndex
+                var replaced = false
+                for (i in updatedQueue.indices) {
+                    if (i == curIdx || updatedQueue[i].trackKey() == oldKey) {
+                        updatedQueue[i] = replacement
+                        replaced = true
+                    }
+                }
+                val nextIdx = if (replaced) curIdx ?: updatedQueue.indexOfFirst { it.trackKey() == newKey }.takeIf { it >= 0 } else {
+                    updatedQueue.add(0, replacement)
+                    0
+                }
+                cur.copy(
+                    queue = updatedQueue,
+                    queueIndex = nextIdx,
+                    showTrackSourceSheet = false,
+                    fallbackPickerTrack = null
+                )
+            }
+
+            refreshFavoriteCacheSnapshot()
+            playTrackInternal(replacement, skipCaches = true)
+            showToast("已切换至 ${sourceLabel(replacement.source)}：${replacement.name}")
+        }
+    }
 
     fun openFallbackPicker(track: FfiTrack) {
         _ui.update { it.copy(fallbackPickerTrack = track, fallbackCandidates = emptyList(), loadingFallback = true) }
         viewModelScope.launch {
-            val cands = runCatching { repo.findFallbackCandidates(track) }.getOrDefault(emptyList())
-            _ui.update { it.copy(fallbackCandidates = cands, loadingFallback = false) }
+            val raw = runCatching { repo.findFallbackCandidates(track) }.getOrDefault(emptyList())
+            val (prioritized, _) = buildPrioritizedCandidateInfos(raw)
+            _ui.update { it.copy(fallbackCandidates = prioritized.map { c -> c.track }, loadingFallback = false) }
         }
     }
 
     fun applyFallbackTrack(old: FfiTrack, replacement: FfiTrack) {
-        viewModelScope.launch {
-            val lib = repo.replaceTrack(old.id, old.source, replacement)
-            _ui.update {
-                it.copy(
-                    favorites = lib.favorites,
-                    favoriteKeys = lib.favorites.mapTo(HashSet(lib.favorites.size)) { t -> t.trackKey() },
-                    playlists = lib.playlists,
-                    fallbackPickerTrack = null
-                )
-            }
-            playSingle(replacement)
-        }
+        applySourceSwitchTrack(old, replacement)
     }
 
     // ---- LX Sources (Primary + Priority Reorder + Multi-Source Probe) ----
@@ -739,10 +1563,13 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
     private fun activeReadyLxIds(): List<String> =
         activeLxIdsInOrder().filter { _ui.value.lxInitResults[it]?.ok == true }
 
-    private fun launchLxSync(settings: FfiAppSettings) {
+    private fun launchLxSync(settings: FfiAppSettings, triggerFavCache: Boolean = false) {
         lxSyncJob?.cancel()
         lxSyncJob = viewModelScope.launch {
             syncActiveLxSources(settings)
+            if (triggerFavCache && favCache.isAutoCacheEnabled()) {
+                launchFavoriteCacheSync()
+            }
         }
     }
 
@@ -793,32 +1620,52 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
         repo.setActiveLxSources(current)
         val lib = repo.loadLibrary()
         val list = repo.listLxSources()
+        favCache.clearUnrecognizedForLxSource(meta.id)
+        refreshFavoriteCacheSnapshot()
         _ui.update { it.copy(lxSources = list, settings = lib.settings) }
         syncActiveLxSources(lib.settings)
+        if (favCache.isAutoCacheEnabled()) {
+            launchFavoriteCacheSync()
+        }
         showToast("已导入音源：${meta.name}")
     }
 
     fun toggleLxSource(id: String) {
         val currentSet = activeLxIdsInOrder().toMutableSet()
+        val disabling = currentSet.contains(id)
         if (!currentSet.remove(id)) currentSet.add(id)
         val aligned = _ui.value.lxSources.map { it.id }.filter { currentSet.contains(it) }
         viewModelScope.launch {
+            if (disabling) {
+                favCache.removeByLxSourceId(id)
+            } else {
+                favCache.clearUnrecognizedForLxSource(id)
+            }
+            refreshFavoriteCacheSnapshot()
             repo.setActiveLxSources(aligned)
             val lib = repo.loadLibrary()
             val list = repo.listLxSources()
             _ui.update { it.copy(lxSources = list, settings = lib.settings) }
-            launchLxSync(lib.settings)
+            launchLxSync(lib.settings, triggerFavCache = true)
         }
     }
 
     fun setPrimaryLxSource(id: String) {
         viewModelScope.launch {
+            // Switching primary LX source invalidates cached files from previous LX sources
+            val activeOld = _ui.value.lxSources.map { it.id }.filter { it != id }
+            for (oldId in activeOld) {
+                favCache.removeByLxSourceId(oldId)
+            }
+            favCache.clearUnrecognizedForLxSource(id)
+            refreshFavoriteCacheSnapshot()
+
             val newList = repo.setPrimaryLxSource(id)
             val lib = repo.loadLibrary()
             _ui.update { it.copy(lxSources = newList, settings = lib.settings) }
-            launchLxSync(lib.settings)
+            launchLxSync(lib.settings, triggerFavCache = true)
             val name = newList.firstOrNull { it.id == id }?.name ?: "自定义音源"
-            showToast("已设为主音源：$name")
+            showToast("已设为主音源：$name（已清理旧音源缓存）")
         }
     }
 
@@ -840,6 +1687,10 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deactivateAllLxSources() {
         viewModelScope.launch {
+            for (src in _ui.value.lxSources) {
+                favCache.removeByLxSourceId(src.id)
+            }
+            refreshFavoriteCacheSnapshot()
             repo.setActiveLxSources(emptyList())
             val lib = repo.loadLibrary()
             val list = repo.listLxSources()
@@ -851,6 +1702,8 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeLxSource(id: String) {
         viewModelScope.launch {
+            favCache.removeByLxSourceId(id)
+            refreshFavoriteCacheSnapshot()
             repo.removeLxSource(id)
             lxEngine.unloadSource(id)
             val lib = repo.loadLibrary()
@@ -1060,7 +1913,9 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         applyEqualizerBands(lib.settings.eqBands)
-        launchLxSync(lib.settings)
+        favCache.pruneNotInFavorites(favKeys)
+        refreshFavoriteCacheSnapshot()
+        launchLxSync(lib.settings, triggerFavCache = true)
         refreshCacheStats()
     }
 

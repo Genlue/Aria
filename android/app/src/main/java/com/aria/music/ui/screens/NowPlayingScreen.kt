@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -67,6 +69,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,6 +83,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -157,6 +161,34 @@ private fun fastBlurBitmap(src: Bitmap, radius: Int = 10): Bitmap {
     return out
 }
 
+private fun Modifier.detectSwipeDown(
+    thresholdPx: Float,
+    onSwipeDown: () -> Unit
+): Modifier = pointerInput(thresholdPx) {
+    var totalDragY = 0f
+    var triggered = false
+    detectVerticalDragGestures(
+        onDragStart = {
+            totalDragY = 0f
+            triggered = false
+        },
+        onDragEnd = {
+            totalDragY = 0f
+            triggered = false
+        },
+        onDragCancel = {
+            totalDragY = 0f
+            triggered = false
+        }
+    ) { _, dragAmount ->
+        totalDragY += dragAmount
+        if (!triggered && totalDragY >= thresholdPx) {
+            triggered = true
+            onSwipeDown()
+        }
+    }
+}
+
 @Composable
 fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
     val track = state.currentTrack ?: return
@@ -169,6 +201,8 @@ fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
 
     var blurredCover by remember { mutableStateOf<Bitmap?>(null) }
     var showLyricStyleSheet by remember { mutableStateOf(false) }
+    val currentOnCollapse by rememberUpdatedState { vm.setNowPlayingExpanded(false) }
+    val swipeCollapseThresholdPx = with(LocalDensity.current) { 36.dp.toPx() }
 
     LaunchedEffect(track.coverUrl) {
         val url = track.coverUrl
@@ -247,6 +281,7 @@ fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .detectSwipeDown(swipeCollapseThresholdPx) { currentOnCollapse() }
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -289,14 +324,40 @@ fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
                             }
                         }
                     }
-                    val meta = listOfNotNull(state.activeSourceLabel, state.activeQuality).joinToString(" · ")
+                    val metaParts = buildList {
+                        state.activeSourceLabel?.let { add(it) }
+                        state.activeQuality?.let { add(it) }
+                        state.activeLxSourceName?.takeIf { it.isNotBlank() }?.let { add(it) }
+                        if (state.currentPlayFromFavoriteCache) add("已缓存")
+                    }
+                    val meta = metaParts.joinToString(" · ")
                     if (meta.isNotBlank()) {
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = meta,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.62f)
-                        )
+                        Spacer(Modifier.height(4.dp))
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color.White.copy(alpha = 0.12f),
+                            modifier = Modifier.clickable { vm.openTrackSourceSheet() }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = meta,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.84f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.SwapHoriz,
+                                    contentDescription = "调整音源",
+                                    tint = Color.White.copy(alpha = 0.78f),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -338,6 +399,7 @@ fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
+                            .detectSwipeDown(swipeCollapseThresholdPx) { currentOnCollapse() }
                             .padding(horizontal = 28.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
@@ -575,14 +637,18 @@ fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center
+                    horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
+                    TextButton(onClick = { vm.openTrackSourceSheet() }) {
+                        Icon(Icons.Rounded.SwapHoriz, null, tint = Color.White.copy(alpha = 0.88f))
+                        Spacer(Modifier.size(4.dp))
+                        Text("音源调整", color = Color.White.copy(alpha = 0.88f))
+                    }
                     TextButton(onClick = { vm.setShowEqSheet(true) }) {
                         Icon(Icons.Rounded.Equalizer, null, tint = Color.White.copy(alpha = 0.85f))
                         Spacer(Modifier.size(4.dp))
                         Text("均衡器", color = Color.White.copy(alpha = 0.85f))
                     }
-                    Spacer(Modifier.width(12.dp))
                     TextButton(onClick = { showLyricStyleSheet = true }) {
                         Text("Aa  歌词样式", color = Color.White.copy(alpha = 0.85f))
                     }

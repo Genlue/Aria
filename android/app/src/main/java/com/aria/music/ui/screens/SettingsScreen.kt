@@ -81,6 +81,12 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
         }
     }
 
+    val cacheDirPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        if (uri != null) {
+            vm.setFavoriteCacheTreeUri(uri)
+        }
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -226,21 +232,105 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
         }
 
         item {
+            val fc = state.favoriteCache
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("存储与缓存", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("收藏歌曲提前缓存", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("自动提前缓存已收藏/喜欢歌曲")
+                            Text(
+                                "以真实音乐文件保存；切换音源、取消收藏或不足45秒将自动清除",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = fc.enabled,
+                            onCheckedChange = { vm.setAutoCacheFavorites(it) }
+                        )
+                    }
+                    Text(
+                        text = "缓存路径：${fc.displayPath}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { cacheDirPickerLauncher.launch(null) }) {
+                            Text("选择路径")
+                        }
+                        if (fc.customTreeUri != null) {
+                            TextButton(onClick = { vm.setFavoriteCacheTreeUri(null) }) {
+                                Text("恢复默认路径")
+                            }
+                        }
+                    }
+                    Text(
+                        text = "已缓存：${fc.cachedCount} / ${state.favorites.count { it.source != "local" }} 首 (${formatBytes(fc.totalBytes)})",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (fc.isSyncing && fc.syncingTotal > 0) {
+                        val frac = (fc.syncingDone.toFloat() / fc.syncingTotal.toFloat()).coerceIn(0f, 1f)
+                        LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
+                        Text(
+                            text = "正在缓存 (${fc.syncingDone}/${fc.syncingTotal})：${fc.syncingTrackName.orEmpty()}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { vm.syncFavoritesCacheNow() },
+                            enabled = !fc.isSyncing
+                        ) {
+                            Text(if (fc.isSyncing) "缓存中…" else "立即同步缓存")
+                        }
+                        OutlinedButton(onClick = { vm.clearFavoriteCache() }) {
+                            Text("清空喜欢缓存")
+                        }
+                    }
+                    if (fc.unrecognizedKeys.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "已过滤无法识别(<45s)曲目：${fc.unrecognizedKeys.size} 首",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            TextButton(onClick = { vm.clearUnrecognizedMarks() }) {
+                                Text("清除标记")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("存储与普通缓存", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     val cs = state.cacheStats
                     Text(
-                        "音频缓存：${cs?.audioCount ?: 0} 首 (${formatBytes((cs?.audioBytes ?: 0UL).toLong())})",
+                        "在线试听缓存：${cs?.audioCount ?: 0} 首 (${formatBytes((cs?.audioBytes ?: 0UL).toLong())})",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Text(
-                        "曲库离线缓存：${cs?.libraryDownloadCount ?: 0} 首 (${formatBytes((cs?.libraryDownloadBytes ?: 0UL).toLong())})",
+                        "歌词缓存：${cs?.lyricCount ?: 0} 首 (${formatBytes((cs?.lyricBytes ?: 0UL).toLong())})",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { vm.clearCache("all") }) { Text("清空普通缓存") }
-                        OutlinedButton(onClick = { vm.clearCache("library_downloads") }) { Text("清空曲库缓存") }
+                        if ((cs?.libraryDownloadCount ?: 0UL) > 0UL) {
+                            OutlinedButton(onClick = { vm.clearCache("library_downloads") }) { Text("清理旧版曲库缓存") }
+                        }
                     }
                 }
             }

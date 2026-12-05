@@ -22,6 +22,7 @@ struct NowPlayingView: View {
     @State private var isScrubbing = false
     @State private var scrubMs: Double = 0
     @State private var showRemainingTime = true
+    @State private var dismissDragY: CGFloat = 0
 
     // Capsule toolbar & stage toggles (parity with Windows version)
     @State private var showLyrics = true
@@ -90,6 +91,7 @@ struct NowPlayingView: View {
                 } label: {
                     Image(systemName: "chevron.down")
                 }
+                .keyboardShortcut(.escape, modifiers: [])
                 .help("收起沉浸播放 (Esc)")
             }
 
@@ -217,7 +219,11 @@ struct NowPlayingView: View {
         .modifier(ImmersiveToolbarBackgroundModifier())
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
+        .offset(y: dismissDragY)
+        .opacity(max(0.55, 1.0 - dismissDragY / 700.0))
+        .gesture(dismissDragGesture)
         .onAppear {
+            dismissDragY = 0
             scrubMs = Double(state.currentMs)
             if state.isPlaying {
                 vinylPlayStartDate = Date()
@@ -243,6 +249,31 @@ struct NowPlayingView: View {
                 vinylPlayStartDate = nil
             }
         }
+    }
+
+    private var dismissDragGesture: some Gesture {
+        DragGesture(minimumDistance: 16)
+            .onChanged { value in
+                let dy = value.translation.height
+                if dy > 0 && dy > abs(value.translation.width) * 1.15 {
+                    dismissDragY = dy
+                } else if dismissDragY > 0 {
+                    dismissDragY = max(0, dy)
+                }
+            }
+            .onEnded { value in
+                let dy = value.translation.height
+                let predictedDy = value.predictedEndTranslation.height
+                let shouldDismiss = (dy > 80 || predictedDy > 150) && dy > abs(value.translation.width) * 1.15
+                if shouldDismiss {
+                    state.nowPlayingOpen = false
+                    dismissDragY = 0
+                } else {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                        dismissDragY = 0
+                    }
+                }
+            }
     }
 
     private var translationTooltip: String {
