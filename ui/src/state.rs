@@ -39,12 +39,13 @@ pub const ACCENT_PRESETS: &[(&str, &str)] = &[
 ];
 
 pub fn normalize_accent_static(raw: &str) -> &'static str {
+    let trimmed = raw.trim();
     for &(_, hex) in ACCENT_PRESETS {
-        if raw.eq_ignore_ascii_case(hex) {
+        if trimmed.eq_ignore_ascii_case(hex) {
             return hex;
         }
     }
-    match raw.to_ascii_lowercase().as_str() {
+    match trimmed.to_ascii_lowercase().as_str() {
         "indigo" => "#5e5ce6",
         "blue" => "#0a84ff",
         "pink" | "rose" => "#ff2d55",
@@ -54,6 +55,15 @@ pub fn normalize_accent_static(raw: &str) -> &'static str {
         "purple" => "#af52de",
         _ => "#0a84ff",
     }
+}
+
+pub fn accent_label_static(raw: &str) -> &'static str {
+    let canonical = normalize_accent_static(raw);
+    ACCENT_PRESETS
+        .iter()
+        .find(|&&(_, hex)| hex.eq_ignore_ascii_case(canonical))
+        .map(|&(label, _)| label)
+        .unwrap_or("海蓝")
 }
 
 #[derive(Clone, Copy)]

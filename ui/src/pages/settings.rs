@@ -4,7 +4,7 @@ use leptos::task::spawn_local;
 use wasm_bindgen_futures::JsFuture;
 
 use crate::components::pagination_bar::{page_bounds, ListPaginationBar};
-use crate::state::{normalize_accent_static, PlayerState, ACCENT_PRESETS};
+use crate::state::{accent_label_static, normalize_accent_static, PlayerState, ACCENT_PRESETS};
 use crate::tauri_bridge;
 use crate::types::{
     default_lyric_active_scale, default_lyric_align, default_lyric_blur_strength,
@@ -1582,18 +1582,24 @@ fn AppearanceSettingsTab(state: PlayerState) -> impl IntoView {
                     />
                 </Row>
                 <Row label="强调色" hint="全局高亮与选中状态主色">
-                    <Swatches
-                        items=swatches
-                        selected=Signal::derive(move || {
-                            normalize_accent_static(&state.settings.get().accent_color).to_string()
-                        })
-                        label="强调色"
-                        on_select=Callback::new(move |hex| {
-                            let mut next = state.settings.get_untracked();
-                            next.accent_color = hex;
-                            state.apply_settings(next);
-                        })
-                    />
+                    <Cluster class="aria-settings-actions">
+                        <Swatches
+                            items=swatches
+                            selected=Signal::derive(move || {
+                                normalize_accent_static(&state.settings.get().accent_color).to_string()
+                            })
+                            label="强调色"
+                            on_select=Callback::new(move |hex| {
+                                let mut next = state.settings.get_untracked();
+                                next.accent_color = hex;
+                                state.apply_settings(next);
+                            })
+                        />
+                        {move || {
+                            let label = accent_label_static(&state.settings.get().accent_color);
+                            view! { <Badge label=label variant=BadgeVariant::Neutral /> }
+                        }}
+                    </Cluster>
                 </Row>
                 <Row label="侧边栏背景" hint="随深浅模式与强调色自动切换磨砂渐变，或使用纯净中性窗格">
                     <Segmented

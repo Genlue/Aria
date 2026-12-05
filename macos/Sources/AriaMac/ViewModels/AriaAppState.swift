@@ -204,13 +204,13 @@ final class AriaAppState {
     }
 
     var accentSwiftColor: Color {
-        switch settings.accentColor.lowercased() {
-        case "blue", "#0a84ff": return Color(red: 0.04, green: 0.52, blue: 1.0)
-        case "pink", "rose", "#ff2d55": return Color(red: 1.0, green: 0.18, blue: 0.33)
-        case "orange", "amber", "#ff9f0a": return Color(red: 1.0, green: 0.62, blue: 0.04)
-        case "green", "#30d158": return Color(red: 0.19, green: 0.82, blue: 0.35)
-        case "teal", "cyan", "#32ade6": return Color(red: 0.20, green: 0.68, blue: 0.90)
-        case "purple", "#af52de": return Color(red: 0.69, green: 0.32, blue: 0.87)
+        switch AriaAppInfo.normalizeAccentKey(settings.accentColor) {
+        case "blue": return Color(red: 0.04, green: 0.52, blue: 1.0)
+        case "pink": return Color(red: 1.0, green: 0.18, blue: 0.33)
+        case "orange": return Color(red: 1.0, green: 0.62, blue: 0.04)
+        case "green": return Color(red: 0.19, green: 0.82, blue: 0.35)
+        case "teal": return Color(red: 0.20, green: 0.68, blue: 0.90)
+        case "purple": return Color(red: 0.69, green: 0.32, blue: 0.87)
         default: return Color(red: 0.37, green: 0.36, blue: 0.90) // Indigo
         }
     }

@@ -94,19 +94,19 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: $selectedCategory) {
-                ForEach(SettingsCategory.allCases) { category in
-                    Label(category.title, systemImage: category.systemImage)
-                        .tag(category)
-                }
-            }
-            .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 240)
-        } detail: {
+        HStack(spacing: 0) {
+            categorySidebar
+                .frame(width: 204)
+                .frame(maxHeight: .infinity, alignment: .top)
+
+            Divider()
+
             categoryForm
                 .formStyle(.grouped)
-                .navigationTitle(selectedCategory.title)
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             refreshCacheStats()
             syncWebDAVDraftsFromState()
@@ -152,6 +152,31 @@ struct SettingsView: View {
             Button("取消", role: .cancel) { pendingConfirmation = nil }
         } message: {
             Text(pendingConfirmation?.message ?? "")
+        }
+    }
+
+    private var categorySidebar: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("设置")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 4)
+                    .padding(.bottom, 2)
+
+                ForEach(SettingsCategory.allCases) { category in
+                    SettingsCategoryRow(
+                        title: category.title,
+                        systemImage: category.systemImage,
+                        isSelected: selectedCategory == category,
+                        accentColor: state.accentSwiftColor
+                    ) {
+                        selectedCategory = category
+                    }
+                }
+            }
+            .padding(12)
         }
     }
 
@@ -256,14 +281,10 @@ struct SettingsView: View {
                     Text("跟随系统").tag("system")
                 }
 
-                Picker("强调色", selection: settingBinding(\.accentColor)) {
-                    Text("靛紫").tag("indigo")
-                    Text("海蓝").tag("blue")
-                    Text("品红").tag("pink")
-                    Text("琥珀").tag("orange")
-                    Text("翠绿").tag("green")
-                    Text("青碧").tag("teal")
-                    Text("紫罗兰").tag("purple")
+                Picker("强调色", selection: accentColorBinding) {
+                    ForEach(AriaAppInfo.accentPresets, id: \.key) { preset in
+                        Text(preset.label).tag(preset.key)
+                    }
                 }
 
                 Picker("播放页封面样式", selection: settingBinding(\.npCoverMode)) {
@@ -785,6 +806,17 @@ struct SettingsView: View {
 
     // MARK: - Helpers
 
+    private var accentColorBinding: Binding<String> {
+        Binding(
+            get: { AriaAppInfo.normalizeAccentKey(state.settings.accentColor) },
+            set: { newValue in
+                var updated = state.settings
+                updated.accentColor = AriaAppInfo.normalizeAccentKey(newValue)
+                state.saveSettings(updated)
+            }
+        )
+    }
+
     private func settingBinding<Value>(_ keyPath: WritableKeyPath<AppSettings, Value>) -> Binding<Value> {
         Binding(
             get: { state.settings[keyPath: keyPath] },
@@ -1225,5 +1257,49 @@ private struct CacheEntriesSheet: View {
 
     private func reloadEntries() {
         entries = state.cache.listAudioEntries()
+    }
+}
+
+private struct SettingsCategoryRow: View {
+    let title: String
+    let systemImage: String
+    let isSelected: Bool
+    let accentColor: Color
+    let onSelect: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(spacing: 10) {
+                Image(systemName: systemImage)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(isSelected ? accentColor : accentColor.opacity(0.85))
+                    .frame(width: 18)
+
+                Text(title)
+                    .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? accentColor : .primary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? accentColor.opacity(0.16)
+                            : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(isSelected ? accentColor.opacity(0.35) : Color.clear, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
     }
 }

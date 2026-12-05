@@ -105,6 +105,7 @@ final class StorageService: @unchecked Sendable {
 
     func saveSettings(_ settings: AppSettings) throws -> AppSettings {
         var next = settings
+        next.accentColor = AriaAppInfo.normalizeAccentKey(next.accentColor)
         if !Self.isValidMacOSPath(next.downloadDir) {
             next.downloadDir = defaultDownloadDir.path
         }

@@ -154,4 +154,16 @@ final class AriaMacTests: XCTestCase {
         XCTAssertEqual(entries[0].notes, "Fix updater & layout")
         XCTAssertEqual(entries[0].publishedAt, "2026-12-05T09:56:35Z")
     }
+
+    func testAccentColorNormalizationAcrossHexAndKeys() throws {
+        XCTAssertEqual(AriaAppInfo.normalizeAccentKey("#ff2d55"), "pink")
+        XCTAssertEqual(AriaAppInfo.normalizeAccentKey(" #FF2D55 "), "pink")
+        XCTAssertEqual(AriaAppInfo.normalizeAccentKey("rose"), "pink")
+        XCTAssertEqual(AriaAppInfo.normalizeAccentKey("pink"), "pink")
+        XCTAssertEqual(AriaAppInfo.accentLabel("#ff2d55"), "品红")
+
+        let json = #"{"accentColor":"#ff2d55","themeMode":"dark"}"#
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.accentColor, "pink")
+    }
 }

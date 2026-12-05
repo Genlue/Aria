@@ -15,13 +15,34 @@ import androidx.compose.ui.platform.LocalContext
 
 val LocalAriaDarkTheme = compositionLocalOf { true }
 
-fun resolveAccentColor(raw: String): Color = when (raw.lowercase()) {
-    "blue", "#0a84ff" -> Color(0xFF0A84FF)
-    "pink", "rose", "#ff2d55" -> Color(0xFFFF2D55)
-    "orange", "amber", "#ff9f0a" -> Color(0xFFFF9F0A)
-    "green", "#30d158" -> Color(0xFF30D158)
-    "teal", "cyan", "#32ade6" -> Color(0xFF32ADE6)
-    "purple", "#af52de" -> Color(0xFFAF52DE)
+fun normalizeAccentKey(raw: String): String = when (raw.trim().lowercase()) {
+    "blue", "#0a84ff" -> "blue"
+    "pink", "rose", "#ff2d55" -> "pink"
+    "orange", "amber", "#ff9f0a" -> "orange"
+    "green", "#30d158" -> "green"
+    "teal", "cyan", "#32ade6" -> "teal"
+    "purple", "#af52de" -> "purple"
+    "indigo", "#5e5ce6" -> "indigo"
+    else -> "indigo"
+}
+
+fun accentColorLabel(raw: String): String = when (normalizeAccentKey(raw)) {
+    "blue" -> "海蓝"
+    "pink" -> "品红"
+    "orange" -> "琥珀"
+    "green" -> "翠绿"
+    "teal" -> "青碧"
+    "purple" -> "紫罗兰"
+    else -> "靛紫"
+}
+
+fun resolveAccentColor(raw: String): Color = when (normalizeAccentKey(raw)) {
+    "blue" -> Color(0xFF0A84FF)
+    "pink" -> Color(0xFFFF2D55)
+    "orange" -> Color(0xFFFF9F0A)
+    "green" -> Color(0xFF30D158)
+    "teal" -> Color(0xFF32ADE6)
+    "purple" -> Color(0xFFAF52DE)
     else -> Color(0xFF5E5CE6) // Indigo
 }
 

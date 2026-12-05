@@ -83,6 +83,8 @@ import com.aria.music.ui.liquidglass.LiquidGlassSwitch
 import com.aria.music.ui.liquidglass.LiquidGlassTextField
 import com.aria.music.ui.liquidglass.LiquidGlassTopHeader
 import com.aria.music.ui.liquidglass.LocalLiquidContentPadding
+import com.aria.music.ui.theme.accentColorLabel
+import com.aria.music.ui.theme.normalizeAccentKey
 import com.aria.music.ui.theme.resolveAccentColor
 import kotlinx.coroutines.launch
 import uniffi.aria_uniffi.FfiAppSettings
@@ -416,12 +418,13 @@ private fun androidx.compose.foundation.lazy.LazyListScope.appearanceSettings(se
         LiquidGlassSection(title = "外观主题", subtitle = "切换明暗风格与强调色") {
             SettingsChips(THEME_MODES, settings.themeMode) { vm.saveSettings(settings.copy(themeMode = it)) }
             LiquidGlassDivider()
+            val activeAccentKey = normalizeAccentKey(settings.accentColor)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.size(10.dp).clip(CircleShape).background(resolveAccentColor(settings.accentColor)))
-                Text("强调色", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Box(Modifier.size(10.dp).clip(CircleShape).background(resolveAccentColor(activeAccentKey)))
+                Text("强调色 · ${accentColorLabel(activeAccentKey)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ACCENTS.forEach { (id, label) -> LiquidGlassChip(selected = settings.accentColor == id, onClick = { vm.saveSettings(settings.copy(accentColor = id)) }, label = label, selectedTint = resolveAccentColor(id)) }
+                ACCENTS.forEach { (id, label) -> LiquidGlassChip(selected = activeAccentKey == id, onClick = { vm.saveSettings(settings.copy(accentColor = id)) }, label = label, selectedTint = resolveAccentColor(id)) }
             }
             LiquidGlassDivider()
             SettingsChips(listOf("square" to "方形封面", "vinyl" to "黑胶唱片"), settings.npCoverMode, label = "封面模式") { vm.saveSettings(settings.copy(npCoverMode = it)) }

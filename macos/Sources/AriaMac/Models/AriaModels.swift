@@ -14,6 +14,34 @@ enum AriaAppInfo {
         }
         return fallbackVersion
     }
+
+    static let accentPresets: [(key: String, label: String)] = [
+        ("indigo", "靛紫"),
+        ("blue", "海蓝"),
+        ("pink", "品红"),
+        ("orange", "琥珀"),
+        ("green", "翠绿"),
+        ("teal", "青碧"),
+        ("purple", "紫罗兰"),
+    ]
+
+    static func normalizeAccentKey(_ raw: String) -> String {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "blue", "#0a84ff": return "blue"
+        case "pink", "rose", "#ff2d55": return "pink"
+        case "orange", "amber", "#ff9f0a": return "orange"
+        case "green", "#30d158": return "green"
+        case "teal", "cyan", "#32ade6": return "teal"
+        case "purple", "#af52de": return "purple"
+        case "indigo", "#5e5ce6": return "indigo"
+        default: return "indigo"
+        }
+    }
+
+    static func accentLabel(_ raw: String) -> String {
+        let key = normalizeAccentKey(raw)
+        return accentPresets.first(where: { $0.key == key })?.label ?? "靛紫"
+    }
 }
 
 // MARK: - JSON AnyCodable Helper
@@ -632,7 +660,8 @@ extension AppSettings {
         defaultSource = try c.decodeIfPresent(String.self, forKey: .defaultSource) ?? d.defaultSource
         quality = try c.decodeIfPresent(String.self, forKey: .quality) ?? d.quality
         themeMode = try c.decodeIfPresent(String.self, forKey: .themeMode) ?? d.themeMode
-        accentColor = try c.decodeIfPresent(String.self, forKey: .accentColor) ?? d.accentColor
+        let rawAccent = try c.decodeIfPresent(String.self, forKey: .accentColor) ?? d.accentColor
+        accentColor = AriaAppInfo.normalizeAccentKey(rawAccent)
         showTranslation = try c.decodeIfPresent(Bool.self, forKey: .showTranslation) ?? d.showTranslation
         downloadDir = try c.decodeIfPresent(String.self, forKey: .downloadDir) ?? d.downloadDir
         cacheDir = try c.decodeIfPresent(String.self, forKey: .cacheDir) ?? d.cacheDir
