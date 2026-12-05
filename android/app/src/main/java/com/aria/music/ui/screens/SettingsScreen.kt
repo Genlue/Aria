@@ -535,7 +535,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.aboutSettings(state: 
         }
     }
     item {
-        val curVer = state.appVersion.ifBlank { "1.6.3" }
+        val curVer = state.appVersion.ifBlank { "1.6.5" }
         LiquidGlassSection(title = "软件更新与关于") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 AriaBrandBadge(size = 44.dp)
