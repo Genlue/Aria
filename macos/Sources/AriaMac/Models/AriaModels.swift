@@ -5,7 +5,7 @@ import Foundation
 enum AriaAppInfo {
     static let repoSlug = "Genlue/Aria"
     static let repoUrl = "https://github.com/Genlue/Aria"
-    static let fallbackVersion = "1.6.2"
+    static let fallbackVersion = "1.6.3"
 
     static var currentVersion: String {
         if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
@@ -252,6 +252,8 @@ struct AppSettings: Codable, Hashable, Sendable {
     var accentColor: String = "indigo"
     var showTranslation: Bool = true
     var downloadDir: String = ""
+    /// Custom cache root (hosts `cache/` and `library_cache/`). Empty = default app data dir.
+    var cacheDir: String = ""
     var localFolders: [String] = []
     var activeLxSourceId: String? = nil
     var activeLxSourceIds: [String]? = nil
@@ -615,7 +617,7 @@ extension UserPlaylist {
 extension AppSettings {
     enum CodingKeys: String, CodingKey {
         case defaultSource, quality, themeMode, accentColor, showTranslation
-        case downloadDir, localFolders, activeLxSourceId, activeLxSourceIds
+        case downloadDir, cacheDir, localFolders, activeLxSourceId, activeLxSourceIds
         case protectFavoriteCache, libraryDownloadCacheEnabled, favoritesSort, pageSize
         case cacheEnabled, cacheMaxMb, prefetchNext, volume, playMode, eqPreset, eqBands
         case lyricFontSize, lyricLineGap, lyricBlurStrength, lyricAlign, lyricAnchorOffset
@@ -633,6 +635,7 @@ extension AppSettings {
         accentColor = try c.decodeIfPresent(String.self, forKey: .accentColor) ?? d.accentColor
         showTranslation = try c.decodeIfPresent(Bool.self, forKey: .showTranslation) ?? d.showTranslation
         downloadDir = try c.decodeIfPresent(String.self, forKey: .downloadDir) ?? d.downloadDir
+        cacheDir = try c.decodeIfPresent(String.self, forKey: .cacheDir) ?? d.cacheDir
         localFolders = try c.decodeIfPresent([String].self, forKey: .localFolders) ?? d.localFolders
         activeLxSourceId = try c.decodeIfPresent(String.self, forKey: .activeLxSourceId)
         activeLxSourceIds = try c.decodeIfPresent([String].self, forKey: .activeLxSourceIds)

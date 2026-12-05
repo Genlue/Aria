@@ -1063,7 +1063,7 @@ pub fn cache_library_remove_entry(
 
 #[tauri::command]
 pub fn cache_library_open_dir(state: State<'_, AppState>) -> Result<(), String> {
-    open_folder_in_os(state.cache.library_download_dir())
+    open_folder_in_os(&state.cache.library_download_dir())
 }
 
 #[tauri::command]
@@ -1133,7 +1133,84 @@ pub fn cache_clear(
 
 #[tauri::command]
 pub fn cache_open_dir(state: State<'_, AppState>) -> Result<(), String> {
-    open_folder_in_os(state.cache.cache_dir())
+    open_folder_in_os(&state.cache.cache_dir())
+}
+
+/* ---- Cache Location (custom cache root + migration) ---- */
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheLocationResult {
+    pub cache_dir: String,
+    pub library_download_dir: String,
+    pub custom_cache_dir: String,
+    pub moved_files: usize,
+    pub failed_files: usize,
+}
+
+#[tauri::command]
+pub async fn cache_pick_location(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("选择 Aria 缓存位置")
+        .blocking_pick_folder();
+    Ok(picked
+        .and_then(|path| path.into_path().ok())
+        .map(|path| path.to_string_lossy().to_string()))
+}
+
+/// Move the whole cache (regular audio/lyrics + library offline cache) to `dir`
+/// and persist the choice. `None` / empty resets to the default app-data location.
+#[tauri::command]
+pub async fn cache_set_location(
+    state: State<'_, AppState>,
+    dir: Option<String>,
+) -> Result<CacheLocationResult, String> {
+    let raw = dir.unwrap_or_default();
+    let trimmed = raw.trim().to_string();
+    let default_root = state.storage.base_dir().to_path_buf();
+    let target_root = if trimmed.is_empty() {
+        default_root
+    } else {
+        let candidate = Path::new(&trimmed).to_path_buf();
+        if !candidate.is_absolute() {
+            return Err("请选择绝对路径作为缓存位置".to_string());
+        }
+        candidate
+    };
+
+    std::fs::create_dir_all(&target_root).map_err(|e| format!("无法创建目标目录：{e}"))?;
+
+    // Refuse to nest the cache inside itself (e.g. picking `<cache>/audio`).
+    let current_cache_dir = state.cache.cache_dir();
+    let current_library_dir = state.cache.library_download_dir();
+    if target_root == current_cache_dir
+        || target_root == current_library_dir
+        || target_root.starts_with(&current_cache_dir)
+        || target_root.starts_with(&current_library_dir)
+    {
+        return Err("不能把缓存放在当前缓存目录内部".to_string());
+    }
+
+    let (moved_files, failed_files) = state.cache.relocate_to_base(&target_root)?;
+
+    let mut settings = state.storage.get_settings();
+    settings.cache_dir = if trimmed.is_empty() {
+        String::new()
+    } else {
+        target_root.to_string_lossy().to_string()
+    };
+    let saved = state.storage.save_settings(settings)?;
+
+    Ok(CacheLocationResult {
+        cache_dir: state.cache.cache_dir().to_string_lossy().to_string(),
+        library_download_dir: state.cache.library_download_dir().to_string_lossy().to_string(),
+        custom_cache_dir: saved.cache_dir,
+        moved_files,
+        failed_files,
+    })
 }
 
 /* ---- Application Update Commands ---- */

@@ -1835,16 +1835,67 @@ fn adopt_existing_library_files_rebuilds_lost_index() {
     // Simulate pre-existing cached audio files on disk with no index.json
     std::fs::write(lib_dir.join("周杰伦 - 晴天 [wy_1001].flac"), vec![0x55u8; 8192]).unwrap();
     std::fs::write(lib_dir.join("林俊杰 - 江南.mp3"), vec![0x66u8; 8192]).unwrap();
+    // Custom LX source tag — the generic "contains '_'" rule must strip it too.
+    let track3 = Track {
+        id: "cm_42".to_string(),
+        source: "lx_demo".to_string(),
+        name: "富士山下".to_string(),
+        artist: "陈奕迅".to_string(),
+        album: "What's Going On…?".to_string(),
+        duration_ms: 253_000,
+        cover_url: None,
+        qualities: vec!["320k".to_string()],
+        extra: serde_json::Value::Null,
+    };
+    std::fs::write(lib_dir.join("陈奕迅 - 富士山下 [lx_demo_cm_42].m4a"), vec![0x77u8; 8192]).unwrap();
     let _ = std::fs::remove_file(lib_dir.join("index.json"));
 
     let reloaded = CacheManager::new(&dir).expect("reload cache");
     assert!(!reloaded.has_library_audio(&track1));
     assert!(!reloaded.has_library_audio(&track2));
+    assert!(!reloaded.has_library_audio(&track3));
 
-    let adopted = reloaded.adopt_existing_library_files(&[track1.clone(), track2.clone()]);
-    assert_eq!(adopted, 2);
+    let adopted = reloaded.adopt_existing_library_files(&[
+        track1.clone(),
+        track2.clone(),
+        track3.clone(),
+    ]);
+    assert_eq!(adopted, 3);
     assert!(reloaded.has_library_audio(&track1));
     assert!(reloaded.has_library_audio(&track2));
+    assert!(reloaded.has_library_audio(&track3));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn relocate_to_base_moves_every_cache_folder_and_repoints_manager() {
+    let dir = temp_test_dir("relocate_cache");
+    let default_base = dir.join("default");
+    let custom_base = dir.join("custom");
+
+    let cache = CacheManager::new(&default_base).expect("init cache");
+    std::fs::create_dir_all(cache.cache_dir().join("audio")).unwrap();
+    std::fs::create_dir_all(cache.cache_dir().join("lyrics")).unwrap();
+    std::fs::write(cache.cache_dir().join("audio").join("a.mp3"), vec![1u8; 8192]).unwrap();
+    std::fs::write(cache.cache_dir().join("lyrics").join("a.lrc"), "lyric").unwrap();
+    std::fs::write(cache.library_download_dir().join("b.flac"), vec![2u8; 8192]).unwrap();
+
+    let (moved, failed) = cache.relocate_to_base(&custom_base).expect("relocate");
+    assert_eq!(failed, 0, "no file should fail to move");
+    assert!(moved >= 3, "expected at least three files moved, got {moved}");
+
+    assert!(custom_base.join("cache").join("audio").join("a.mp3").exists());
+    assert!(custom_base.join("cache").join("lyrics").join("a.lrc").exists());
+    assert!(custom_base.join("library_cache").join("b.flac").exists());
+    assert!(!default_base.join("cache").join("audio").join("a.mp3").exists());
+
+    assert_eq!(cache.cache_dir(), custom_base.join("cache"));
+    assert_eq!(cache.library_download_dir(), custom_base.join("library_cache"));
+
+    // A manager created for the new root sees the same layout (files stay put).
+    let reopened = CacheManager::new(&custom_base).expect("reopen cache");
+    assert!(reopened.cache_dir().join("audio").join("a.mp3").exists());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

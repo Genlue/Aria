@@ -110,7 +110,12 @@ final class AriaAppState {
     private var listenCounted: Bool = false
 
     init() {
-        self.cache = CacheService(baseDir: storage.baseDir)
+        let initialSettings = storage.getSettings()
+        let customCacheRoot = initialSettings.cacheDir.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.cache = CacheService(
+            baseDir: storage.baseDir,
+            cacheRoot: customCacheRoot.isEmpty ? nil : URL(fileURLWithPath: customCacheRoot, isDirectory: true)
+        )
         try? audioProxy.start()
         loadInitialData()
         wirePlayerCallbacks()
@@ -1451,6 +1456,17 @@ final class AriaAppState {
         if let saved = try? storage.saveSettings(newSettings) {
             settings = saved
         }
+    }
+
+    /// Switch the cache root (`nil` = default app data dir) and migrate existing files.
+    @discardableResult
+    func relocateCache(to root: URL?) -> (moved: Int, failed: Int) {
+        let target = root ?? storage.baseDir
+        let result = cache.relocate(toRoot: target)
+        var next = settings
+        next.cacheDir = (root == nil) ? "" : target.path
+        saveSettings(next)
+        return result
     }
 
     func reloadFromStorage() {

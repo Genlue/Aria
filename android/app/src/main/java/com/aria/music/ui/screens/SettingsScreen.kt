@@ -578,7 +578,7 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
             }
 
             item {
-                val curVer = state.appVersion.ifBlank { "1.6.2" }
+                val curVer = state.appVersion.ifBlank { "1.6.3" }
                 LiquidGlassSection {
                     Row(
                         modifier = Modifier.fillMaxWidth(),

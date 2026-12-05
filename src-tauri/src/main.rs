@@ -70,6 +70,7 @@ fn main() {
     };
 
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             glass_design_host::capture_backdrop,
             commands::window_minimize,
@@ -141,6 +142,8 @@ fn main() {
             commands::cache_remove_entry,
             commands::cache_clear,
             commands::cache_open_dir,
+            commands::cache_pick_location,
+            commands::cache_set_location,
             commands::update_get_version,
             commands::update_check,
             commands::update_download_and_install,
@@ -163,8 +166,16 @@ fn main() {
 
             let storage = Storage::new_default()
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
-            let cache = CacheManager::new(storage.base_dir())
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            // Honour a user-chosen cache root; fall back to the default location if the
+            // custom path is gone (unplugged drive, deleted folder, ...).
+            let custom_cache_root = storage.get_settings().cache_dir.trim().to_string();
+            let cache = if custom_cache_root.is_empty() {
+                CacheManager::new(storage.base_dir())
+            } else {
+                CacheManager::new(Path::new(&custom_cache_root))
+            }
+            .or_else(|_| CacheManager::new(storage.base_dir()))
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
             let lib_keys = storage.protected_library_track_keys();
             cache.set_protected_library_keys(lib_keys.clone());
             cache.prune_library_downloads(&lib_keys);

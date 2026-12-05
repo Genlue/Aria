@@ -831,6 +831,62 @@ fn StorageSettingsTab(
         SelectOption::new("0", "不限制容量"),
     ];
 
+    let cache_dir_input = RwSignal::new(state.settings.get_untracked().cache_dir);
+    let cache_relocating = RwSignal::new(false);
+
+    // Fill in the saved custom root once settings finish loading asynchronously.
+    Effect::new(move |_| {
+        let saved = state.settings.get().cache_dir;
+        if cache_dir_input.get_untracked().is_empty() && !saved.is_empty() {
+            cache_dir_input.set(saved);
+        }
+    });
+
+    let apply_cache_location = Callback::new(move |target: Option<String>| {
+        if cache_relocating.get_untracked() {
+            return;
+        }
+        let target = target
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        cache_relocating.set(true);
+        spawn_local(async move {
+            match tauri_bridge::cache_set_location(target.as_deref()).await {
+                Ok(res) => {
+                    state.settings.update(|s| s.cache_dir = res.custom_cache_dir.clone());
+                    cache_dir_input.set(res.custom_cache_dir.clone());
+                    state.refresh_cache_stats();
+                    if res.failed_files > 0 {
+                        toast_with(
+                            format!(
+                                "已切换缓存位置：迁移 {} 个文件，{} 个失败（可能在占用中，下次启动会自动识别）",
+                                res.moved_files, res.failed_files
+                            ),
+                            Tone::Warning,
+                            None,
+                        );
+                    } else if res.custom_cache_dir.is_empty() {
+                        toast_with(
+                            format!("已恢复默认缓存位置，迁移 {} 个文件", res.moved_files),
+                            Tone::Success,
+                            None,
+                        );
+                    } else {
+                        toast_with(
+                            format!("缓存位置已更新，已迁移 {} 个文件", res.moved_files),
+                            Tone::Success,
+                            None,
+                        );
+                    }
+                }
+                Err(e) => {
+                    toast_with(format!("切换缓存位置失败：{e}"), Tone::Danger, None);
+                }
+            }
+            cache_relocating.set(false);
+        });
+    });
+
     let run_clear = move |scope: &'static str, ok_msg: &'static str| {
         if busy_clearing.get_untracked() {
             return;
@@ -878,6 +934,89 @@ fn StorageSettingsTab(
 
     view! {
         <Stack>
+            <SectionTitle>"缓存位置"</SectionTitle>
+            <Card>
+                <Row
+                    label="缓存存放目录"
+                    hint="更换位置时会把普通缓存与收藏/歌单下载缓存整体迁移过去，无需重新下载；留空表示使用默认应用数据目录"
+                    wide=true
+                >
+                    <Cluster>
+                        <Fill>
+                            <Field
+                                value=cache_dir_input
+                                placeholder="默认应用数据目录"
+                                icon=IconName::FOLDER
+                                label="缓存存放目录"
+                                disabled=Signal::derive(move || cache_relocating.get())
+                                on_input=Callback::new(move |v| cache_dir_input.set(v))
+                                on_enter=Callback::new(move |v| apply_cache_location.run(Some(v)))
+                            />
+                        </Fill>
+                        <Button
+                            label="选择文件夹"
+                            icon=IconName::FOLDER_OPEN
+                            variant=ButtonVariant::Secondary
+                            size=Size::Sm
+                            disabled=Signal::derive(move || cache_relocating.get())
+                            on_click=Callback::new(move |_| {
+                                spawn_local(async move {
+                                    match tauri_bridge::cache_pick_location().await {
+                                        Ok(Some(path)) => cache_dir_input.set(path),
+                                        Ok(None) => {}
+                                        Err(e) => {
+                                            toast_with(
+                                                format!("无法打开文件夹选择器：{e}"),
+                                                Tone::Warning,
+                                                None,
+                                            );
+                                        }
+                                    }
+                                });
+                            })
+                        />
+                        {move || {
+                            let busy = cache_relocating.get();
+                            view! {
+                                <Button
+                                    label=if busy { "迁移中..." } else { "应用" }
+                                    variant=ButtonVariant::Tonal
+                                    size=Size::Sm
+                                    disabled=busy
+                                    on_click=Callback::new(move |_| {
+                                        apply_cache_location.run(Some(cache_dir_input.get_untracked()));
+                                    })
+                                />
+                            }
+                        }}
+                        <Button
+                            label="恢复默认"
+                            variant=ButtonVariant::Plain
+                            size=Size::Sm
+                            disabled=Signal::derive(move || cache_relocating.get())
+                            on_click=Callback::new(move |_| apply_cache_location.run(None))
+                        />
+                    </Cluster>
+                </Row>
+                {move || {
+                    let stats = state.cache_stats.get();
+                    let dir = stats.cache_dir.clone();
+                    let lib_dir = stats.library_download_dir.clone();
+                    (!dir.is_empty()).then(|| view! {
+                        <Pad>
+                            <div class="aria-muted aria-cache-dir" title=dir.clone()>
+                                {format!("普通缓存：{dir}")}
+                            </div>
+                            {(!lib_dir.is_empty()).then(|| view! {
+                                <div class="aria-muted aria-cache-dir" title=lib_dir.clone()>
+                                    {format!("收藏/歌单缓存：{lib_dir}")}
+                                </div>
+                            })}
+                        </Pad>
+                    })
+                }}
+            </Card>
+
             <SectionTitle>"收藏与歌单下载缓存（独立无上限）"</SectionTitle>
             <Card>
                 <Row

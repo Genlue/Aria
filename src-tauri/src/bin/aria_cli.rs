@@ -556,7 +556,14 @@ async fn init_backend(cli: &Cli) -> Result<Backend, String> {
     }
 
     let storage = Storage::new_in_dir(base_dir.clone())?;
-    let cache = CacheManager::new(&base_dir)?;
+    // Follow the user-chosen cache location so the CLI sees the same cache as the GUI.
+    let custom_cache_root = storage.get_settings().cache_dir.trim().to_string();
+    let cache = if custom_cache_root.is_empty() {
+        CacheManager::new(&base_dir)
+    } else {
+        CacheManager::new(Path::new(&custom_cache_root))
+    }
+    .or_else(|_| CacheManager::new(&base_dir))?;
     cache.set_protected_library_keys(storage.protected_library_track_keys());
     let music_engine = MusicEngine::new()?;
     let ctx = ActionContext {

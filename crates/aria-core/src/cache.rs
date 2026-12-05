@@ -99,15 +99,37 @@ struct LibraryDownloadIndex {
     tracks: HashMap<String, CachedAudioEntry>,
 }
 
-#[derive(Clone)]
-pub struct CacheManager {
+#[derive(Clone, Debug)]
+struct CachePaths {
     cache_dir: PathBuf,
     audio_dir: PathBuf,
     lyrics_dir: PathBuf,
     index_path: PathBuf,
-    index: Arc<RwLock<CacheIndex>>,
     library_download_dir: PathBuf,
     library_index_path: PathBuf,
+}
+
+impl CachePaths {
+    fn new(cache_dir: &Path, library_download_dir: &Path) -> Self {
+        let cache_dir = cache_dir.to_path_buf();
+        let library_download_dir = library_download_dir.to_path_buf();
+        Self {
+            audio_dir: cache_dir.join("audio"),
+            lyrics_dir: cache_dir.join("lyrics"),
+            index_path: cache_dir.join("index.json"),
+            library_index_path: library_download_dir.join("index.json"),
+            cache_dir,
+            library_download_dir,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct CacheManager {
+    paths: Arc<RwLock<CachePaths>>,
+    /// Default (app data) roots — used by "restore default location".
+    default_roots: Arc<(PathBuf, PathBuf)>,
+    index: Arc<RwLock<CacheIndex>>,
     library_index: Arc<RwLock<LibraryDownloadIndex>>,
     in_flight: Arc<Mutex<HashSet<String>>>,
     library_in_flight: Arc<Mutex<HashSet<String>>>,
@@ -124,27 +146,22 @@ impl CacheManager {
     }
 
     pub fn new_with_dirs(cache_dir: &Path, library_download_dir: &Path) -> Result<Self, String> {
-        let cache_dir = cache_dir.to_path_buf();
-        let audio_dir = cache_dir.join("audio");
-        let lyrics_dir = cache_dir.join("lyrics");
-        let library_download_dir = library_download_dir.to_path_buf();
-        fs::create_dir_all(&audio_dir)
+        let paths = CachePaths::new(cache_dir, library_download_dir);
+        fs::create_dir_all(&paths.audio_dir)
             .map_err(|e| format!("Failed to create audio cache dir: {e}"))?;
-        fs::create_dir_all(&lyrics_dir)
+        fs::create_dir_all(&paths.lyrics_dir)
             .map_err(|e| format!("Failed to create lyrics cache dir: {e}"))?;
-        fs::create_dir_all(&library_download_dir)
+        fs::create_dir_all(&paths.library_download_dir)
             .map_err(|e| format!("Failed to create library download cache dir: {e}"))?;
 
-        cleanup_orphan_part_files(&audio_dir);
-        cleanup_orphan_part_files(&library_download_dir);
+        cleanup_orphan_part_files(&paths.audio_dir);
+        cleanup_orphan_part_files(&paths.library_download_dir);
 
-        let index_path = cache_dir.join("index.json");
-        let mut index: CacheIndex = read_index(&index_path);
-        let pruned = prune_missing_files(&mut index, &audio_dir, &lyrics_dir);
+        let mut index: CacheIndex = read_index(&paths.index_path);
+        let pruned = prune_missing_files(&mut index, &paths.audio_dir, &paths.lyrics_dir);
 
-        let library_index_path = library_download_dir.join("index.json");
-        let mut library_index: LibraryDownloadIndex = read_library_index(&library_index_path);
-        let lib_pruned = prune_missing_library_files(&mut library_index, &library_download_dir);
+        let mut library_index: LibraryDownloadIndex = read_library_index(&paths.library_index_path);
+        let lib_pruned = prune_missing_library_files(&mut library_index, &paths.library_download_dir);
 
         let client = crate::http_utils::build_direct_client(
             Duration::from_secs(5),
@@ -153,13 +170,9 @@ impl CacheManager {
         .map_err(|e| format!("Failed to build cache HTTP client: {e}"))?;
 
         let mgr = Self {
-            cache_dir,
-            audio_dir,
-            lyrics_dir,
-            index_path,
+            default_roots: Arc::new((paths.cache_dir.clone(), paths.library_download_dir.clone())),
+            paths: Arc::new(RwLock::new(paths)),
             index: Arc::new(RwLock::new(index)),
-            library_download_dir,
-            library_index_path,
             library_index: Arc::new(RwLock::new(library_index)),
             in_flight: Arc::new(Mutex::new(HashSet::new())),
             library_in_flight: Arc::new(Mutex::new(HashSet::new())),
@@ -180,12 +193,135 @@ impl CacheManager {
         Ok(mgr)
     }
 
-    pub fn cache_dir(&self) -> &Path {
-        &self.cache_dir
+    fn snapshot(&self) -> CachePaths {
+        self.paths
+            .read()
+            .map(|guard| guard.clone())
+            .unwrap_or_else(|poisoned| poisoned.into_inner().clone())
     }
 
-    pub fn library_download_dir(&self) -> &Path {
-        &self.library_download_dir
+    fn audio_dir(&self) -> PathBuf {
+        self.snapshot().audio_dir
+    }
+
+    fn lyrics_dir(&self) -> PathBuf {
+        self.snapshot().lyrics_dir
+    }
+
+    fn index_path(&self) -> PathBuf {
+        self.snapshot().index_path
+    }
+
+    fn library_index_path(&self) -> PathBuf {
+        self.snapshot().library_index_path
+    }
+
+    pub fn cache_dir(&self) -> PathBuf {
+        self.snapshot().cache_dir
+    }
+
+    pub fn library_download_dir(&self) -> PathBuf {
+        self.snapshot().library_download_dir
+    }
+
+    /// Default cache roots (app data dir layout) this manager was created with.
+    pub fn default_cache_roots(&self) -> (PathBuf, PathBuf) {
+        (
+            self.default_roots.0.clone(),
+            self.default_roots.1.clone(),
+        )
+    }
+
+    /// Move all cached audio/lyrics/library files to `base_root` (which hosts the
+    /// `cache/` and `library_cache/` folders) and repoint this manager at the new
+    /// layout. Files that cannot be moved (locked / cross-device failures) are
+    /// skipped and reported through the second tuple element.
+    pub fn relocate_to_base(&self, base_root: &Path) -> Result<(usize, usize), String> {
+        self.relocate_roots(
+            &base_root.join("cache"),
+            &base_root.join("library_cache"),
+        )
+    }
+
+    pub fn relocate_roots(
+        &self,
+        new_cache_dir: &Path,
+        new_library_dir: &Path,
+    ) -> Result<(usize, usize), String> {
+        let current = self.snapshot();
+        let target = CachePaths::new(new_cache_dir, new_library_dir);
+        if target.cache_dir == current.cache_dir
+            && target.library_download_dir == current.library_download_dir
+        {
+            return Ok((0, 0));
+        }
+
+        fs::create_dir_all(&target.audio_dir)
+            .map_err(|e| format!("无法创建缓存目录 {}: {e}", target.audio_dir.display()))?;
+        fs::create_dir_all(&target.lyrics_dir)
+            .map_err(|e| format!("无法创建缓歌词目录 {}: {e}", target.lyrics_dir.display()))?;
+        fs::create_dir_all(&target.library_download_dir).map_err(|e| {
+            format!(
+                "无法创建曲库缓存目录 {}: {e}",
+                target.library_download_dir.display()
+            )
+        })?;
+
+        let mut moved = 0usize;
+        let mut failed = 0usize;
+        for (src, dst) in [
+            (&current.audio_dir, &target.audio_dir),
+            (&current.lyrics_dir, &target.lyrics_dir),
+            (&current.library_download_dir, &target.library_download_dir),
+        ] {
+            let (m, f) = move_dir_contents(src, dst);
+            moved += m;
+            failed += f;
+        }
+        // Index files move last so an interrupted migration still keeps metadata
+        // next to the files that were not moved yet.
+        for (src, dst) in [
+            (&current.index_path, &target.index_path),
+            (&current.library_index_path, &target.library_index_path),
+        ] {
+            if src.exists() && !dst.exists() {
+                match move_file(src, dst) {
+                    Ok(()) => moved += 1,
+                    Err(_) => failed += 1,
+                }
+            }
+        }
+
+        {
+            let mut guard = self.paths.write().map_err(|e| e.to_string())?;
+            *guard = target.clone();
+        }
+        // Files that could not follow us (locked by the player / cross-device failure)
+        // must not leave dangling index entries behind.
+        {
+            let new_audio = target.audio_dir.clone();
+            let new_lyrics = target.lyrics_dir.clone();
+            let new_library = target.library_download_dir.clone();
+            if let Ok(mut guard) = self.index.write() {
+                prune_missing_files(&mut guard, &new_audio, &new_lyrics);
+            }
+            if let Ok(mut guard) = self.library_index.write() {
+                prune_missing_library_files(&mut guard, &new_library);
+            }
+        }
+        // Re-materialise both indexes at the new location (they are path-relative,
+        // so the entries stay valid once the files have been moved).
+        let _ = self.persist_index();
+        let _ = self.persist_library_index();
+
+        // Remove the now-empty legacy folders; `remove_dir` is a no-op when they
+        // still contain leftovers (e.g. files that failed to move).
+        let _ = fs::remove_dir(&current.audio_dir);
+        let _ = fs::remove_dir(&current.lyrics_dir);
+        let _ = fs::remove_dir(&current.library_download_dir);
+        let _ = fs::remove_dir(&current.cache_dir);
+
+        Ok((moved, failed))
     }
 
     pub fn is_library_track(&self, track: &Track) -> bool {
@@ -227,7 +363,7 @@ impl CacheManager {
         let chosen_key: Option<String> = {
             let guard = self.index.read().ok()?;
             if let Some(entry) = guard.audio.get(&exact_key) {
-                let path = self.audio_dir.join(&entry.file_name);
+                let path = self.audio_dir().join(&entry.file_name);
                 if is_valid_file(&path) {
                     Some(exact_key.clone())
                 } else {
@@ -241,7 +377,7 @@ impl CacheManager {
                     if entry.track_key != t_key {
                         continue;
                     }
-                    let path = self.audio_dir.join(&entry.file_name);
+                    let path = self.audio_dir().join(&entry.file_name);
                     if !is_valid_file(&path) {
                         stale_keys.push(k.clone());
                         continue;
@@ -284,7 +420,7 @@ impl CacheManager {
         };
         let _ = self.persist_index();
 
-        let path = self.audio_dir.join(&updated_entry.file_name);
+        let path = self.audio_dir().join(&updated_entry.file_name);
         if is_valid_file(&path) {
             Some((path, updated_entry))
         } else {
@@ -303,13 +439,13 @@ impl CacheManager {
             return false;
         };
         if let Some(entry) = guard.audio.get(&exact_key) {
-            return is_valid_file(&self.audio_dir.join(&entry.file_name));
+            return is_valid_file(&self.audio_dir().join(&entry.file_name));
         }
         guard.audio.values().any(|entry| {
             entry.track_key == t_key
                 && quality_rank(&entry.actual_quality).max(quality_rank(&entry.requested_quality))
                     >= wanted_rank
-                && is_valid_file(&self.audio_dir.join(&entry.file_name))
+                && is_valid_file(&self.audio_dir().join(&entry.file_name))
         })
     }
 
@@ -317,14 +453,14 @@ impl CacheManager {
         let mut keys: HashSet<String> = HashSet::new();
         if let Ok(guard) = self.index.read() {
             for entry in guard.audio.values() {
-                if is_valid_file(&self.audio_dir.join(&entry.file_name)) {
+                if is_valid_file(&self.audio_dir().join(&entry.file_name)) {
                     keys.insert(entry.track_key.clone());
                 }
             }
         }
         if let Ok(guard) = self.library_index.read() {
             for entry in guard.tracks.values() {
-                if is_valid_file(&self.library_download_dir.join(&entry.file_name)) {
+                if is_valid_file(&self.library_download_dir().join(&entry.file_name)) {
                     keys.insert(entry.track_key.clone());
                 }
             }
@@ -339,7 +475,7 @@ impl CacheManager {
         guard
             .tracks
             .values()
-            .filter(|entry| is_valid_file(&self.library_download_dir.join(&entry.file_name)))
+            .filter(|entry| is_valid_file(&self.library_download_dir().join(&entry.file_name)))
             .map(|entry| entry.track_key.clone())
             .collect()
     }
@@ -355,7 +491,7 @@ impl CacheManager {
             let guard = self.library_index.read().ok()?;
             match guard.tracks.get(&t_key) {
                 Some(entry) => {
-                    let path = self.library_download_dir.join(&entry.file_name);
+                    let path = self.library_download_dir().join(&entry.file_name);
                     !is_valid_file(&path)
                 }
                 None => return None,
@@ -379,7 +515,7 @@ impl CacheManager {
         };
         let _ = self.persist_library_index();
 
-        let path = self.library_download_dir.join(&updated_entry.file_name);
+        let path = self.library_download_dir().join(&updated_entry.file_name);
         if is_valid_file(&path) {
             Some((path, updated_entry))
         } else {
@@ -398,7 +534,7 @@ impl CacheManager {
         guard
             .tracks
             .get(&t_key)
-            .is_some_and(|e| is_valid_file(&self.library_download_dir.join(&e.file_name)))
+            .is_some_and(|e| is_valid_file(&self.library_download_dir().join(&e.file_name)))
     }
 
     /// Instant-promote an already-cached regular audio file into the independent library download cache
@@ -420,7 +556,7 @@ impl CacheManager {
                 if entry.track_key != t_key {
                     continue;
                 }
-                let src_path = self.audio_dir.join(&entry.file_name);
+                let src_path = self.audio_dir().join(&entry.file_name);
                 if !is_valid_file(&src_path) {
                     continue;
                 }
@@ -433,7 +569,7 @@ impl CacheManager {
             best.map(|(e, _)| e)
         }?;
 
-        let src_path = self.audio_dir.join(&best_regular.file_name);
+        let src_path = self.audio_dir().join(&best_regular.file_name);
         let ext = src_path
             .extension()
             .and_then(|e| e.to_str())
@@ -441,9 +577,9 @@ impl CacheManager {
             .unwrap_or("mp3");
 
         let file_name = self.choose_library_song_filename(track, &t_key, ext);
-        let final_path = self.library_download_dir.join(&file_name);
+        let final_path = self.library_download_dir().join(&file_name);
         let part_path = self
-            .library_download_dir
+            .library_download_dir()
             .join(format!("{}.{}.part", file_name, uuid::Uuid::new_v4().simple()));
 
         let size_bytes = fs::copy(&src_path, &part_path).ok()?;
@@ -613,9 +749,9 @@ impl CacheManager {
 
         let ext = infer_audio_ext(&url, &content_type, &actual_quality);
         let file_name = self.choose_library_song_filename(&track, &t_key, ext);
-        let final_path = self.library_download_dir.join(&file_name);
+        let final_path = self.library_download_dir().join(&file_name);
         let part_path = self
-            .library_download_dir
+            .library_download_dir()
             .join(format!("{}.{}.part", file_name, uuid::Uuid::new_v4().simple()));
 
         let mut file = tokio::fs::File::create(&part_path)
@@ -720,7 +856,7 @@ impl CacheManager {
     ) -> Result<CachedAudioEntry, String> {
         let t_key = make_track_key(&track);
         let file_name = self.choose_library_song_filename(&track, &t_key, ext);
-        let final_path = self.library_download_dir.join(&file_name);
+        let final_path = self.library_download_dir().join(&file_name);
         fs::write(&final_path, bytes).map_err(|e| e.to_string())?;
 
         let now = now_epoch_secs();
@@ -776,7 +912,7 @@ impl CacheManager {
                         .is_some_and(|e| e.file_name.eq_ignore_ascii_case(&candidate))
                 })
                 .unwrap_or(false);
-            if owned_by_self || !self.library_download_dir.join(&candidate).exists() {
+            if owned_by_self || !self.library_download_dir().join(&candidate).exists() {
                 return candidate;
             }
         }
@@ -791,7 +927,7 @@ impl CacheManager {
         if tracks.is_empty() {
             return 0;
         }
-        let Ok(read_dir) = fs::read_dir(&self.library_download_dir) else {
+        let Ok(read_dir) = fs::read_dir(&self.library_download_dir()) else {
             return 0;
         };
 
@@ -854,7 +990,7 @@ impl CacheManager {
             if guard
                 .tracks
                 .get(&t_key)
-                .is_some_and(|e| is_valid_file(&self.library_download_dir.join(&e.file_name)))
+                .is_some_and(|e| is_valid_file(&self.library_download_dir().join(&e.file_name)))
             {
                 continue;
             }
@@ -965,7 +1101,7 @@ impl CacheManager {
         let removed = to_delete.len();
         if removed > 0 {
             for fname in to_delete {
-                let _ = fs::remove_file(self.library_download_dir.join(fname));
+                let _ = fs::remove_file(self.library_download_dir().join(fname));
             }
             let _ = self.persist_library_index();
         }
@@ -988,7 +1124,7 @@ impl CacheManager {
             guard.tracks.remove(track_key).map(|e| e.file_name)
         };
         if let Some(fname) = file_name {
-            let _ = fs::remove_file(self.library_download_dir.join(fname));
+            let _ = fs::remove_file(self.library_download_dir().join(fname));
             self.persist_library_index()?;
             Ok(true)
         } else {
@@ -1004,7 +1140,7 @@ impl CacheManager {
             names
         };
         for fname in files {
-            let _ = fs::remove_file(self.library_download_dir.join(fname));
+            let _ = fs::remove_file(self.library_download_dir().join(fname));
         }
         self.persist_library_index()
     }
@@ -1133,9 +1269,9 @@ impl CacheManager {
 
         let ext = infer_audio_ext(&url, &content_type, &actual_quality);
         let file_name = format!("{cache_key}.{ext}");
-        let final_path = self.audio_dir.join(&file_name);
+        let final_path = self.audio_dir().join(&file_name);
         let part_path = self
-            .audio_dir
+            .audio_dir()
             .join(format!("{cache_key}.{ext}.{}.part", uuid::Uuid::new_v4().simple()));
 
         let mut file = tokio::fs::File::create(&part_path)
@@ -1236,7 +1372,7 @@ impl CacheManager {
     ) -> Result<CachedAudioEntry, String> {
         let cache_key = make_audio_cache_key(&track.source, &track.id, requested_quality);
         let file_name = format!("{cache_key}.{ext}");
-        let final_path = self.audio_dir.join(&file_name);
+        let final_path = self.audio_dir().join(&file_name);
         fs::write(&final_path, bytes).map_err(|e| e.to_string())?;
 
         let now = now_epoch_secs();
@@ -1281,7 +1417,7 @@ impl CacheManager {
             });
         }
         for fname in to_delete {
-            let _ = fs::remove_file(self.audio_dir.join(fname));
+            let _ = fs::remove_file(self.audio_dir().join(fname));
         }
         let _ = self.persist_index();
 
@@ -1363,7 +1499,7 @@ impl CacheManager {
 
         if !removed_files.is_empty() {
             for fname in removed_files {
-                let _ = fs::remove_file(self.audio_dir.join(fname));
+                let _ = fs::remove_file(self.audio_dir().join(fname));
             }
             let _ = self.persist_index();
         }
@@ -1377,7 +1513,7 @@ impl CacheManager {
             let guard = self.index.read().ok()?;
             guard.lyrics.get(&l_key)?.file_name.clone()
         };
-        let path = self.lyrics_dir.join(&file_name);
+        let path = self.lyrics_dir().join(&file_name);
         let content = fs::read_to_string(&path).ok()?;
         let data: LyricData = serde_json::from_str(&content).ok()?;
         if data.lyric.trim().is_empty() {
@@ -1399,7 +1535,7 @@ impl CacheManager {
         }
         let l_key = make_lyric_cache_key(&track.source, &track.id);
         let file_name = format!("{l_key}.json");
-        let path = self.lyrics_dir.join(&file_name);
+        let path = self.lyrics_dir().join(&file_name);
         let bytes = serde_json::to_vec(data).map_err(|e| e.to_string())?;
         atomic_write(&path, &bytes)?;
 
@@ -1571,11 +1707,11 @@ impl CacheManager {
             api_entry_count,
             total_bytes: audio_bytes.saturating_add(lyric_bytes),
             max_bytes: max_cache_mb.saturating_mul(1024 * 1024),
-            cache_dir: self.cache_dir.to_string_lossy().to_string(),
+            cache_dir: self.cache_dir().to_string_lossy().to_string(),
             cache_enabled,
             library_download_count,
             library_download_bytes,
-            library_download_dir: self.library_download_dir.to_string_lossy().to_string(),
+            library_download_dir: self.library_download_dir().to_string_lossy().to_string(),
             library_download_enabled,
         }
     }
@@ -1596,7 +1732,7 @@ impl CacheManager {
             guard.audio.remove(cache_key).map(|e| e.file_name)
         };
         if let Some(fname) = file_name {
-            let _ = fs::remove_file(self.audio_dir.join(fname));
+            let _ = fs::remove_file(self.audio_dir().join(fname));
             self.persist_index()?;
             Ok(true)
         } else {
@@ -1629,10 +1765,10 @@ impl CacheManager {
                         });
                     }
                     for fname in to_delete {
-                        let _ = fs::remove_file(self.audio_dir.join(fname));
+                        let _ = fs::remove_file(self.audio_dir().join(fname));
                     }
                 } else {
-                    clear_directory(&self.audio_dir);
+                    clear_directory(&self.audio_dir());
                     if let Ok(mut guard) = self.index.write() {
                         guard.audio.clear();
                     }
@@ -1640,7 +1776,7 @@ impl CacheManager {
                 self.persist_index()?;
             }
             "lyrics" => {
-                clear_directory(&self.lyrics_dir);
+                clear_directory(&self.lyrics_dir());
                 if let Ok(mut guard) = self.index.write() {
                     guard.lyrics.clear();
                 }
@@ -1677,14 +1813,14 @@ impl CacheManager {
                         });
                     }
                     for fname in audio_del {
-                        let _ = fs::remove_file(self.audio_dir.join(fname));
+                        let _ = fs::remove_file(self.audio_dir().join(fname));
                     }
                     for fname in lyric_del {
-                        let _ = fs::remove_file(self.lyrics_dir.join(fname));
+                        let _ = fs::remove_file(self.lyrics_dir().join(fname));
                     }
                 } else {
-                    clear_directory(&self.audio_dir);
-                    clear_directory(&self.lyrics_dir);
+                    clear_directory(&self.audio_dir());
+                    clear_directory(&self.lyrics_dir());
                     if let Ok(mut guard) = self.index.write() {
                         guard.audio.clear();
                         guard.lyrics.clear();
@@ -1706,7 +1842,7 @@ impl CacheManager {
             .map_err(|e| e.to_string())?
             .clone();
         let bytes = serde_json::to_vec_pretty(&snapshot).map_err(|e| e.to_string())?;
-        atomic_write(&self.index_path, &bytes)
+        atomic_write(&self.index_path(), &bytes)
     }
 
     fn persist_library_index(&self) -> Result<(), String> {
@@ -1716,7 +1852,7 @@ impl CacheManager {
             .map_err(|e| e.to_string())?
             .clone();
         let bytes = serde_json::to_vec_pretty(&snapshot).map_err(|e| e.to_string())?;
-        atomic_write(&self.library_index_path, &bytes)
+        atomic_write(&self.library_index_path(), &bytes)
     }
 }
 
@@ -1884,6 +2020,55 @@ fn normalize_cache_match_key(raw: &str) -> String {
             }
         })
         .collect()
+}
+
+/// Move (rename, falling back to copy+delete for cross-device moves) every file
+/// directly inside `src` into `src`'s counterpart `dst`. Existing targets are never
+/// overwritten. Returns `(moved, failed)`.
+fn move_dir_contents(src: &Path, dst: &Path) -> (usize, usize) {
+    let Ok(entries) = fs::read_dir(src) else {
+        return (0, 0);
+    };
+    let mut moved = 0usize;
+    let mut failed = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name() else {
+            continue;
+        };
+        let target = dst.join(name);
+        if target.exists() {
+            continue;
+        }
+        match move_file(&path, &target) {
+            Ok(()) => moved += 1,
+            Err(_) => failed += 1,
+        }
+    }
+    (moved, failed)
+}
+
+fn move_file(src: &Path, dst: &Path) -> Result<(), String> {
+    match fs::rename(src, dst) {
+        Ok(()) => Ok(()),
+        Err(_) => match fs::copy(src, dst) {
+            Ok(_) => {
+                let _ = fs::remove_file(src);
+                Ok(())
+            }
+            Err(e) => Err(format!(
+                "无法迁移 {} -> {}: {e}",
+                src.display(),
+                dst.display()
+            )),
+        },
+    }
 }
 
 fn cleanup_orphan_part_files(dir: &Path) {

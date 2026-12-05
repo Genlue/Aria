@@ -344,6 +344,33 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.bordered)
             }
+
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("缓存位置")
+                        .font(.subheadline)
+                    Text(state.cache.cacheDir.path)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
+                Spacer()
+                Button("更改…") {
+                    chooseCacheLocation()
+                }
+                .buttonStyle(.bordered)
+                .disabled(state.isSyncingLibraryCache)
+
+                if !state.settings.cacheDir.isEmpty {
+                    Button("恢复默认") {
+                        applyCacheLocation(nil)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(state.isSyncingLibraryCache)
+                }
+            }
         }
     }
 
@@ -571,6 +598,31 @@ struct SettingsView: View {
         let dirUrl = URL(fileURLWithPath: state.settings.downloadDir, isDirectory: true)
         try? FileManager.default.createDirectory(at: dirUrl, withIntermediateDirectories: true)
         NSWorkspace.shared.open(dirUrl)
+    }
+
+    private func chooseCacheLocation() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = "选择缓存位置"
+        panel.message = "选择 Aria 缓存存放目录，已有缓存会自动迁移过去"
+        if panel.runModal() == .OK, let url = panel.url {
+            applyCacheLocation(url)
+        }
+    }
+
+    private func applyCacheLocation(_ root: URL?) {
+        let result = state.relocateCache(to: root)
+        refreshCacheStats()
+        if result.failed > 0 {
+            state.showToast("已迁移 \(result.moved) 个缓存文件，\(result.failed) 个失败（可能在占用中）")
+        } else if root == nil {
+            state.showToast("已恢复默认缓存位置，迁移 \(result.moved) 个文件")
+        } else {
+            state.showToast("缓存位置已更新，迁移 \(result.moved) 个文件")
+        }
     }
 
     private func syncWebDAVDraftsFromState() {

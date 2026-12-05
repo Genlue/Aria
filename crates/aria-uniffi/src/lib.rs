@@ -343,6 +343,7 @@ impl From<FfiAppSettings> for AppSettings {
             accent_color: s.accent_color,
             show_translation: s.show_translation,
             download_dir: s.download_dir,
+            cache_dir: String::new(),
             local_folders: s.local_folders,
             active_lx_source_id: s.active_lx_source_id,
             active_lx_source_ids: s.active_lx_source_ids,

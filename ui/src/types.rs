@@ -189,6 +189,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub download_dir: String,
     #[serde(default)]
+    pub cache_dir: String,
+    #[serde(default)]
     pub local_folders: Vec<String>,
     #[serde(default)]
     pub active_lx_source_id: Option<String>,
@@ -364,6 +366,7 @@ impl Default for AppSettings {
             accent_color: default_accent_color(),
             show_translation: true,
             download_dir: String::new(),
+            cache_dir: String::new(),
             local_folders: Vec::new(),
             active_lx_source_id: None,
             active_lx_source_ids: None,
@@ -518,6 +521,16 @@ pub struct CacheStats {
     pub library_download_dir: String,
     #[serde(default)]
     pub library_download_enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheLocationResult {
+    pub cache_dir: String,
+    pub library_download_dir: String,
+    pub custom_cache_dir: String,
+    pub moved_files: usize,
+    pub failed_files: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]

@@ -2,10 +2,10 @@ import Foundation
 
 /// Manages audio disk cache, library offline cache, and lyric disk cache on macOS.
 final class CacheService: @unchecked Sendable {
-    let cacheDir: URL
-    let audioDir: URL
-    let lyricsDir: URL
-    let libraryCacheDir: URL
+    private(set) var cacheDir: URL
+    private(set) var audioDir: URL
+    private(set) var lyricsDir: URL
+    private(set) var libraryCacheDir: URL
 
     private let lock = NSLock()
     private var audioIndex: [String: CachedAudioEntry] = [:]
@@ -13,21 +13,45 @@ final class CacheService: @unchecked Sendable {
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
-    init(baseDir: URL) {
+    /// `cacheRoot` overrides the default app-data layout: the root hosts `cache/`
+    /// (audio, lyrics, indexes) and `library_cache/` (offline library songs).
+    init(baseDir: URL, cacheRoot: URL? = nil) {
         let fm = FileManager.default
-        self.cacheDir = baseDir.appendingPathComponent("cache", isDirectory: true)
+        let root = cacheRoot ?? baseDir
+        self.cacheDir = root.appendingPathComponent("cache", isDirectory: true)
         self.audioDir = cacheDir.appendingPathComponent("audio", isDirectory: true)
         self.lyricsDir = cacheDir.appendingPathComponent("lyrics", isDirectory: true)
-        self.libraryCacheDir = baseDir.appendingPathComponent("library_cache", isDirectory: true)
+        self.libraryCacheDir = root.appendingPathComponent("library_cache", isDirectory: true)
 
         try? fm.createDirectory(at: audioDir, withIntermediateDirectories: true)
         try? fm.createDirectory(at: lyricsDir, withIntermediateDirectories: true)
         try? fm.createDirectory(at: libraryCacheDir, withIntermediateDirectories: true)
 
+        loadIndexesLocked()
+    }
+
+    /// Point this service at another cache root without touching the files
+    /// (used on launch when the user picked a custom location earlier).
+    func reopen(root: URL) {
+        let fm = FileManager.default
+        cacheDir = root.appendingPathComponent("cache", isDirectory: true)
+        audioDir = cacheDir.appendingPathComponent("audio", isDirectory: true)
+        lyricsDir = cacheDir.appendingPathComponent("lyrics", isDirectory: true)
+        libraryCacheDir = root.appendingPathComponent("library_cache", isDirectory: true)
+
+        try? fm.createDirectory(at: audioDir, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: lyricsDir, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: libraryCacheDir, withIntermediateDirectories: true)
+
+        lock.withLock { loadIndexesLocked() }
+    }
+
+    private func loadIndexesLocked() {
+        let fm = FileManager.default
         if let data = try? Data(contentsOf: cacheDir.appendingPathComponent("audio_index.json")),
            let idx = try? decoder.decode([String: CachedAudioEntry].self, from: data) {
             let valid = idx.filter { fm.fileExists(atPath: audioDir.appendingPathComponent($0.value.fileName).path) }
-            self.audioIndex = valid
+            audioIndex = valid
             if valid.count != idx.count {
                 persistAudioIndexLocked()
             }
@@ -35,11 +59,113 @@ final class CacheService: @unchecked Sendable {
         if let data = try? Data(contentsOf: libraryCacheDir.appendingPathComponent("index.json")),
            let idx = try? decoder.decode([String: CachedAudioEntry].self, from: data) {
             let valid = idx.filter { fm.fileExists(atPath: libraryCacheDir.appendingPathComponent($0.value.fileName).path) }
-            self.libraryIndex = valid
+            libraryIndex = valid
             if valid.count != idx.count {
                 persistLibraryIndexLocked()
             }
         }
+    }
+
+    // MARK: - Relocation
+
+    /// Move every cached file to `root` (the folder that hosts `cache/` and
+    /// `library_cache/`) and repoint this service at the new layout.
+    /// Returns the number of moved and failed (locked / permission) files.
+    @discardableResult
+    func relocate(toRoot root: URL) -> (moved: Int, failed: Int) {
+        let fm = FileManager.default
+        let newCacheDir = root.appendingPathComponent("cache", isDirectory: true)
+        let newAudioDir = newCacheDir.appendingPathComponent("audio", isDirectory: true)
+        let newLyricsDir = newCacheDir.appendingPathComponent("lyrics", isDirectory: true)
+        let newLibraryDir = root.appendingPathComponent("library_cache", isDirectory: true)
+
+        if newCacheDir.standardizedFileURL.path == cacheDir.standardizedFileURL.path,
+           newLibraryDir.standardizedFileURL.path == libraryCacheDir.standardizedFileURL.path {
+            return (0, 0)
+        }
+
+        try? fm.createDirectory(at: newAudioDir, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: newLyricsDir, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: newLibraryDir, withIntermediateDirectories: true)
+
+        let oldCacheDir = cacheDir
+        let oldAudioDir = audioDir
+        let oldLyricsDir = lyricsDir
+        let oldLibraryDir = libraryCacheDir
+
+        var moved = 0
+        var failed = 0
+        for (src, dst) in [(oldAudioDir, newAudioDir), (oldLyricsDir, newLyricsDir), (oldLibraryDir, newLibraryDir)] {
+            let result = Self.moveDirectoryContents(from: src, to: dst)
+            moved += result.0
+            failed += result.1
+        }
+        // The audio index lives next to (not inside) the audio folder.
+        let oldAudioIndex = oldCacheDir.appendingPathComponent("audio_index.json")
+        if fm.fileExists(atPath: oldAudioIndex.path) {
+            let target = newCacheDir.appendingPathComponent("audio_index.json")
+            if !fm.fileExists(atPath: target.path) {
+                do {
+                    try fm.moveItem(at: oldAudioIndex, to: target)
+                    moved += 1
+                } catch {
+                    failed += 1
+                }
+            }
+        }
+
+        cacheDir = newCacheDir
+        audioDir = newAudioDir
+        lyricsDir = newLyricsDir
+        libraryCacheDir = newLibraryDir
+
+        lock.withLock {
+            persistAudioIndexLocked()
+            persistLibraryIndexLocked()
+        }
+
+        for dir in [oldAudioDir, oldLyricsDir, oldLibraryDir, oldCacheDir] {
+            Self.removeIfEmpty(dir, fm: fm)
+        }
+        return (moved, failed)
+    }
+
+    private static func moveDirectoryContents(from src: URL, to dst: URL) -> (Int, Int) {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(
+            at: src,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return (0, 0)
+        }
+        var moved = 0
+        var failed = 0
+        for url in entries {
+            let name = url.lastPathComponent.lowercased()
+            if name.hasSuffix(".part") || name.hasSuffix(".tmp") { continue }
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
+            let target = dst.appendingPathComponent(url.lastPathComponent)
+            if fm.fileExists(atPath: target.path) { continue }
+            do {
+                try fm.moveItem(at: url, to: target)
+                moved += 1
+            } catch {
+                do {
+                    try fm.copyItem(at: url, to: target)
+                    try? fm.removeItem(at: url)
+                    moved += 1
+                } catch {
+                    failed += 1
+                }
+            }
+        }
+        return (moved, failed)
+    }
+
+    private static func removeIfEmpty(_ url: URL, fm: FileManager) {
+        guard let items = try? fm.contentsOfDirectory(atPath: url.path), items.isEmpty else { return }
+        try? fm.removeItem(at: url)
     }
 
     private func cacheKey(track: Track, quality: String) -> String {

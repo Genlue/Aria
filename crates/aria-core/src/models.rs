@@ -126,6 +126,9 @@ pub struct AppSettings {
     pub show_translation: bool,
     #[serde(default)]
     pub download_dir: String,
+    /// Custom cache root (hosts `cache/` and `library_cache/`). Empty = default app data dir.
+    #[serde(default)]
+    pub cache_dir: String,
     #[serde(default)]
     pub local_folders: Vec<String>,
     #[serde(default)]
@@ -302,6 +305,7 @@ impl Default for AppSettings {
             accent_color: default_accent_color(),
             show_translation: true,
             download_dir: String::new(),
+            cache_dir: String::new(),
             local_folders: Vec::new(),
             active_lx_source_id: None,
             active_lx_source_ids: None,

@@ -8,10 +8,11 @@ use wasm_bindgen_futures::JsFuture;
 
 use crate::types::{
     AppSettings, AudioProbeResult, BackupApplySummary, BackupImportMode, BackupInspectResult,
-    BackupScopeSelection, CacheStats, CachedAudioEntry, ChartInfo, DownloadRecord, LibraryState,
-    LxInitResult, LxResolvedUrl, LxSourceMeta, LyricData, PlayerRuntimeStatus, PlaylistDetail,
-    PlaylistSummary, SearchResult, StreamInfo, Track, TrackPlayStat, UpdateInfo, UserPlaylist,
-    WebDavConfig, WebDavDownloadResult, WebDavTestResult, WebDavUploadResult,
+    BackupScopeSelection, CacheLocationResult, CacheStats, CachedAudioEntry, ChartInfo,
+    DownloadRecord, LibraryState, LxInitResult, LxResolvedUrl, LxSourceMeta, LyricData,
+    PlayerRuntimeStatus, PlaylistDetail, PlaylistSummary, SearchResult, StreamInfo, Track,
+    TrackPlayStat, UpdateInfo, UserPlaylist, WebDavConfig, WebDavDownloadResult, WebDavTestResult,
+    WebDavUploadResult,
 };
 
 fn global_window() -> Option<web_sys::Window> {
@@ -464,6 +465,26 @@ pub async fn cache_cached_keys() -> Result<Vec<String>, String> {
         return Ok(Vec::new());
     }
     invoke_empty("cache_cached_keys").await
+}
+
+pub async fn cache_pick_location() -> Result<Option<String>, String> {
+    if !has_tauri() {
+        return Ok(None);
+    }
+    invoke_empty("cache_pick_location").await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SetCacheLocationArgs<'a> {
+    dir: Option<&'a str>,
+}
+
+pub async fn cache_set_location(dir: Option<&str>) -> Result<CacheLocationResult, String> {
+    if !has_tauri() {
+        return Err("Tauri runtime unavailable".to_string());
+    }
+    invoke("cache_set_location", &SetCacheLocationArgs { dir }).await
 }
 
 #[derive(Serialize)]
