@@ -296,14 +296,22 @@ final class AriaAppState {
                     }
                 }
                 self.isDownloadingUpdate = false
-                UpdateService.openDownloadedUpdate(at: fileUrl)
-                self.showToast("更新包下载完成，正在打开安装")
+                self.showToast("更新包下载完成，正在打开安装镜像并退出 Aria…")
+                UpdateService.openDownloadedUpdateAndQuit(at: fileUrl) { [weak self] in
+                    self?.prepareForTermination()
+                }
             } catch {
                 self.isDownloadingUpdate = false
                 self.updateErrorMessage = error.localizedDescription
                 self.showToast("下载更新失败：\(error.localizedDescription)")
             }
         }
+    }
+
+    func prepareForTermination() {
+        player.stop()
+        audioProxy.stop()
+        _ = try? storage.saveSettings(settings)
     }
 
     // MARK: - Playback Controls & Queue

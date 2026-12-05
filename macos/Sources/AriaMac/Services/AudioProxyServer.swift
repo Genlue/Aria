@@ -42,6 +42,11 @@ final class AudioProxyServer: @unchecked Sendable {
         listener = l
     }
 
+    func stop() {
+        listener?.cancel()
+        listener = nil
+    }
+
     func register(url: String, headers: [String: String] = [:]) -> String {
         let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         queue.async(flags: .barrier) {

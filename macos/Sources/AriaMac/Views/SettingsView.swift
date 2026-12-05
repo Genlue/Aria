@@ -129,7 +129,7 @@ struct SettingsView: View {
                             Button {
                                 state.downloadAndOpenUpdate()
                             } label: {
-                                Label("下载并安装更新 (.dmg)", systemImage: "arrow.down.doc")
+                                Label("下载并打开更新包 (.dmg)", systemImage: "arrow.down.doc")
                             }
                             .buttonStyle(.borderedProminent)
                             .disabled(state.isDownloadingUpdate)
@@ -139,6 +139,12 @@ struct SettingsView: View {
                             Link("前往 Release 页面", destination: releaseUrl)
                                 .font(.callout)
                         }
+                    }
+
+                    if info.hasUpdate {
+                        Text("打开 .dmg 安装包时会自动退出当前 Aria，拖入「Applications / 应用程序」即可无冲突覆盖升级。")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                     }
 
                     if !info.releaseNotes.isEmpty {

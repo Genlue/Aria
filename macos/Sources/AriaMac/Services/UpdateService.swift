@@ -279,6 +279,21 @@ final class UpdateService: Sendable {
         NSWorkspace.shared.open(fileUrl)
     }
 
+    static func openDownloadedUpdateAndQuit(
+        at fileUrl: URL,
+        prepareQuit: @escaping @MainActor @Sendable () -> Void
+    ) {
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.open(fileUrl, configuration: config) { _, _ in
+            Task { @MainActor in
+                prepareQuit()
+                try? await Task.sleep(for: .milliseconds(700))
+                NSApplication.shared.terminate(nil)
+            }
+        }
+    }
+
     @discardableResult
     static func openReleasePage(_ urlString: String) -> Bool {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)

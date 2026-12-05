@@ -1599,11 +1599,11 @@ async fn library_download_cache_is_independent_unlimited_song_file_and_prunes_on
 
     // 7. Verify AppSettings defaults & camelCase roundtrip for new settings
     let decoded_settings: AppSettings = serde_json::from_str("{}").expect("default settings");
-    assert!(decoded_settings.library_download_cache_enabled);
+    assert!(!decoded_settings.library_download_cache_enabled);
     assert_eq!(decoded_settings.favorites_sort, "added_desc");
     assert_eq!(decoded_settings.page_size, 50);
     let settings_json = serde_json::to_value(&decoded_settings).unwrap();
-    assert_eq!(settings_json["libraryDownloadCacheEnabled"], true);
+    assert_eq!(settings_json["libraryDownloadCacheEnabled"], false);
     assert_eq!(settings_json["favoritesSort"], "added_desc");
     assert_eq!(settings_json["pageSize"], 50);
 

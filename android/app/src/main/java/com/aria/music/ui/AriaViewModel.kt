@@ -40,10 +40,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.guava.await
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicInteger
 import uniffi.aria_uniffi.FfiAppSettings
 import uniffi.aria_uniffi.FfiCacheStats
 import uniffi.aria_uniffi.FfiChartInfo
@@ -300,6 +305,10 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
                     cacheStats = cache,
                     appVersion = ver
                 )
+            }
+            if (lib.favorites.isNotEmpty()) {
+                favCache.adoptExistingFiles(lib.favorites, syncManifestAfter = false)
+                refreshFavoriteCacheSnapshot()
             }
             launchLxSync(lib.settings, triggerFavCache = true)
             loadDiscoverData(_ui.value.discoverSource)
@@ -1032,13 +1041,28 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setFavoriteCacheTreeUri(uri: Uri?) {
         viewModelScope.launch {
-            showToast("正在更新缓存路径…")
+            showToast("正在更新并扫描缓存路径…")
             favCache.setCustomDirectoryTreeUri(uri)
+            val adopted = favCache.adoptExistingFiles(_ui.value.favorites)
             refreshFavoriteCacheSnapshot()
-            showToast("收藏缓存路径已更新：${favCache.getDisplayPath()}")
+            val pathLabel = favCache.getDisplayPath()
+            if (adopted > 0) {
+                showToast("已更新缓存路径并识别 $adopted 首已有缓存：$pathLabel")
+            } else {
+                showToast("收藏缓存路径已更新：$pathLabel")
+            }
             if (favCache.isAutoCacheEnabled()) {
                 launchFavoriteCacheSync()
             }
+        }
+    }
+
+    fun scanExistingFavoriteCache() {
+        viewModelScope.launch {
+            val adopted = favCache.adoptExistingFiles(_ui.value.favorites)
+            refreshFavoriteCacheSnapshot()
+            val total = _ui.value.favoriteCache.cachedCount
+            showToast(if (adopted > 0) "已识别 $adopted 首已有缓存文件（共 $total 首）" else "扫描完成，当前已缓存 $total 首")
         }
     }
 
@@ -1071,51 +1095,72 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
         favCacheSyncJob?.cancel()
         favCacheSyncJob = viewModelScope.launch {
             lxSyncJob?.join()
+            val favList = _ui.value.favorites
             val favKeys = _ui.value.favoriteKeys
+            val adopted = favCache.adoptExistingFiles(favList, syncManifestAfter = false)
             favCache.pruneNotInFavorites(favKeys)
             refreshFavoriteCacheSnapshot()
 
             if (!favCache.isAutoCacheEnabled()) return@launch
-            val pending = _ui.value.favorites.filter {
+            val pending = favList.filter {
                 it.source != "local" &&
                     !favCache.hasValidCache(it.trackKey()) &&
                     !favCache.isTrackUnrecognized(it.trackKey())
             }
             if (pending.isEmpty()) {
+                if (adopted > 0) {
+                    withContext(Dispatchers.IO) { favCache.syncPortableManifestNow() }
+                }
                 if (forceShowNotice) {
-                    showToast("收藏歌曲已全部完成缓存")
+                    showToast(
+                        if (adopted > 0) "已识别 $adopted 首本地缓存，收藏已全部就绪"
+                        else "收藏歌曲已全部完成缓存"
+                    )
                 }
                 return@launch
             }
             if (forceShowNotice) {
-                showToast("开始提前缓存 ${pending.size} 首收藏歌曲…")
+                val msg = if (adopted > 0) {
+                    "已识别 $adopted 首本地缓存，继续同步剩余 ${pending.size} 首…"
+                } else {
+                    "开始提前缓存 ${pending.size} 首收藏歌曲…"
+                }
+                showToast(msg)
             }
 
             val total = pending.size
-            var done = 0
-            for (track in pending) {
-                currentCoroutineContext().ensureActive()
-                if (!favCache.isAutoCacheEnabled()) break
-                val tKey = track.trackKey()
-                if (tKey !in _ui.value.favoriteKeys || favCache.hasValidCache(tKey)) {
-                    done++
-                    continue
-                }
-                refreshFavoriteCacheSnapshot(
-                    isSyncing = true,
-                    syncingTrackName = track.name,
-                    syncingDone = done,
-                    syncingTotal = total
-                )
-                runCatching { cacheSingleFavoriteTrack(track) }
-                done++
-                refreshFavoriteCacheSnapshot(
-                    isSyncing = true,
-                    syncingTrackName = track.name,
-                    syncingDone = done,
-                    syncingTotal = total
-                )
+            val doneCount = AtomicInteger(0)
+            val sem = Semaphore(3)
+            coroutineScope {
+                pending.map { track ->
+                    async {
+                        sem.withPermit {
+                            currentCoroutineContext().ensureActive()
+                            if (!favCache.isAutoCacheEnabled()) return@withPermit
+                            val tKey = track.trackKey()
+                            if (tKey !in _ui.value.favoriteKeys || favCache.hasValidCache(tKey)) {
+                                doneCount.incrementAndGet()
+                                return@withPermit
+                            }
+                            refreshFavoriteCacheSnapshot(
+                                isSyncing = true,
+                                syncingTrackName = track.name,
+                                syncingDone = doneCount.get(),
+                                syncingTotal = total
+                            )
+                            runCatching { cacheSingleFavoriteTrack(track) }
+                            val finished = doneCount.incrementAndGet()
+                            refreshFavoriteCacheSnapshot(
+                                isSyncing = true,
+                                syncingTrackName = track.name,
+                                syncingDone = finished,
+                                syncingTotal = total
+                            )
+                        }
+                    }
+                }.awaitAll()
             }
+            withContext(Dispatchers.IO) { favCache.syncPortableManifestNow() }
             refreshFavoriteCacheSnapshot(
                 isSyncing = false,
                 syncingTrackName = null,
@@ -1236,8 +1281,6 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
             } catch (_: Throwable) {
                 null
             } ?: continue
-            val probeOk = runCatching { repo.audioProbeUrl(lxRes.url).ok }.getOrDefault(false)
-            if (!probeOk) continue
             val proxyUrl = repo.audioProxyRegister(lxRes.url, null, null, lxRes.quality, resolveTrack.source)
 
             when (val outcome = favCache.downloadAndValidateToTemp(proxyUrl, emptyMap(), lxRes.quality)) {
@@ -1913,10 +1956,13 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         applyEqualizerBands(lib.settings.eqBands)
-        favCache.pruneNotInFavorites(favKeys)
-        refreshFavoriteCacheSnapshot()
-        launchLxSync(lib.settings, triggerFavCache = true)
-        refreshCacheStats()
+        viewModelScope.launch {
+            favCache.adoptExistingFiles(lib.favorites, syncManifestAfter = false)
+            favCache.pruneNotInFavorites(favKeys)
+            refreshFavoriteCacheSnapshot()
+            launchLxSync(lib.settings, triggerFavCache = true)
+            refreshCacheStats()
+        }
     }
 
     // ---- App Update ----

@@ -134,7 +134,7 @@ pub struct AppSettings {
     pub active_lx_source_ids: Option<Vec<String>>,
     #[serde(default = "default_true")]
     pub protect_favorite_cache: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub library_download_cache_enabled: bool,
     #[serde(default = "default_favorites_sort")]
     pub favorites_sort: String,
@@ -306,7 +306,7 @@ impl Default for AppSettings {
             active_lx_source_id: None,
             active_lx_source_ids: None,
             protect_favorite_cache: true,
-            library_download_cache_enabled: true,
+            library_download_cache_enabled: false,
             favorites_sort: default_favorites_sort(),
             page_size: default_page_size(),
             cache_enabled: true,

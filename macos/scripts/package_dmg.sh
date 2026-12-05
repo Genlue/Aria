@@ -6,7 +6,7 @@ cd "$ROOT_DIR"
 
 APP_NAME="Aria"
 BUNDLE_ID="com.aria.music"
-VERSION="${1:-1.6.0}"
+VERSION="${1:-1.6.1}"
 DIST_DIR="$ROOT_DIR/dist"
 APP_DIR="$DIST_DIR/${APP_NAME}.app"
 DMG_PATH="$DIST_DIR/${APP_NAME}-${VERSION}-macOS.dmg"

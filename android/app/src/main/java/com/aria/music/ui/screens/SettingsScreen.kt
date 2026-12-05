@@ -414,6 +414,12 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                         ) {
                             Text(if (fc.isSyncing) "缓存中…" else "立即同步缓存")
                         }
+                        LiquidGlassButton(
+                            onClick = { vm.scanExistingFavoriteCache() },
+                            enabled = !fc.isSyncing
+                        ) {
+                            Text("识别已有缓存")
+                        }
                         LiquidGlassButton(onClick = { vm.clearFavoriteCache() }) {
                             Text("清空喜欢缓存")
                         }

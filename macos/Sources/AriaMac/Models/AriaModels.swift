@@ -256,7 +256,7 @@ struct AppSettings: Codable, Hashable, Sendable {
     var activeLxSourceId: String? = nil
     var activeLxSourceIds: [String]? = nil
     var protectFavoriteCache: Bool = true
-    var libraryDownloadCacheEnabled: Bool = true
+    var libraryDownloadCacheEnabled: Bool = false
     var favoritesSort: String = "added_desc"
     var pageSize: UInt32 = 50
     var cacheEnabled: Bool = true

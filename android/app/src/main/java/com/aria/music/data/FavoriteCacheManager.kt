@@ -92,7 +92,7 @@ data class UnrecognizedEntry(
 )
 
 data class FavoriteCacheSnapshot(
-    val enabled: Boolean = true,
+    val enabled: Boolean = false,
     val customTreeUri: String? = null,
     val displayPath: String = "",
     val cachedCount: Int = 0,
@@ -145,7 +145,7 @@ class FavoriteCacheManager(private val context: Context) {
         return File(base, "Aria/FavoriteCache").apply { mkdirs() }
     }
 
-    fun isAutoCacheEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_CACHE, true)
+    fun isAutoCacheEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_CACHE, false)
 
     fun setAutoCacheEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_AUTO_CACHE, enabled).apply()
@@ -501,7 +501,306 @@ class FavoriteCacheManager(private val context: Context) {
             entries.putAll(newMap)
             persistIndexLocked()
         }
+        if (newMap.isNotEmpty()) {
+            writePortableManifest(targetSaf)
+        }
         true
+    }
+
+    // ---- Fast Adoption & Recognition of Previously Cached Files (e.g. After Reinstall) ----
+
+    private data class DiskAudioCandidate(
+        val fileName: String,
+        val uriString: String,
+        val isSaf: Boolean,
+        val sizeBytes: Long,
+        val stemNorm: String,
+        val file: File?
+    )
+
+    /**
+     * Scans the active favorite cache directory (SAF tree or default internal/external folder)
+     * in a single O(N) pass and adopts existing audio files matching [favorites] into the local index.
+     * Ensures uninstall + reinstall recognizes previously downloaded files immediately without re-downloading.
+     */
+    suspend fun adoptExistingFiles(
+        favorites: List<FfiTrack>,
+        syncManifestAfter: Boolean = true
+    ): Int = withContext(Dispatchers.IO) {
+        val nonLocalFavs = favorites.filter { it.source != "local" }
+        if (nonLocalFavs.isEmpty()) return@withContext 0
+
+        val safTree = activeSafTreeUri()
+        val dirEntries = scanActiveDirectoryAudioFiles(safTree)
+        if (dirEntries.isEmpty()) return@withContext 0
+
+        val byExactFile = HashMap<String, DiskAudioCandidate>(dirEntries.size * 2)
+        val byStem = HashMap<String, MutableList<DiskAudioCandidate>>(dirEntries.size * 2)
+        for (item in dirEntries) {
+            byExactFile[item.fileName.lowercase()] = item
+            if (item.stemNorm.isNotEmpty()) {
+                byStem.getOrPut(item.stemNorm) { mutableListOf() }.add(item)
+            }
+        }
+
+        val manifestMap = readPortableManifest(safTree)
+        val newlyAdopted = LinkedHashMap<String, FavoriteCacheEntry>()
+        val usedFiles = HashSet<String>()
+
+        synchronized(lock) {
+            for (existing in entries.values) {
+                usedFiles.add(existing.fileName.lowercase())
+            }
+        }
+
+        for (track in nonLocalFavs) {
+            val tKey = track.trackKey()
+            val alreadyValid = synchronized(lock) { entries[tKey] }?.let { entryExistsAndValid(it) } == true
+            if (alreadyValid) continue
+
+            // 1. Exact match via portable manifest written in the cache directory itself
+            val manifestEntry = manifestMap[tKey]
+            val manifestFile = manifestEntry?.let { byExactFile[it.fileName.lowercase()] }
+            if (manifestEntry != null && manifestFile != null) {
+                if (manifestEntry.durationMs in 1L until MIN_VALID_AUDIO_DURATION_MS) continue
+                val adopted = manifestEntry.copy(
+                    fileUri = manifestFile.uriString,
+                    isSafUri = manifestFile.isSaf,
+                    sizeBytes = manifestFile.sizeBytes
+                )
+                newlyAdopted[tKey] = adopted
+                usedFiles.add(manifestFile.fileName.lowercase())
+                continue
+            }
+
+            // 2. Heuristic match against "<Artist> - <Title>.<ext>" or "<Title> - <Artist>.<ext>"
+            val matched = findBestAudioMatchForTrack(track, byStem, usedFiles) ?: continue
+            val qualityGuess = if (matched.fileName.endsWith(".flac", ignoreCase = true)) "flac" else "320k"
+            val estDur = if (track.durationMs > 0UL) track.durationMs.toLong() else 0L
+            newlyAdopted[tKey] = FavoriteCacheEntry(
+                trackKey = tKey,
+                source = track.source,
+                id = track.id,
+                name = track.name,
+                artist = track.artist,
+                fileName = matched.fileName,
+                fileUri = matched.uriString,
+                isSafUri = matched.isSaf,
+                quality = qualityGuess,
+                actualSource = track.source,
+                lxSourceId = null,
+                durationMs = estDur,
+                sizeBytes = matched.sizeBytes,
+                cachedAt = System.currentTimeMillis()
+            )
+            usedFiles.add(matched.fileName.lowercase())
+        }
+
+        if (newlyAdopted.isNotEmpty()) {
+            synchronized(lock) {
+                entries.putAll(newlyAdopted)
+                persistIndexLocked()
+            }
+            if (syncManifestAfter) {
+                writePortableManifest(safTree)
+            }
+        }
+        newlyAdopted.size
+    }
+
+    private fun scanActiveDirectoryAudioFiles(safTree: Uri?): List<DiskAudioCandidate> {
+        val result = ArrayList<DiskAudioCandidate>()
+        if (safTree != null) {
+            runCatching {
+                val cr = context.contentResolver
+                val treeDocId = DocumentsContract.getTreeDocumentId(safTree)
+                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(safTree, treeDocId)
+                cr.query(
+                    childrenUri,
+                    arrayOf(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_SIZE,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE
+                    ),
+                    null,
+                    null,
+                    null
+                )?.use { c ->
+                    val idIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val sizeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                    val mimeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    while (c.moveToNext()) {
+                        val docId = if (idIdx >= 0) c.getString(idIdx) else null
+                        val name = if (nameIdx >= 0) c.getString(nameIdx) else null
+                        if (docId.isNullOrBlank() || name.isNullOrBlank()) continue
+                        val mime = if (mimeIdx >= 0 && !c.isNull(mimeIdx)) c.getString(mimeIdx) else ""
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) continue
+                        if (!isSupportedAudioFilename(name)) continue
+                        val sz = if (sizeIdx >= 0 && !c.isNull(sizeIdx)) c.getLong(sizeIdx) else MIN_AUDIO_BYTES
+                        if (sz in 0 until MIN_AUDIO_BYTES) continue
+                        val docUri = DocumentsContract.buildDocumentUriUsingTree(safTree, docId)
+                        val stem = stripExtensionAndTag(name)
+                        result.add(
+                            DiskAudioCandidate(
+                                fileName = name,
+                                uriString = docUri.toString(),
+                                isSaf = true,
+                                sizeBytes = sz,
+                                stemNorm = normalizeMatchKey(stem),
+                                file = null
+                            )
+                        )
+                    }
+                }
+            }
+        } else {
+            val files = defaultCacheDir().listFiles().orEmpty()
+            for (f in files) {
+                if (!f.isFile || !isSupportedAudioFilename(f.name)) continue
+                val len = f.length()
+                if (len < MIN_AUDIO_BYTES) continue
+                val stem = stripExtensionAndTag(f.name)
+                result.add(
+                    DiskAudioCandidate(
+                        fileName = f.name,
+                        uriString = Uri.fromFile(f).toString(),
+                        isSaf = false,
+                        sizeBytes = len,
+                        stemNorm = normalizeMatchKey(stem),
+                        file = f
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    private fun isSupportedAudioFilename(name: String): Boolean {
+        val lower = name.lowercase()
+        if (lower.startsWith(".") || lower.endsWith(".part") || lower.endsWith(".tmp")) return false
+        val ext = lower.substringAfterLast('.', "")
+        return ext in setOf("mp3", "flac", "m4a", "ogg", "opus", "wav", "aac")
+    }
+
+    private fun stripExtensionAndTag(fileName: String): String {
+        val noExt = fileName.substringBeforeLast('.')
+        return noExt.replace(Regex("\\s*\\[(wy|tx|kg|kw|local)_[^\\]]+\\]$", RegexOption.IGNORE_CASE), "")
+    }
+
+    private fun normalizeMatchKey(raw: String): String {
+        return raw.lowercase()
+            .replace(Regex("[\\s\\p{Punct}·•—–-]+"), "")
+            .trim()
+    }
+
+    private fun findBestAudioMatchForTrack(
+        track: FfiTrack,
+        byStem: Map<String, List<DiskAudioCandidate>>,
+        usedFiles: Set<String>
+    ): DiskAudioCandidate? {
+        val cleanTitle = track.name.trim()
+        val cleanArtist = track.artist.trim()
+        val primaryArtist = cleanArtist.split('/', ',', '、', '&').firstOrNull()?.trim().orEmpty()
+
+        val candidateStems = linkedSetOf<String>().apply {
+            if (cleanArtist.isNotEmpty()) {
+                add(normalizeMatchKey("$cleanArtist - $cleanTitle"))
+                add(normalizeMatchKey(sanitizeFilename("$cleanArtist - $cleanTitle")))
+                add(normalizeMatchKey("$cleanTitle - $cleanArtist"))
+            }
+            if (primaryArtist.isNotEmpty() && primaryArtist != cleanArtist) {
+                add(normalizeMatchKey("$primaryArtist - $cleanTitle"))
+                add(normalizeMatchKey(sanitizeFilename("$primaryArtist - $cleanTitle")))
+            }
+        }
+
+        for (key in candidateStems) {
+            if (key.isEmpty()) continue
+            val hits = byStem[key].orEmpty().filter { it.fileName.lowercase() !in usedFiles }
+            if (hits.isNotEmpty()) {
+                return hits.maxByOrNull { it.sizeBytes }
+            }
+        }
+
+        // Exact title-only match when unambiguous (e.g. files saved without artist or single unique match)
+        val titleNorm = normalizeMatchKey(cleanTitle)
+        if (titleNorm.length >= 2) {
+            val direct = byStem[titleNorm].orEmpty().filter { it.fileName.lowercase() !in usedFiles }
+            if (direct.size == 1) return direct.first()
+        }
+        return null
+    }
+
+    private fun readPortableManifest(safTree: Uri?): Map<String, FavoriteCacheEntry> {
+        val text = runCatching {
+            if (safTree != null) {
+                val cr = context.contentResolver
+                val treeDocId = DocumentsContract.getTreeDocumentId(safTree)
+                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(safTree, treeDocId)
+                var manifestUri: Uri? = null
+                cr.query(
+                    childrenUri,
+                    arrayOf(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME
+                    ),
+                    null,
+                    null,
+                    null
+                )?.use { c ->
+                    val idIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    while (c.moveToNext()) {
+                        val n = if (nameIdx >= 0) c.getString(nameIdx) else null
+                        if (n == PORTABLE_MANIFEST_NAME && idIdx >= 0) {
+                            manifestUri = DocumentsContract.buildDocumentUriUsingTree(safTree, c.getString(idIdx))
+                            break
+                        }
+                    }
+                }
+                manifestUri?.let { u -> cr.openInputStream(u)?.bufferedReader()?.use { it.readText() } }
+            } else {
+                val f = File(defaultCacheDir(), PORTABLE_MANIFEST_NAME)
+                if (f.exists()) f.readText() else null
+            }
+        }.getOrNull() ?: return emptyMap()
+
+        val result = LinkedHashMap<String, FavoriteCacheEntry>()
+        runCatching {
+            val root = JSONObject(text)
+            for (k in root.keys()) {
+                root.optJSONObject(k)?.let { obj ->
+                    FavoriteCacheEntry.fromJson(obj)?.let { result[k] = it }
+                }
+            }
+        }
+        return result
+    }
+
+    private fun writePortableManifest(safTree: Uri? = activeSafTreeUri()) {
+        val snapshotJson = synchronized(lock) {
+            val root = JSONObject()
+            for ((k, v) in entries) {
+                root.put(k, v.toJson())
+            }
+            root.toString(2)
+        }
+        runCatching {
+            if (safTree != null) {
+                val docUri = createOrReplaceSafFile(safTree, PORTABLE_MANIFEST_NAME, "application/json") ?: return
+                context.contentResolver.openOutputStream(docUri, "w")?.use { out ->
+                    out.write(snapshotJson.toByteArray(Charsets.UTF_8))
+                }
+            } else {
+                atomicWriteText(File(defaultCacheDir(), PORTABLE_MANIFEST_NAME), snapshotJson)
+            }
+        }
+    }
+
+    fun syncPortableManifestNow() {
+        writePortableManifest(activeSafTreeUri())
     }
 
     private fun migrateSingleEntry(entry: FavoriteCacheEntry, targetSaf: Uri?): FavoriteCacheEntry? {
@@ -797,6 +1096,7 @@ class FavoriteCacheManager(private val context: Context) {
     companion object {
         private const val KEY_AUTO_CACHE = "auto_cache_favorites"
         private const val KEY_CUSTOM_TREE_URI = "custom_tree_uri"
+        private const val PORTABLE_MANIFEST_NAME = ".aria_cache_index.json"
 
         fun probeLocalAudioDurationMs(file: File): Long {
             val retriever = MediaMetadataRetriever()
