@@ -111,6 +111,8 @@ data class AriaUiState(
     val favorites: List<FfiTrack> = emptyList(),
     val favoriteKeys: Set<String> = emptySet(),
     val playlists: List<FfiUserPlaylist> = emptyList(),
+    val librarySubTab: Int = 0,
+    val openedUserPlaylistId: String? = null,
     val history: List<FfiTrack> = emptyList(),
     val playStats: List<FfiTrackPlayStat> = emptyList(),
     val downloads: List<FfiDownloadRecord> = emptyList(),
@@ -1489,11 +1491,59 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setLibrarySubTab(tab: Int) {
+        _ui.update { it.copy(librarySubTab = tab.coerceIn(0, 3)) }
+    }
+
+    fun openUserPlaylist(playlistId: String?) {
+        _ui.update { state ->
+            if (playlistId == null) {
+                state.copy(openedUserPlaylistId = null)
+            } else {
+                state.copy(
+                    activeTab = MainTab.LIBRARY,
+                    librarySubTab = 1,
+                    openedUserPlaylistId = playlistId
+                )
+            }
+        }
+    }
+
+    fun togglePlaylistPinned(playlist: FfiUserPlaylist) {
+        val nextPinned = !playlist.pinned
+        viewModelScope.launch {
+            runCatching {
+                repo.updatePlaylist(
+                    playlistId = playlist.id,
+                    name = playlist.name,
+                    description = null,
+                    coverUrl = null,
+                    pinned = nextPinned
+                )
+            }.onSuccess { updated ->
+                val sortedIds = (_ui.value.playlists.map { if (it.id == updated.id) updated else it })
+                    .sortedBy { !it.pinned }
+                    .map { it.id }
+                val reordered = runCatching { repo.reorderPlaylists(sortedIds) }
+                    .getOrElse { repo.loadLibrary().playlists }
+                _ui.update { it.copy(playlists = reordered) }
+                showToast(if (nextPinned) "已添加到快捷歌单「${updated.name}」" else "已从快捷歌单移除「${updated.name}」")
+            }.onFailure {
+                showToast("操作失败：${it.message ?: "未知错误"}")
+            }
+        }
+    }
+
     fun deletePlaylist(id: String) {
         viewModelScope.launch {
             repo.deletePlaylist(id)
             val lib = repo.loadLibrary()
-            _ui.update { it.copy(playlists = lib.playlists) }
+            _ui.update { state ->
+                state.copy(
+                    playlists = lib.playlists,
+                    openedUserPlaylistId = if (state.openedUserPlaylistId == id) null else state.openedUserPlaylistId
+                )
+            }
         }
     }
 

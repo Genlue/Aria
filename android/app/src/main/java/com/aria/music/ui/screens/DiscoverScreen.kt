@@ -2,6 +2,7 @@ package com.aria.music.ui.screens
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -162,6 +164,7 @@ fun DiscoverScreen(state: AriaUiState, vm: AriaViewModel) {
     val mainListState = rememberLazyListState()
     val playlistRowState = rememberLazyListState()
     val chartChipRowState = rememberLazyListState()
+    val quickPlaylists = remember(state.playlists) { state.playlists.filter { it.pinned } }
 
     LazyColumn(
         state = mainListState,
@@ -232,6 +235,86 @@ fun DiscoverScreen(state: AriaUiState, vm: AriaViewModel) {
                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("重新加载")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (quickPlaylists.isNotEmpty()) {
+            item(key = "quick_playlists_section", contentType = "quick_playlists_section") {
+                Column(modifier = Modifier.padding(top = 18.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PushPin,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "快捷歌单",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(
+                            items = quickPlaylists,
+                            key = { "quick_${it.id}" },
+                            contentType = { "quick_playlist_card" }
+                        ) { pl ->
+                            val cover = pl.coverUrl ?: pl.tracks.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl
+                            Column(
+                                modifier = Modifier
+                                    .width(144.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .liquidGlassSurface(shape = RoundedCornerShape(18.dp))
+                                    .clickable { vm.openUserPlaylist(pl.id) }
+                                    .padding(8.dp)
+                            ) {
+                                Box(modifier = Modifier.size(128.dp)) {
+                                    CoverArtwork(url = cover, size = 128.dp, cornerRadius = 12.dp)
+                                    if (pl.tracks.isNotEmpty()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(6.dp)
+                                        ) {
+                                            LiquidGlassIconButton(
+                                                onClick = { vm.playTracks(pl.tracks, 0) },
+                                                icon = Icons.Rounded.PlayArrow,
+                                                contentDescription = "播放快捷歌单",
+                                                size = 32.dp,
+                                                iconSize = 18.dp
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = pl.name,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${pl.tracks.size} 首歌曲",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }

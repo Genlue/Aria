@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -581,11 +582,12 @@ fun PlaylistPickerSheet(
                 }
             }
             Spacer(Modifier.height(12.dp))
+            val orderedPlaylists = remember(playlists) { playlists.sortedBy { !it.pinned } }
             LazyColumn(
                 modifier = Modifier.height(260.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                itemsIndexed(playlists) { _, pl ->
+                itemsIndexed(orderedPlaylists) { _, pl ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -596,7 +598,21 @@ fun PlaylistPickerSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(pl.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (pl.pinned) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PushPin,
+                                    contentDescription = "快捷歌单",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Text(pl.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                        }
                         Text(
                             "${pl.tracks.size} 首",
                             style = MaterialTheme.typography.labelMedium,

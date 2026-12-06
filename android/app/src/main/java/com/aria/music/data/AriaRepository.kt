@@ -233,6 +233,18 @@ class AriaRepository(private val context: Context) {
     suspend fun createPlaylist(name: String, tracks: List<FfiTrack> = emptyList()): FfiUserPlaylist =
         withContext(Dispatchers.IO) { core.libraryCreatePlaylist(name, null, null, false, tracks) }
 
+    suspend fun updatePlaylist(
+        playlistId: String,
+        name: String,
+        description: String? = null,
+        coverUrl: String? = null,
+        pinned: Boolean? = null
+    ): FfiUserPlaylist =
+        withContext(Dispatchers.IO) { core.libraryUpdatePlaylist(playlistId, name, description, coverUrl, pinned) }
+
+    suspend fun reorderPlaylists(orderedIds: List<String>): List<FfiUserPlaylist> =
+        withContext(Dispatchers.IO) { core.libraryReorderPlaylists(orderedIds) }
+
     suspend fun deletePlaylist(playlistId: String): Boolean =
         withContext(Dispatchers.IO) { core.libraryDeletePlaylist(playlistId) }
 

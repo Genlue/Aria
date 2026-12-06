@@ -99,6 +99,7 @@ final class AriaAppState {
     var isCheckingUpdate: Bool = false
     var isDownloadingUpdate: Bool = false
     var updateDownloadProgress: Double = 0
+    var updateStatusText: String = ""
     var updateErrorMessage: String? = nil
 
     // Stats & Shuffle tracking
@@ -297,6 +298,7 @@ final class AriaAppState {
 
         isDownloadingUpdate = true
         updateDownloadProgress = 0
+        updateStatusText = "正在下载安装包…"
         updateErrorMessage = nil
         let assetName = info.assetName
 
@@ -311,15 +313,27 @@ final class AriaAppState {
                         self?.updateDownloadProgress = progress
                     }
                 }
-                self.isDownloadingUpdate = false
-                self.showToast("更新包下载完成，正在打开安装镜像并退出 Aria…")
-                UpdateService.openDownloadedUpdateAndQuit(at: fileUrl) { [weak self] in
-                    self?.prepareForTermination()
+                if UpdateService.canSelfInstallRunningBundle {
+                    self.updateStatusText = "正在静默解压并安装更新，即将自动重启…"
+                    self.showToast("下载完成，正在自动替换并重启 Aria…")
+                    try await UpdateService.installDownloadedUpdateAndRelaunch(from: fileUrl) { [weak self] in
+                        self?.prepareForTermination()
+                    }
+                    self.isDownloadingUpdate = false
+                    self.updateStatusText = ""
+                } else {
+                    self.isDownloadingUpdate = false
+                    self.updateStatusText = ""
+                    self.showToast("更新包下载完成，正在打开安装镜像并退出 Aria…")
+                    UpdateService.openDownloadedUpdateAndQuit(at: fileUrl) { [weak self] in
+                        self?.prepareForTermination()
+                    }
                 }
             } catch {
                 self.isDownloadingUpdate = false
+                self.updateStatusText = ""
                 self.updateErrorMessage = error.localizedDescription
-                self.showToast("下载更新失败：\(error.localizedDescription)")
+                self.showToast("自动更新失败：\(error.localizedDescription)")
             }
         }
     }

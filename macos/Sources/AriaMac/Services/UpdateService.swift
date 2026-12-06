@@ -715,6 +715,244 @@ final class UpdateService: Sendable {
         }
     }
 
+    static var canSelfInstallRunningBundle: Bool {
+        Bundle.main.bundleURL.pathExtension.lowercased() == "app"
+    }
+
+    /// Mounts a downloaded `.dmg` silently (`-nobrowse`), copies `Aria.app` out via `ditto`,
+    /// immediately detaches the virtual disk so no leftover `.dmg` volume remains, removes the
+    /// downloaded installer file, and schedules an atomic replace + relaunch after the current
+    /// process terminates.
+    static func installDownloadedUpdateAndRelaunch(
+        from installerUrl: URL,
+        prepareQuit: @escaping @MainActor @Sendable () -> Void
+    ) async throws {
+        guard canSelfInstallRunningBundle else {
+            await MainActor.run {
+                openDownloadedUpdateAndQuit(at: installerUrl, prepareQuit: prepareQuit)
+            }
+            return
+        }
+
+        let currentBundle = Bundle.main.bundleURL.standardizedFileURL
+        let targetAppUrl: URL
+        if currentBundle.path.hasPrefix("/Volumes/") {
+            targetAppUrl = URL(fileURLWithPath: "/Applications/Aria.app")
+        } else {
+            targetAppUrl = currentBundle
+        }
+
+        let (stageDir, stagedApp) = try await Task.detached(priority: .userInitiated) {
+            try stageAppBundle(from: installerUrl)
+        }.value
+
+        let fm = FileManager.default
+        let scriptUrl = stageDir.appendingPathComponent("install.sh")
+        let script = """
+        #!/bin/sh
+        set -u
+        OLD_PID="$1"
+        STAGED_APP="$2"
+        TARGET_APP="$3"
+        STAGE_DIR="$4"
+
+        i=0
+        while kill -0 "$OLD_PID" 2>/dev/null && [ "$i" -lt 150 ]; do
+          sleep 0.1
+          i=$((i + 1))
+        done
+        sleep 0.25
+
+        BACKUP="${TARGET_APP}.aria-update-bak"
+        rm -rf "$BACKUP"
+        if [ -e "$TARGET_APP" ]; then
+          mv "$TARGET_APP" "$BACKUP" || exit 1
+        fi
+
+        if mv "$STAGED_APP" "$TARGET_APP"; then
+          rm -rf "$BACKUP"
+        else
+          if [ -e "$BACKUP" ]; then
+            mv "$BACKUP" "$TARGET_APP"
+          fi
+          exit 1
+        fi
+
+        xattr -dr com.apple.quarantine "$TARGET_APP" 2>/dev/null || true
+        rm -rf "$STAGE_DIR"
+        open -n "$TARGET_APP"
+        """
+        try script.write(to: scriptUrl, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptUrl.path)
+
+        let parentDir = targetAppUrl.deletingLastPathComponent()
+        let parentWritable = fm.isWritableFile(atPath: parentDir.path)
+        let appWritable = !fm.fileExists(atPath: targetAppUrl.path) || fm.isWritableFile(atPath: targetAppUrl.path)
+        let currentPid = String(ProcessInfo.processInfo.processIdentifier)
+
+        if parentWritable && appWritable {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+            proc.arguments = [
+                "-c",
+                "nohup \"$1\" \"$2\" \"$3\" \"$4\" \"$5\" >/dev/null 2>&1 &",
+                "aria-updater",
+                scriptUrl.path,
+                currentPid,
+                stagedApp.path,
+                targetAppUrl.path,
+                stageDir.path,
+            ]
+            proc.standardInput = FileHandle.nullDevice
+            proc.standardOutput = FileHandle.nullDevice
+            proc.standardError = FileHandle.nullDevice
+            try proc.run()
+        } else {
+            let shellCmd = [
+                shellQuote(scriptUrl.path),
+                shellQuote(currentPid),
+                shellQuote(stagedApp.path),
+                shellQuote(targetAppUrl.path),
+                shellQuote(stageDir.path),
+            ].joined(separator: " ")
+            let appleScriptSource = "do shell script \"nohup \(escapeAppleScript(shellCmd)) >/dev/null 2>&1 &\" with administrator privileges"
+            var errorDict: NSDictionary?
+            let appleScript = NSAppleScript(source: appleScriptSource)
+            let result = appleScript?.executeAndReturnError(&errorDict)
+            if result == nil {
+                try? fm.removeItem(at: stageDir)
+                let errMsg = (errorDict?[NSAppleScript.errorMessage] as? String) ?? "未获得管理员权限"
+                throw MusicSourceError.unavailable("自动替换需要权限：\(errMsg)")
+            }
+        }
+
+        // Remove the downloaded DMG/ZIP now that the staged .app is verified and ready
+        try? fm.removeItem(at: installerUrl)
+
+        await MainActor.run {
+            prepareQuit()
+            NSApplication.shared.terminate(nil)
+        }
+    }
+
+    private static func stageAppBundle(from installerUrl: URL) throws -> (stageDir: URL, stagedApp: URL) {
+        let fm = FileManager.default
+        let stageDir = fm.temporaryDirectory.appendingPathComponent("AriaUpdateStage-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: stageDir, withIntermediateDirectories: true)
+
+        let ext = installerUrl.pathExtension.lowercased()
+        if ext == "zip" {
+            let unzipResult = try runProcess(
+                "/usr/bin/ditto",
+                arguments: ["-x", "-k", installerUrl.path, stageDir.path]
+            )
+            guard unzipResult.status == 0 else {
+                try? fm.removeItem(at: stageDir)
+                throw MusicSourceError.unavailable("解压更新包失败：\(unzipResult.stderr)")
+            }
+            guard let appUrl = findAppBundle(in: stageDir, fileManager: fm) else {
+                try? fm.removeItem(at: stageDir)
+                throw MusicSourceError.invalidResponse("更新包中未找到 Aria.app")
+            }
+            return (stageDir, appUrl)
+        }
+
+        // Default: DMG silent mount -> ditto -> immediate detach
+        let mountPoint = fm.temporaryDirectory.appendingPathComponent("AriaUpdateMount-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+
+        var mounted = false
+        defer {
+            if mounted {
+                _ = try? runProcess("/usr/bin/hdiutil", arguments: ["detach", mountPoint.path, "-force"])
+            }
+            try? fm.removeItem(at: mountPoint)
+        }
+
+        let attachResult = try runProcess(
+            "/usr/bin/hdiutil",
+            arguments: [
+                "attach",
+                installerUrl.path,
+                "-nobrowse",
+                "-readonly",
+                "-noverify",
+                "-noautoopen",
+                "-mountpoint",
+                mountPoint.path,
+            ]
+        )
+        guard attachResult.status == 0 else {
+            try? fm.removeItem(at: stageDir)
+            throw MusicSourceError.unavailable("挂载更新镜像失败：\(attachResult.stderr)")
+        }
+        mounted = true
+
+        guard let sourceApp = findAppBundle(in: mountPoint, fileManager: fm) else {
+            try? fm.removeItem(at: stageDir)
+            throw MusicSourceError.invalidResponse("更新镜像中未找到 Aria.app")
+        }
+
+        let stagedApp = stageDir.appendingPathComponent(sourceApp.lastPathComponent, isDirectory: true)
+        let copyResult = try runProcess(
+            "/usr/bin/ditto",
+            arguments: [sourceApp.path, stagedApp.path]
+        )
+        guard copyResult.status == 0,
+              fm.fileExists(atPath: stagedApp.appendingPathComponent("Contents/Info.plist").path) else {
+            try? fm.removeItem(at: stageDir)
+            throw MusicSourceError.unavailable("提取新版 Aria.app 失败：\(copyResult.stderr)")
+        }
+
+        // Detach immediately inside the helper before returning so no disk remains mounted
+        _ = try? runProcess("/usr/bin/hdiutil", arguments: ["detach", mountPoint.path, "-force"])
+        mounted = false
+        return (stageDir, stagedApp)
+    }
+
+    private static func findAppBundle(in directory: URL, fileManager fm: FileManager) -> URL? {
+        let preferred = directory.appendingPathComponent("Aria.app", isDirectory: true)
+        if fm.fileExists(atPath: preferred.appendingPathComponent("Contents/Info.plist").path) {
+            return preferred
+        }
+        guard let items = try? fm.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) else {
+            return nil
+        }
+        return items.first { url in
+            url.pathExtension.lowercased() == "app" &&
+            fm.fileExists(atPath: url.appendingPathComponent("Contents/Info.plist").path)
+        }
+    }
+
+    private static func runProcess(_ executable: String, arguments: [String]) throws -> (status: Int32, stdout: String, stderr: String) {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: executable)
+        proc.arguments = arguments
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+        try proc.run()
+        proc.waitUntilExit()
+        let outStr = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let errStr = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        return (proc.terminationStatus, outStr.trimmingCharacters(in: .whitespacesAndNewlines), errStr.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private static func shellQuote(_ value: String) -> String {
+        "'\(value.replacingOccurrences(of: "'", with: "'\\''"))'"
+    }
+
+    private static func escapeAppleScript(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+    }
+
     @discardableResult
     static func openReleasePage(_ urlString: String) -> Bool {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)

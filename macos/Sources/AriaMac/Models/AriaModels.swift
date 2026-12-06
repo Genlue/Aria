@@ -5,7 +5,7 @@ import Foundation
 enum AriaAppInfo {
     static let repoSlug = "Genlue/Aria"
     static let repoUrl = "https://github.com/Genlue/Aria"
-    static let fallbackVersion = "1.6.7"
+    static let fallbackVersion = "1.6.8"
 
     static var currentVersion: String {
         if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
@@ -314,6 +314,9 @@ struct AppSettings: Codable, Hashable, Sendable {
     var webdavPassword: String = ""
     var webdavRemotePath: String = "Aria/aria-backup.json"
     var webdavLastSyncAt: UInt64? = nil
+    var showMenuBarIcon: Bool = true
+    var menuBarShowTitle: Bool = false
+    var menuBarIconStyle: String = "auto"
 
     var effectiveLxSourceIds: [String] {
         if let ids = activeLxSourceIds { return ids }
@@ -652,6 +655,7 @@ extension AppSettings {
         case lyricActiveScale, lyricDimStrength, navBgStyle
         case npBgFlow, npBgEffect, npBgIntensity, npBgSpeed, npCoverMode
         case webdavUrl, webdavUsername, webdavPassword, webdavRemotePath, webdavLastSyncAt
+        case showMenuBarIcon, menuBarShowTitle, menuBarIconStyle
     }
 
     init(from decoder: Decoder) throws {
@@ -697,6 +701,10 @@ extension AppSettings {
         webdavPassword = try c.decodeIfPresent(String.self, forKey: .webdavPassword) ?? d.webdavPassword
         webdavRemotePath = try c.decodeIfPresent(String.self, forKey: .webdavRemotePath) ?? d.webdavRemotePath
         webdavLastSyncAt = try c.decodeIfPresent(UInt64.self, forKey: .webdavLastSyncAt)
+        showMenuBarIcon = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon) ?? d.showMenuBarIcon
+        menuBarShowTitle = try c.decodeIfPresent(Bool.self, forKey: .menuBarShowTitle) ?? d.menuBarShowTitle
+        let rawMenuStyle = try c.decodeIfPresent(String.self, forKey: .menuBarIconStyle) ?? d.menuBarIconStyle
+        menuBarIconStyle = rawMenuStyle == "brand" ? "brand" : "auto"
     }
 }
 

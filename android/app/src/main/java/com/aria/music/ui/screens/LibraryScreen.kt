@@ -22,9 +22,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -111,16 +113,15 @@ private fun LibraryEmptyState(
 
 @Composable
 fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
-    var selectedSubTab by remember { mutableIntStateOf(0) }
+    val selectedSubTab = state.librarySubTab
     var libraryQuery by remember { mutableStateOf("") }
     var playlistQuery by remember { mutableStateOf("") }
-    var openedPlaylist by remember { mutableStateOf<FfiUserPlaylist?>(null) }
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
     val bottomPad = LocalLiquidContentPadding.current.calculateBottomPadding()
 
     // Keep opened playlist synced with latest state
-    val currentOpened = openedPlaylist?.let { cur -> state.playlists.firstOrNull { it.id == cur.id } }
+    val currentOpened = state.openedUserPlaylistId?.let { curId -> state.playlists.firstOrNull { it.id == curId } }
 
     if (currentOpened != null) {
         val plQueryLower = playlistQuery.trim().lowercase()
@@ -139,7 +140,7 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
             ) {
                 LiquidGlassIconButton(
                     onClick = {
-                        openedPlaylist = null
+                        vm.openUserPlaylist(null)
                         playlistQuery = ""
                     },
                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -152,6 +153,12 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
+                )
+                LiquidGlassIconButton(
+                    onClick = { vm.togglePlaylistPinned(currentOpened) },
+                    icon = if (currentOpened.pinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                    contentDescription = if (currentOpened.pinned) "从快捷歌单移除" else "添加到快捷歌单",
+                    tint = if (currentOpened.pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 LiquidGlassButton(
                     onClick = { vm.playTracks(filteredPlaylistTracks, 0) },
@@ -215,8 +222,9 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
         else state.favorites.filter { trackMatchesLibraryQuery(it, queryLower) }
     }
     val filteredPlaylists = remember(state.playlists, queryLower) {
-        if (queryLower.isEmpty()) state.playlists
-        else state.playlists.filter { pl ->
+        val sorted = state.playlists.sortedBy { !it.pinned }
+        if (queryLower.isEmpty()) sorted
+        else sorted.filter { pl ->
             pl.name.lowercase().contains(queryLower) ||
                 pl.description.lowercase().contains(queryLower) ||
                 pl.tracks.any { trackMatchesLibraryQuery(it, queryLower) }
@@ -282,7 +290,7 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
             itemsIndexed(tabs) { idx, title ->
                 LiquidGlassChip(
                     selected = selectedSubTab == idx,
-                    onClick = { selectedSubTab = idx },
+                    onClick = { vm.setLibrarySubTab(idx) },
                     label = title
                 )
             }
@@ -416,7 +424,7 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
                                     .liquidGlassSurface(shape = RoundedCornerShape(18.dp))
                                     .clickable {
                                         playlistQuery = libraryQuery
-                                        openedPlaylist = pl
+                                        vm.openUserPlaylist(pl.id)
                                     }
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -428,13 +436,26 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
                                 )
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = pl.name,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        if (pl.pinned) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PushPin,
+                                                contentDescription = "快捷歌单",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = pl.name,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                     Spacer(Modifier.height(2.dp))
                                     Text(
                                         text = "${pl.tracks.size} 首歌曲",
@@ -442,6 +463,15 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                                LiquidGlassIconButton(
+                                    onClick = { vm.togglePlaylistPinned(pl) },
+                                    icon = if (pl.pinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                                    contentDescription = if (pl.pinned) "从快捷歌单移除" else "添加到快捷歌单",
+                                    tint = if (pl.pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    size = 36.dp,
+                                    iconSize = 18.dp
+                                )
+                                Spacer(Modifier.width(4.dp))
                                 LiquidGlassIconButton(
                                     onClick = { vm.deletePlaylist(pl.id) },
                                     icon = Icons.Rounded.Delete,

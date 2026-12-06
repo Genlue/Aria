@@ -173,6 +173,8 @@ pub struct AppSettings {
     pub lyric_dim_strength: f64,
     #[serde(default = "default_nav_bg_style")]
     pub nav_bg_style: String,
+    #[serde(default = "default_window_controls_style")]
+    pub window_controls_style: String,
     #[serde(default = "default_true")]
     pub np_bg_flow: bool,
     #[serde(default = "default_np_bg_effect")]
@@ -272,6 +274,10 @@ fn default_nav_bg_style() -> String {
     "accent".to_string()
 }
 
+fn default_window_controls_style() -> String {
+    "traffic_lights".to_string()
+}
+
 fn default_np_bg_effect() -> String {
     "fluid".to_string()
 }
@@ -328,6 +334,7 @@ impl Default for AppSettings {
             lyric_active_scale: default_lyric_active_scale(),
             lyric_dim_strength: default_lyric_dim_strength(),
             nav_bg_style: default_nav_bg_style(),
+            window_controls_style: default_window_controls_style(),
             np_bg_flow: true,
             np_bg_effect: default_np_bg_effect(),
             np_bg_intensity: default_np_bg_intensity(),

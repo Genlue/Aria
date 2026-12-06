@@ -19,13 +19,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
@@ -54,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -114,6 +120,9 @@ class MainActivity : ComponentActivity() {
             BackHandler(enabled = state.nowPlayingExpanded) {
                 vm.setNowPlayingExpanded(false)
             }
+            BackHandler(enabled = !state.nowPlayingExpanded && state.activeTab == MainTab.LIBRARY && state.openedUserPlaylistId != null) {
+                vm.openUserPlaylist(null)
+            }
 
             AriaTheme(
                 themeMode = state.settings?.themeMode ?: "dark",
@@ -173,6 +182,7 @@ class MainActivity : ComponentActivity() {
                                         .padding(if (compactRail) 8.dp else 16.dp)
                                         .clip(RoundedCornerShape(24.dp))
                                         .liquidGlass(backdrop = rootBackdrop, shape = RoundedCornerShape(24.dp))
+                                        .verticalScroll(rememberScrollState())
                                         .padding(vertical = 20.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
@@ -186,20 +196,69 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                     LIQUID_TABS.forEachIndexed { index, tab ->
-                                        val selected = state.activeTab.ordinal == index
+                                        val selected = state.activeTab.ordinal == index &&
+                                            !(tab.id == "library" && state.openedUserPlaylistId != null && state.playlists.any { it.pinned && it.id == state.openedUserPlaylistId })
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(horizontal = if (compactRail) 4.dp else 10.dp)
                                                 .clip(RoundedCornerShape(16.dp))
                                                 .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent)
-                                                .clickable(role = androidx.compose.ui.semantics.Role.Tab) { vm.selectTab(MainTab.entries[index]) }
+                                                .clickable(role = androidx.compose.ui.semantics.Role.Tab) {
+                                                    if (MainTab.entries[index] == MainTab.LIBRARY) {
+                                                        vm.openUserPlaylist(null)
+                                                    }
+                                                    vm.selectTab(MainTab.entries[index])
+                                                }
                                                 .padding(horizontal = if (compactRail) 12.dp else 14.dp, vertical = 14.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = if (compactRail) Arrangement.Center else Arrangement.spacedBy(12.dp)
                                         ) {
                                             Icon(tab.icon, contentDescription = if (compactRail) tab.label else null, tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                                             if (!compactRail) Text(tab.label, color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                                        }
+                                    }
+                                    val quickPlaylists = state.playlists.filter { it.pinned }
+                                    if (!compactRail && quickPlaylists.isNotEmpty()) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = "快捷歌单",
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        quickPlaylists.forEach { pl ->
+                                            val plSelected = state.activeTab == MainTab.LIBRARY && state.openedUserPlaylistId == pl.id
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 10.dp)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(if (plSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent)
+                                                    .clickable { vm.openUserPlaylist(pl.id) }
+                                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.PushPin,
+                                                    contentDescription = null,
+                                                    tint = if (plSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = pl.name,
+                                                    color = if (plSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Text(
+                                                    text = "${pl.tracks.size}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                         }
                                     }
                                 }

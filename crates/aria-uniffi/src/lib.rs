@@ -366,6 +366,7 @@ impl From<FfiAppSettings> for AppSettings {
             lyric_active_scale: s.lyric_active_scale,
             lyric_dim_strength: s.lyric_dim_strength,
             nav_bg_style: s.nav_bg_style,
+            window_controls_style: AppSettings::default().window_controls_style,
             np_bg_flow: s.np_bg_flow,
             np_bg_effect: s.np_bg_effect,
             np_bg_intensity: s.np_bg_intensity,

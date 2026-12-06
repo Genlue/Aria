@@ -362,46 +362,53 @@ struct NowPlayingView: View {
             }
             .frame(maxWidth: 360)
 
-            // Playback Controls Row
-            HStack(spacing: 24) {
-                Button { state.cyclePlayMode() } label: {
-                    Image(systemName: state.playMode.systemImage)
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.borderless)
-                .help(state.playMode.label)
-
-                Button { state.playPrev() } label: {
-                    Image(systemName: "backward.fill")
-                        .font(.title)
-                }
-                .buttonStyle(.borderless)
-                .help("上一首 (Cmd+←)")
-
-                Button { state.togglePlay() } label: {
-                    Group {
-                        if state.isLoadingStream {
-                            ProgressView()
-                                .controlSize(.regular)
-                        } else {
-                            Image(systemName: state.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                                .font(.system(size: 56))
-                        }
+            // Playback Controls Row (symmetric outer slots keep transport strictly centered with artwork/slider)
+            HStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    Button { state.cyclePlayMode() } label: {
+                        Image(systemName: state.playMode.systemImage)
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
                     }
-                    .frame(width: 60, height: 60)
+                    .buttonStyle(.borderless)
+                    .help(state.playMode.label)
+                    Spacer(minLength: 0)
                 }
-                .buttonStyle(.borderless)
-                .help("播放 / 暂停 (Space)")
+                .frame(maxWidth: .infinity)
 
-                Button { state.playNext() } label: {
-                    Image(systemName: "forward.fill")
-                        .font(.title)
+                HStack(spacing: 24) {
+                    Button { state.playPrev() } label: {
+                        Image(systemName: "backward.fill")
+                            .font(.title)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("上一首 (Cmd+←)")
+
+                    Button { state.togglePlay() } label: {
+                        Group {
+                            if state.isLoadingStream {
+                                ProgressView()
+                                    .controlSize(.regular)
+                            } else {
+                                Image(systemName: state.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                                    .font(.system(size: 56))
+                            }
+                        }
+                        .frame(width: 60, height: 60)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("播放 / 暂停 (Space)")
+
+                    Button { state.playNext() } label: {
+                        Image(systemName: "forward.fill")
+                            .font(.title)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("下一首 (Cmd+→)")
                 }
-                .buttonStyle(.borderless)
-                .help("下一首 (Cmd+→)")
 
                 HStack(spacing: 14) {
+                    Spacer(minLength: 0)
                     if let track = state.currentTrack {
                         Button { state.toggleFavorite(track) } label: {
                             Image(systemName: state.isFavorite(track) ? "heart.fill" : "heart")
@@ -427,7 +434,9 @@ struct NowPlayingView: View {
                             .foregroundStyle(.tertiary)
                     }
                 }
+                .frame(maxWidth: .infinity)
             }
+            .frame(maxWidth: 360)
 
             // Soft Ambient Audio Spectrum Bar
             if showSpectrum {

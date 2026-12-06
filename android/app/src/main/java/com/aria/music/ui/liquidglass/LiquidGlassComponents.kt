@@ -69,7 +69,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
@@ -327,13 +326,27 @@ fun LiquidGlassBottomTabs(
             )
         }
 
-        // Invisible magnified tab layer sampled by the lifted crystal lens pill (LiquidTab CombinedBackdrop pattern)
+        // Invisible magnified tab layer sampled by the lifted crystal lens pill (LiquidTab CombinedBackdrop pattern).
+        // Uses recordBackdropOnly (no .alpha(0f), no on-screen drawLayer) and subscribes to animation states so
+        // holding/dragging always re-records fresh magnified icons & labels into tabsBackdrop.
         Row(
             modifier = Modifier
-                .alpha(0f)
                 .fillMaxWidth()
                 .height(indicatorHeightDp)
-                .layerBackdropSource(tabsBackdrop)
+                .recordBackdropOnly(tabsBackdrop) {
+                    @Suppress("UNUSED_EXPRESSION")
+                    pressProgress
+                    @Suppress("UNUSED_EXPRESSION")
+                    settledIndex
+                    @Suppress("UNUSED_EXPRESSION")
+                    dragIndex
+                    @Suppress("UNUSED_EXPRESSION")
+                    selectedIndex
+                    @Suppress("UNUSED_EXPRESSION")
+                    tabs
+                    @Suppress("UNUSED_EXPRESSION")
+                    accent
+                }
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -352,31 +365,39 @@ fun LiquidGlassBottomTabs(
 
         // Sliding refractive & dispersive crystal indicator pill
         if (slotWidthPx > 0f) {
-            val slotWidthDp = with(density) { slotWidthPx.toDp() }
             val refractionHMax = with(density) { 10.dp.toPx() }
             val refractionAmtMax = with(density) { 14.dp.toPx() }
             val strokePx = with(density) { 1.dp.toPx() }
 
             Box(
                 modifier = Modifier
-                    .padding(horizontal = 4.dp)
-                    .graphicsLayer {
-                        translationX = settledIndex * slotWidthPx
-                    }
+                    .fillMaxSize()
+                    .padding(4.dp)
                     .onGloballyPositioned { coords ->
                         if (coords.isAttached) pillCoords = coords
                     }
-                    .width(slotWidthDp)
-                    .height(indicatorHeightDp)
                     .drawWithContent {
-                        if (size.width <= 1f || size.height <= 1f) return@drawWithContent
-                        val scaleX = 1f + 0.22f * pressProgress
-                        val scaleY = 1f + 0.34f * pressProgress
-                        val drawW = size.width * scaleX
-                        val drawH = size.height * scaleY
-                        val dx = (size.width - drawW) * 0.5f
-                        val dy = (size.height - drawH) * 0.5f
+                        if (size.width <= 1f || size.height <= 1f || slotWidthPx <= 1f) return@drawWithContent
+                        val curIndex = settledIndex
+                        val curPress = pressProgress
+                        @Suppress("UNUSED_EXPRESSION")
+                        dragIndex
+                        @Suppress("UNUSED_EXPRESSION")
+                        selectedIndex
+                        @Suppress("UNUSED_EXPRESSION")
+                        tabs
+
+                        val pillBaseW = slotWidthPx
+                        val pillBaseH = size.height
+                        val scaleX = 1f + 0.22f * curPress
+                        val scaleY = 1f + 0.34f * curPress
+                        val drawW = pillBaseW * scaleX
+                        val drawH = pillBaseH * scaleY
+                        val pillX = curIndex * slotWidthPx
+                        val dx = pillX + (pillBaseW - drawW) * 0.5f
+                        val dy = (pillBaseH - drawH) * 0.5f
                         val cornerR = min(drawW, drawH) * 0.5f
+                        val pillCenter = Offset(pillX + pillBaseW * 0.5f, pillBaseH * 0.5f)
 
                         val pillPath = Path().apply {
                             addBottomBarSquircle(
@@ -391,9 +412,9 @@ fun LiquidGlassBottomTabs(
 
                         // When lifted (press/drag), refract & disperse BOTH the page backdrop and magnified tabsBackdrop
                         val dst = pillCoords
-                        if (pressProgress > 0.01f && dst != null && dst.isAttached && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            val rH = refractionHMax * pressProgress
-                            val rAmt = refractionAmtMax * pressProgress
+                        if (curPress > 0.01f && dst != null && dst.isAttached && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            val rH = refractionHMax * curPress
+                            val rAmt = refractionAmtMax * curPress
                             val pad = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) rAmt else 0f
                             val paddedIntSize = IntSize(
                                 width = (drawW + pad * 2f).roundToInt().coerceAtLeast(1),
@@ -439,17 +460,17 @@ fun LiquidGlassBottomTabs(
                         // Resting subtle pill fill -> crystal clear glass on lift
                         clipPath(pillPath) {
                             val restColor = if (isDark) Color.White.copy(alpha = 0.11f) else Color.Black.copy(alpha = 0.08f)
-                            drawRect(restColor.copy(alpha = restColor.alpha * (1f - pressProgress)))
-                            if (pressProgress > 0.005f) {
-                                drawRect(Color.Black.copy(alpha = 0.03f * pressProgress))
+                            drawRect(restColor.copy(alpha = restColor.alpha * (1f - curPress)))
+                            if (curPress > 0.005f) {
+                                drawRect(Color.Black.copy(alpha = 0.03f * curPress))
                             }
                         }
 
                         // Dual-peak gravity-rotated specular bloom stroke when lifted
-                        if (pressProgress > 0.01f) {
-                            val rimAlpha = pressProgress * (if (isDark) 0.54f else 0.96f)
+                        if (curPress > 0.01f) {
+                            val rimAlpha = curPress * (if (isDark) 0.54f else 0.96f)
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && pillBloomShader != null) {
-                                pillBloomShader.setFloatUniform("halfView", size.width * 0.5f, size.height * 0.5f)
+                                pillBloomShader.setFloatUniform("halfView", pillCenter.x, pillCenter.y)
                                 pillBloomShader.setFloatUniform("highlightAlpha", rimAlpha)
                                 pillBloomShader.setColorUniform("strokeColor", android.graphics.Color.WHITE)
                                 pillBloomShader.setFloatUniform("strokeAlphaMul", 0.12f)
@@ -466,7 +487,6 @@ fun LiquidGlassBottomTabs(
                                 }
                             } else {
                                 val reach = maxOf(drawW, drawH) * 0.6f
-                                val center = Offset(size.width * 0.5f, size.height * 0.5f)
                                 drawPath(
                                     path = pillPath,
                                     brush = Brush.linearGradient(
@@ -477,8 +497,8 @@ fun LiquidGlassBottomTabs(
                                             Color.White.copy(alpha = 0.18f * rimAlpha),
                                             Color.Transparent
                                         ),
-                                        start = center - Offset(pillLightDir.x * reach, pillLightDir.y * reach),
-                                        end = center + Offset(pillLightDir.x * reach, pillLightDir.y * reach)
+                                        start = pillCenter - Offset(pillLightDir.x * reach, pillLightDir.y * reach),
+                                        end = pillCenter + Offset(pillLightDir.x * reach, pillLightDir.y * reach)
                                     ),
                                     style = Stroke(width = strokePx)
                                 )

@@ -28,9 +28,49 @@ struct SettingsView: View {
     @State private var webdavBusyMessage = ""
     @State private var inspectedBackup: BackupInspectResult? = nil
     @State private var selectedCategory: SettingsCategory = .generalAndAudio
+    @State private var settingsSearchQuery = ""
+    @State private var scrollTargetSectionId: String? = nil
     @State private var showingEqualizer = false
     @State private var pendingConfirmation: SettingsConfirmation? = nil
     @State private var restoreFromLocalFile = false
+
+    private struct SettingsSearchEntry: Identifiable {
+        let id: String
+        let category: SettingsCategory
+        let sectionId: String
+        let title: String
+        let keywords: String
+    }
+
+    private static let searchEntries: [SettingsSearchEntry] = [
+        .init(id: "quality", category: .generalAndAudio, sectionId: "audio", title: "优先音质", keywords: "128k 320k flac 无损 母带 Hi-Res 音质"),
+        .init(id: "defaultSource", category: .generalAndAudio, sectionId: "audio", title: "默认平台", keywords: "搜索 平台 音源 网易云 QQ 酷狗 酷我"),
+        .init(id: "pageSize", category: .generalAndAudio, sectionId: "audio", title: "列表每页数量", keywords: "分页 数量 20 50 100 200"),
+        .init(id: "eq", category: .generalAndAudio, sectionId: "audio", title: "均衡器", keywords: "EQ 调音 音效 频段"),
+        .init(id: "menuBarIcon", category: .generalAndAudio, sectionId: "menubar", title: "菜单栏快捷图标", keywords: "菜单栏 状态栏 图标 开关 调节 前景"),
+        .init(id: "menuBarStyle", category: .generalAndAudio, sectionId: "menubar", title: "菜单栏图标样式与曲名显示", keywords: "菜单栏 模板 原色 曲名 标题"),
+        .init(id: "downloadDir", category: .generalAndAudio, sectionId: "download", title: "下载目录", keywords: "下载 路径 文件夹 保存"),
+        .init(id: "cachePolicy", category: .cacheAndStorage, sectionId: "cache", title: "缓存开关与容量上限", keywords: "缓存 自动 预缓存 收藏 歌单 离线 上限"),
+        .init(id: "cacheManage", category: .cacheAndStorage, sectionId: "cache", title: "已缓存歌曲管理与清理", keywords: "清理 缓存 同步 音频 歌词"),
+        .init(id: "cacheDir", category: .cacheAndStorage, sectionId: "cacheDir", title: "缓存目录位置", keywords: "缓存 目录 迁移 文件夹"),
+        .init(id: "theme", category: .appearanceAndLyrics, sectionId: "appearance", title: "主题模式与强调色", keywords: "深色 浅色 跟随系统 强调色 主题 外观"),
+        .init(id: "npCover", category: .appearanceAndLyrics, sectionId: "appearance", title: "播放页封面与流体背景", keywords: "沉浸 播放页 方形 黑胶 流体 极光 旋涡 律动 棱镜 动效"),
+        .init(id: "lyrics", category: .appearanceAndLyrics, sectionId: "lyrics", title: "歌词排版与景深", keywords: "歌词 字号 行间距 放大 压暗 柔焦 翻译 对齐"),
+        .init(id: "webdav", category: .backupAndCloudSync, sectionId: "webdav", title: "WebDAV 云同步", keywords: "WebDAV 坚果云 同步 云备份 服务器 密码"),
+        .init(id: "backup", category: .backupAndCloudSync, sectionId: "webdav", title: "本地 JSON 备份与恢复", keywords: "导入 导出 备份 恢复 合并 覆盖"),
+        .init(id: "updater", category: .shortcutsAndAbout, sectionId: "about", title: "软件更新与关于", keywords: "更新 检查 版本 自动更新 DMG GitHub"),
+        .init(id: "shortcuts", category: .shortcutsAndAbout, sectionId: "shortcuts", title: "快捷键参考", keywords: "快捷键 空格 暂停 音量 播放页"),
+    ]
+
+    private var filteredSearchEntries: [SettingsSearchEntry] {
+        let q = settingsSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return [] }
+        return Self.searchEntries.filter { entry in
+            entry.title.lowercased().contains(q)
+                || entry.category.title.lowercased().contains(q)
+                || entry.keywords.lowercased().contains(q)
+        }
+    }
 
     private enum SettingsCategory: String, CaseIterable, Identifiable {
         case generalAndAudio
@@ -96,15 +136,24 @@ struct SettingsView: View {
     var body: some View {
         HStack(spacing: 0) {
             categorySidebar
-                .frame(width: 204)
+                .frame(width: 216)
                 .frame(maxHeight: .infinity, alignment: .top)
 
             Divider()
 
-            categoryForm
-                .formStyle(.grouped)
-                .frame(maxWidth: 760)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            ScrollViewReader { scrollProxy in
+                categoryForm
+                    .formStyle(.grouped)
+                    .frame(maxWidth: 760)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .onChange(of: scrollTargetSectionId) { _, target in
+                        guard let target else { return }
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            scrollProxy.scrollTo(target, anchor: .top)
+                        }
+                        scrollTargetSectionId = nil
+                    }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
@@ -156,27 +205,81 @@ struct SettingsView: View {
     }
 
     private var categorySidebar: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("设置")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.top, 4)
-                    .padding(.bottom, 2)
+        VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                TextField("搜索设置项", text: $settingsSearchQuery)
+                    .textFieldStyle(.roundedBorder)
+                    .overlay(alignment: .trailing) {
+                        if !settingsSearchQuery.isEmpty {
+                            Button {
+                                settingsSearchQuery = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.trailing, 6)
+                            .help("清除搜索")
+                        }
+                    }
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
+            .padding(.bottom, 6)
 
-                ForEach(SettingsCategory.allCases) { category in
-                    SettingsCategoryRow(
-                        title: category.title,
-                        systemImage: category.systemImage,
-                        isSelected: selectedCategory == category,
-                        accentColor: state.accentSwiftColor
-                    ) {
-                        selectedCategory = category
+            if settingsSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                List(selection: $selectedCategory) {
+                    Section("设置") {
+                        ForEach(SettingsCategory.allCases) { category in
+                            Label(category.title, systemImage: category.systemImage)
+                                .tag(category)
+                        }
                     }
                 }
+                .listStyle(.sidebar)
+                .scrollContentBackground(.hidden)
+            } else {
+                List {
+                    Section("搜索结果 (\(filteredSearchEntries.count))") {
+                        if filteredSearchEntries.isEmpty {
+                            Text("未找到匹配设置项")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(filteredSearchEntries) { item in
+                                Button {
+                                    let targetSection = item.sectionId
+                                    selectedCategory = item.category
+                                    Task { @MainActor in
+                                        try? await Task.sleep(for: .milliseconds(30))
+                                        scrollTargetSectionId = targetSection
+                                    }
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.title)
+                                            .font(.subheadline)
+                                            .foregroundStyle(.primary)
+                                        Text(item.category.title)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .listRowBackground(
+                                    selectedCategory == item.category
+                                        ? state.accentSwiftColor.opacity(0.14)
+                                        : Color.clear
+                                )
+                            }
+                        }
+                    }
+                }
+                .listStyle(.sidebar)
+                .scrollContentBackground(.hidden)
             }
-            .padding(12)
         }
     }
 
@@ -243,6 +346,21 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.plain)
             }
+            .id("audio")
+
+            Section("菜单栏快捷图标") {
+                Toggle("在菜单栏显示快捷图标", isOn: settingBinding(\.showMenuBarIcon))
+
+                if state.settings.showMenuBarIcon {
+                    Picker("图标样式", selection: settingBinding(\.menuBarIconStyle)) {
+                        Text("自适应菜单栏（推荐）").tag("auto")
+                        Text("软件图标原色前景").tag("brand")
+                    }
+
+                    Toggle("在菜单栏显示当前曲目名称", isOn: settingBinding(\.menuBarShowTitle))
+                }
+            }
+            .id("menubar")
 
             Section("下载") {
                 HStack(spacing: 10) {
@@ -267,6 +385,7 @@ struct SettingsView: View {
                     .buttonStyle(.bordered)
                 }
             }
+            .id("download")
         }
     }
 
@@ -315,6 +434,7 @@ struct SettingsView: View {
                     Text("背景流动速度 (\(String(format: "%.2f", state.settings.npBgSpeed))×)")
                 }
             }
+            .id("appearance")
 
             Section("歌词排版与景深") {
                 Picker("歌词对齐方式", selection: Binding(
@@ -351,6 +471,7 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.bordered)
             }
+            .id("lyrics")
         }
     }
 
@@ -405,7 +526,12 @@ struct SettingsView: View {
                     if state.isDownloadingUpdate {
                         VStack(alignment: .leading, spacing: 4) {
                             ProgressView(value: state.updateDownloadProgress, total: 1.0)
-                            Text("正在下载安装包… \(Int(state.updateDownloadProgress * 100))%")
+                            let status = state.updateStatusText.isEmpty
+                                ? "正在下载安装包… \(Int(state.updateDownloadProgress * 100))%"
+                                : (state.updateDownloadProgress < 1.0
+                                    ? "正在下载安装包… \(Int(state.updateDownloadProgress * 100))%"
+                                    : state.updateStatusText)
+                            Text(status)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -416,7 +542,10 @@ struct SettingsView: View {
                             Button {
                                 state.downloadAndOpenUpdate()
                             } label: {
-                                Label("下载并打开更新包 (.dmg)", systemImage: "arrow.down.doc")
+                                Label(
+                                    UpdateService.canSelfInstallRunningBundle ? "下载并自动更新" : "下载并打开更新包 (.dmg)",
+                                    systemImage: UpdateService.canSelfInstallRunningBundle ? "arrow.triangle.2.circlepath.circle" : "arrow.down.doc"
+                                )
                             }
                             .buttonStyle(.borderedProminent)
                             .disabled(state.isDownloadingUpdate)
@@ -429,9 +558,13 @@ struct SettingsView: View {
                     }
 
                     if info.hasUpdate {
-                        Text("打开 .dmg 安装包时会自动退出当前 Aria，拖入「Applications / 应用程序」即可无冲突覆盖升级。")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                        Text(
+                            UpdateService.canSelfInstallRunningBundle
+                                ? "将自动下载、静默挂载并替换当前应用、推出虚拟磁盘后自动重启，无需手动拖入。"
+                                : "打开 .dmg 安装包时会自动退出当前 Aria，拖入「Applications / 应用程序」即可无冲突覆盖升级。"
+                        )
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                     }
 
                     if !info.releaseNotes.isEmpty {
@@ -448,6 +581,7 @@ struct SettingsView: View {
                 .padding(.vertical, 4)
             }
         }
+        .id("about")
     }
 
     // MARK: - 缓存与存储
@@ -542,7 +676,9 @@ struct SettingsView: View {
                     .disabled(state.isSyncingLibraryCache)
                 }
             }
+            .id("cacheDir")
         }
+        .id("cache")
         }
     }
 
@@ -717,6 +853,7 @@ struct SettingsView: View {
                 .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         }
+        .id("webdav")
         }
     }
 
@@ -789,6 +926,7 @@ struct SettingsView: View {
             shortcutRow(keys: "⌘L", description: "打开 / 收起播放页")
             shortcutRow(keys: "⌘,", description: "打开设置")
         }
+        .id("shortcuts")
     }
 
     private func shortcutRow(keys: String, description: String) -> some View {
@@ -1257,49 +1395,5 @@ private struct CacheEntriesSheet: View {
 
     private func reloadEntries() {
         entries = state.cache.listAudioEntries()
-    }
-}
-
-private struct SettingsCategoryRow: View {
-    let title: String
-    let systemImage: String
-    let isSelected: Bool
-    let accentColor: Color
-    let onSelect: () -> Void
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: onSelect) {
-            HStack(spacing: 10) {
-                Image(systemName: systemImage)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(isSelected ? accentColor : accentColor.opacity(0.85))
-                    .frame(width: 18)
-
-                Text(title)
-                    .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? accentColor : .primary)
-                    .lineLimit(1)
-
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? accentColor.opacity(0.16)
-                            : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(isSelected ? accentColor.opacity(0.35) : Color.clear, lineWidth: 1)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
     }
 }

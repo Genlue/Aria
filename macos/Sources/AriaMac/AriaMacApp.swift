@@ -161,6 +161,27 @@ struct AriaMacApp: App {
                     applyAppearance()
                 }
         }
+
+        MenuBarExtra(
+            isInserted: Binding(
+                get: { appState.settings.showMenuBarIcon },
+                set: { newValue in
+                    var next = appState.settings
+                    next.showMenuBarIcon = newValue
+                    appState.saveSettings(next)
+                }
+            )
+        ) {
+            MenuBarExtraView()
+                .environment(appState)
+                .tint(appState.accentSwiftColor)
+                .accentColor(appState.accentSwiftColor)
+                .preferredColorScheme(colorScheme)
+        } label: {
+            MenuBarLabelView()
+                .environment(appState)
+        }
+        .menuBarExtraStyle(.window)
     }
 
     private func applyAppearance() {

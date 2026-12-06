@@ -33,7 +33,8 @@ pub fn start() {
 #[component]
 fn App() -> impl IntoView {
     let state = PlayerState::provide();
-    let _ctx_menu = ContextMenuController::provide();
+    let ctx_menu = ContextMenuController::provide();
+    let is_win_controls = move || state.settings.get().window_controls_style == "windows";
 
     // 切换页面时清空当前页搜索过滤词，避免跨页残留
     Effect::new(move |_| {
@@ -339,8 +340,8 @@ fn App() -> impl IntoView {
         <AppShell nav_hidden=Signal::derive(move || state.nav_hidden.get()) class="aria-shell">
             <Toolbar>
                 <ToolbarChrome>
-                    // 红绿灯已提升至 AppShell 最顶层（.aria-window-lights），此处保留等宽占位维持顶栏横向账本
-                    <div class="aria-lights-spacer" aria-hidden="true"></div>
+                    // 红绿灯已提升至 AppShell 最顶层（.aria-window-lights），Windows 样式时控件位于右上角，此处按需占位
+                    {move || (!is_win_controls()).then(|| view! { <div class="aria-lights-spacer" aria-hidden="true"></div> })}
                     <Capsule class="l-chrome__toggle c-capsule--circle">
                         {move || {
                             let hidden = state.nav_hidden.get();
@@ -432,6 +433,7 @@ fn App() -> impl IntoView {
                             on_click=Callback::new(move |_| state.eq_open.set(true))
                         />
                     </Capsule>
+                    {move || is_win_controls().then(|| view! { <div class="aria-wincontrols-spacer" aria-hidden="true"></div> })}
                 </ToolbarPills>
             </Toolbar>
 
@@ -493,7 +495,15 @@ fn App() -> impl IntoView {
                                 icon=IconName::ALBUM
                                 label="自建歌单"
                                 count=pl_count
-                                selected=Signal::derive(move || state.active_page.get() == AppPage::Playlists && !state.now_playing_open.get())
+                                selected=Signal::derive(move || {
+                                    if state.active_page.get() != AppPage::Playlists || state.now_playing_open.get() {
+                                        return false;
+                                    }
+                                    let sel_id = state.selected_playlist_id.get();
+                                    !sel_id.as_deref().is_some_and(|id| {
+                                        state.playlists.with(|pls| pls.iter().any(|p| p.pinned && p.id == id))
+                                    })
+                                })
                                 on_click=Callback::new(move |_| state.navigate_to(AppPage::Playlists))
                             />
                         }
@@ -505,6 +515,50 @@ fn App() -> impl IntoView {
                         on_click=Callback::new(move |_| state.navigate_to(AppPage::Local))
                     />
                 </NavGroup>
+
+                {move || {
+                    let pinned = state.playlists.with(|pls| {
+                        pls.iter().filter(|p| p.pinned).cloned().collect::<Vec<_>>()
+                    });
+                    (!pinned.is_empty()).then(|| {
+                        view! {
+                            <NavGroup>
+                                <NavSection label="快捷歌单" />
+                                {pinned.into_iter().map(|pl| {
+                                    let pid_sel = pl.id.clone();
+                                    let pid_nav = pl.id.clone();
+                                    let pid_ctx = pl.id.clone();
+                                    let count = pl.tracks.len() as u32;
+                                    view! {
+                                        <div
+                                            on:contextmenu=move |ev: web_sys::MouseEvent| {
+                                                ev.prevent_default();
+                                                ev.stop_propagation();
+                                                ctx_menu.open_playlist(
+                                                    pid_ctx.clone(),
+                                                    ev.client_x() as f64,
+                                                    ev.client_y() as f64,
+                                                );
+                                            }
+                                        >
+                                            <NavItem
+                                                icon=IconName::PIN
+                                                label=pl.name
+                                                count=count
+                                                selected=Signal::derive(move || {
+                                                    state.active_page.get() == AppPage::Playlists
+                                                        && state.selected_playlist_id.get().as_deref() == Some(pid_sel.as_str())
+                                                        && !state.now_playing_open.get()
+                                                })
+                                                on_click=Callback::new(move |_| state.navigate_to_playlist(pid_nav.clone()))
+                                            />
+                                        </div>
+                                    }
+                                }).collect_view()}
+                            </NavGroup>
+                        }
+                    })
+                }}
 
                 <NavGroup>
                     <NavSection label="扩展与系统" />
@@ -640,28 +694,49 @@ fn App() -> impl IntoView {
             // 沉浸播放页抽屉（z-index: 60）：拉起时插入在红绿灯次一层
             <NowPlayingView />
 
-            // 全局唯一窗口红绿灯（z-index: 70）：永远位于顶栏与沉浸播放页最上层
-            <div
-                class="aria-window-lights"
-                data-np-open=move || {
+            // 全局唯一窗口控件（z-index: 70）：永远位于顶栏与沉浸播放页最上层
+            {move || {
+                let np_open = move || {
                     (state.now_playing_open.get()
                         || state.now_playing_drag_p.get().is_some_and(|p| p > 0.5))
                         .then_some("1")
+                };
+                if is_win_controls() {
+                    view! {
+                        <div class="aria-window-controls" data-np-open=np_open>
+                            <WindowsControlsCapsule
+                                maximized=Signal::derive(move || state.maximized.get())
+                                on_minimize=Callback::new(|_| spawn_local(tauri_bridge::window_minimize()))
+                                on_maximize=Callback::new(move |_| {
+                                    spawn_local(async move {
+                                        if let Some(maxed) = tauri_bridge::window_toggle_maximize().await {
+                                            state.maximized.set(maxed);
+                                        }
+                                    });
+                                })
+                                on_close=Callback::new(|_| spawn_local(tauri_bridge::window_close()))
+                            />
+                        </div>
+                    }.into_any()
+                } else {
+                    view! {
+                        <div class="aria-window-lights" data-np-open=np_open>
+                            <TrafficLights
+                                maximized=Signal::derive(move || state.maximized.get())
+                                on_close=Callback::new(|_| spawn_local(tauri_bridge::window_close()))
+                                on_minimize=Callback::new(|_| spawn_local(tauri_bridge::window_minimize()))
+                                on_zoom=Callback::new(move |_| {
+                                    spawn_local(async move {
+                                        if let Some(maxed) = tauri_bridge::window_toggle_maximize().await {
+                                            state.maximized.set(maxed);
+                                        }
+                                    });
+                                })
+                            />
+                        </div>
+                    }.into_any()
                 }
-            >
-                <TrafficLights
-                    maximized=Signal::derive(move || state.maximized.get())
-                    on_close=Callback::new(|_| spawn_local(tauri_bridge::window_close()))
-                    on_minimize=Callback::new(|_| spawn_local(tauri_bridge::window_minimize()))
-                    on_zoom=Callback::new(move |_| {
-                        spawn_local(async move {
-                            if let Some(maxed) = tauri_bridge::window_toggle_maximize().await {
-                                state.maximized.set(maxed);
-                            }
-                        });
-                    })
-                />
-            </div>
+            }}
 
             <QueueDrawer />
             <EqDialog />
@@ -669,5 +744,77 @@ fn App() -> impl IntoView {
             <FallbackPickerDialog />
             <ContextMenuHost />
         </AppShell>
+    }
+}
+
+/// 自绘全局 Windows 三控件液态玻璃胶囊（最小化 / 最大化或还原 / 关闭）。
+#[component]
+fn WindowsControlsCapsule(
+    #[prop(into, optional)] maximized: MaybeProp<bool>,
+    #[prop(optional)] on_minimize: Option<Callback<()>>,
+    #[prop(optional)] on_maximize: Option<Callback<()>>,
+    #[prop(optional)] on_close: Option<Callback<()>>,
+) -> impl IntoView {
+    view! {
+        <Capsule size=CapsuleSize::Sm class="c-capsule--wincontrols">
+            <button
+                type="button"
+                class="c-wincontrols__btn c-wincontrols__btn--min"
+                title="最小化"
+                aria-label="最小化窗口"
+                on:click=move |_| {
+                    if let Some(cb) = on_minimize {
+                        cb.run(());
+                    }
+                }
+            >
+                <svg class="c-wincontrols__svg" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                    <line x1="3.5" y1="8" x2="12.5" y2="8" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+                </svg>
+            </button>
+            <button
+                type="button"
+                class="c-wincontrols__btn c-wincontrols__btn--max"
+                title=move || if maximized.get().unwrap_or(false) { "还原" } else { "最大化" }
+                aria-label=move || if maximized.get().unwrap_or(false) { "还原窗口" } else { "最大化窗口" }
+                on:click=move |_| {
+                    if let Some(cb) = on_maximize {
+                        cb.run(());
+                    }
+                }
+            >
+                {move || {
+                    if maximized.get().unwrap_or(false) {
+                        view! {
+                            <svg class="c-wincontrols__svg" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                                <rect x="3.2" y="5.2" width="7.6" height="7.6" rx="1.3" fill="none" stroke="currentColor" stroke-width="1.3" />
+                                <path d="M5.5 5.2V4.3c0-.72.58-1.3 1.3-1.3h4.9c.72 0 1.3.58 1.3 1.3v4.9c0 .72-.58 1.3-1.3 1.3h-.9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+                            </svg>
+                        }.into_any()
+                    } else {
+                        view! {
+                            <svg class="c-wincontrols__svg" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                                <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3" />
+                            </svg>
+                        }.into_any()
+                    }
+                }}
+            </button>
+            <button
+                type="button"
+                class="c-wincontrols__btn c-wincontrols__btn--close"
+                title="关闭"
+                aria-label="关闭窗口"
+                on:click=move |_| {
+                    if let Some(cb) = on_close {
+                        cb.run(());
+                    }
+                }
+            >
+                <svg class="c-wincontrols__svg" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                    <path d="M4.2 4.2L11.8 11.8M11.8 4.2L4.2 11.8" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+                </svg>
+            </button>
+        </Capsule>
     }
 }

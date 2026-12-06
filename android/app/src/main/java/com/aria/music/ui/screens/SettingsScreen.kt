@@ -25,6 +25,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -32,6 +36,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Palette
@@ -42,8 +47,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ScrollableTabRow
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -77,12 +80,14 @@ import com.aria.music.ui.AriaViewModel
 import com.aria.music.ui.liquidglass.LiquidGlassButton
 import com.aria.music.ui.liquidglass.LiquidGlassChip
 import com.aria.music.ui.liquidglass.LiquidGlassDivider
+import com.aria.music.ui.liquidglass.LiquidGlassSearchBar
 import com.aria.music.ui.liquidglass.LiquidGlassSection
 import com.aria.music.ui.liquidglass.LiquidGlassSlider
 import com.aria.music.ui.liquidglass.LiquidGlassSwitch
 import com.aria.music.ui.liquidglass.LiquidGlassTextField
 import com.aria.music.ui.liquidglass.LiquidGlassTopHeader
 import com.aria.music.ui.liquidglass.LocalLiquidContentPadding
+import com.aria.music.ui.liquidglass.liquidGlassSurface
 import com.aria.music.ui.theme.accentColorLabel
 import com.aria.music.ui.theme.normalizeAccentKey
 import com.aria.music.ui.theme.resolveAccentColor
@@ -97,6 +102,32 @@ private enum class SettingsCategory(val label: String, val icon: ImageVector) {
     BACKUP("备份与云同步", Icons.Rounded.CloudSync),
     ABOUT("快捷键与关于", Icons.Rounded.Keyboard)
 }
+
+private data class SettingsSearchEntry(
+    val category: SettingsCategory,
+    val title: String,
+    val subtitle: String,
+    val keywords: String
+)
+
+private val SETTINGS_SEARCH_ENTRIES = listOf(
+    SettingsSearchEntry(SettingsCategory.AUDIO, "默认音质", "播放音质与下载音质偏好", "128k 320k flac 无损 Hi-Res 母带 音质"),
+    SettingsSearchEntry(SettingsCategory.AUDIO, "默认搜索音源", "聚合搜索默认平台", "音源 网易云 QQ 酷我 酷狗 搜索"),
+    SettingsSearchEntry(SettingsCategory.AUDIO, "均衡器", "10 段 EQ 音效调节", "EQ 均衡器 音效 频段"),
+    SettingsSearchEntry(SettingsCategory.AUDIO, "列表每页数量", "搜索与分页列表单页曲目数", "分页 20 50 100 200 数量"),
+    SettingsSearchEntry(SettingsCategory.AUDIO, "下载目录", "本地下载歌曲保存路径", "下载 路径 文件夹 保存"),
+    SettingsSearchEntry(SettingsCategory.STORAGE, "普通缓存", "启用在线试听音频与歌词缓存", "缓存 自动 预缓存 下一首 收藏 保护 上限"),
+    SettingsSearchEntry(SettingsCategory.STORAGE, "曲库歌曲自动离线缓存", "将曲库歌曲保存为离线缓存", "曲库 离线 缓存"),
+    SettingsSearchEntry(SettingsCategory.STORAGE, "存储占用与清理", "查看并清空普通缓存与旧版缓存", "清理 占用 音频 歌词"),
+    SettingsSearchEntry(SettingsCategory.STORAGE, "收藏歌曲提前缓存", "独立缓存目录、同步与识别缓存", "收藏 喜欢 提前 缓存 路径 同步"),
+    SettingsSearchEntry(SettingsCategory.APPEARANCE, "外观主题与强调色", "深色、浅色、跟随系统与主题色", "深色 浅色 跟随系统 强调色 主题"),
+    SettingsSearchEntry(SettingsCategory.APPEARANCE, "封面模式与背景动效", "方形封面/黑胶唱片、流体极光动效", "封面 黑胶 流体 极光 漩涡 脉冲 棱镜 速度 强度"),
+    SettingsSearchEntry(SettingsCategory.APPEARANCE, "歌词排版与翻译", "字号、行距、缩放、柔焦、对齐与双语翻译", "歌词 字号 行间距 放大 压暗 柔焦 高度 对齐 翻译"),
+    SettingsSearchEntry(SettingsCategory.BACKUP, "本地备份", "导出或导入 JSON 快照", "导出 导入 JSON 备份 恢复"),
+    SettingsSearchEntry(SettingsCategory.BACKUP, "WebDAV 云同步", "坚果云兼容上传与拉取恢复", "WebDAV 坚果云 同步 服务器 密码 合并 覆盖"),
+    SettingsSearchEntry(SettingsCategory.ABOUT, "快捷键与操作", "返回键、Aa 歌词设置与快捷操作", "快捷键 操作 返回"),
+    SettingsSearchEntry(SettingsCategory.ABOUT, "软件更新与关于", "检查 GitHub 新版本并下载安装", "更新 版本 下载 APK GitHub 关于"),
+)
 
 private val THEME_MODES = listOf("dark" to "深色", "light" to "浅色", "system" to "跟随系统")
 private val ACCENTS = listOf("indigo" to "靛紫", "blue" to "海蓝", "pink" to "品红", "orange" to "琥珀", "green" to "翠绿", "teal" to "青碧", "purple" to "紫罗兰")
@@ -113,7 +144,8 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
     val bottomPad = LocalLiquidContentPadding.current.calculateBottomPadding()
     val wideScreen = LocalConfiguration.current.screenWidthDp >= 1000
     var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.AUDIO.ordinal) }
-    val pagerState = rememberPagerState(initialPage = selectedCategory.coerceIn(0, 4)) { SettingsCategory.entries.size }
+    var settingsQuery by rememberSaveable { mutableStateOf("") }
+    val tabRowState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
     var webdavUrl by remember(settings?.webdavUrl) { mutableStateOf(settings?.webdavUrl.orEmpty()) }
@@ -158,6 +190,12 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
 
     Column(modifier = Modifier.fillMaxSize().imePadding()) {
         LiquidGlassTopHeader(title = "设置", subtitle = "音频、存储、外观、备份与关于")
+        LiquidGlassSearchBar(
+            query = settingsQuery,
+            onQueryChange = { settingsQuery = it },
+            placeholder = "搜索设置项",
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+        )
         if (settings == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -216,7 +254,72 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
             )
         }
 
-        if (wideScreen) {
+        val queryLower = settingsQuery.trim().lowercase()
+        val matchedEntries = remember(queryLower) {
+            if (queryLower.isEmpty()) emptyList()
+            else SETTINGS_SEARCH_ENTRIES.filter { entry ->
+                entry.title.lowercase().contains(queryLower) ||
+                    entry.subtitle.lowercase().contains(queryLower) ||
+                    entry.category.label.lowercase().contains(queryLower) ||
+                    entry.keywords.lowercase().contains(queryLower)
+            }
+        }
+
+        if (queryLower.isNotEmpty()) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomPad + 20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item {
+                    Text(
+                        text = if (matchedEntries.isEmpty()) "未找到匹配的设置项" else "找到 ${matchedEntries.size} 项设置",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                    )
+                }
+                items(matchedEntries) { entry ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .liquidGlassSurface(shape = RoundedCornerShape(16.dp))
+                            .clickable {
+                                selectedCategory = entry.category.ordinal
+                                settingsQuery = ""
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = entry.category.icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = entry.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "${entry.category.label} · ${entry.subtitle}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        } else if (wideScreen) {
             val selected = SettingsCategory.entries.getOrElse(selectedCategory) { SettingsCategory.AUDIO }
             Row(Modifier.fillMaxSize()) {
                 SettingsCategoryRail(
@@ -230,25 +333,28 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
             }
         } else {
             val selected = SettingsCategory.entries.getOrElse(selectedCategory) { SettingsCategory.AUDIO }
-            ScrollableTabRow(
-                selectedTabIndex = selected.ordinal,
-                edgePadding = 12.dp,
-                containerColor = Color.Transparent
+            val pagerState = rememberPagerState(initialPage = selectedCategory.coerceIn(0, 4)) { SettingsCategory.entries.size }
+            LazyRow(
+                state = tabRowState,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                SettingsCategory.entries.forEach { category ->
-                    Tab(
+                itemsIndexed(SettingsCategory.entries) { idx, category ->
+                    LiquidGlassChip(
                         selected = category == selected,
                         onClick = {
-                            selectedCategory = category.ordinal
-                            scope.launch { pagerState.animateScrollToPage(category.ordinal) }
+                            selectedCategory = idx
+                            scope.launch { pagerState.animateScrollToPage(idx) }
                         },
-                        selectedContentColor = MaterialTheme.colorScheme.primary,
-                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        text = { Text(category.label, maxLines = 1) }
+                        label = category.label
                     )
                 }
             }
-            LaunchedEffect(pagerState.currentPage) { selectedCategory = pagerState.currentPage }
+            Spacer(Modifier.height(6.dp))
+            LaunchedEffect(pagerState.currentPage) {
+                selectedCategory = pagerState.currentPage
+                tabRowState.animateScrollToItem(pagerState.currentPage)
+            }
             HorizontalPager(state = pagerState, modifier = Modifier.fillMaxWidth().weight(1f)) { page ->
                 content(SettingsCategory.entries[page])
             }

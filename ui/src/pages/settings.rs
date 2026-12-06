@@ -242,6 +242,7 @@ const SETTINGS_SEARCH_INDEX: &[(&str, &str, &str, &str)] = &[
     ("appearance", "外观与歌词", "主题外观", "浅色 深色 跟随系统 明暗模式"),
     ("appearance", "外观与歌词", "强调色", "高亮 选中状态 主色 调色板"),
     ("appearance", "外观与歌词", "侧边栏背景", "导航栏 侧栏 随强调色 纯净中性 磨砂渐变"),
+    ("appearance", "外观与歌词", "窗口控件样式", "红绿灯 右上角 Windows 三控件 胶囊 最小化 最大化 关闭"),
     ("appearance", "外观与歌词", "玻璃效果", "完整效果 仅模糊 性能优先 折射 毛玻璃 低配 流畅 卡顿"),
     ("appearance", "外观与歌词", "沉浸播放动态背景", "流体弥散 极光潮汐 星云旋涡 声波律动 棱镜折光 动效 背景流动速度 背景动效强度"),
     ("appearance", "外观与歌词", "沉浸播放封面形态", "正方形封面 黑胶唱片 碟片 封面 持久化 重启保持"),
@@ -1621,6 +1622,31 @@ fn AppearanceSettingsTab(state: PlayerState) -> impl IntoView {
                                 "neutral".to_string()
                             } else {
                                 "accent".to_string()
+                            };
+                            state.apply_settings(next);
+                        })
+                    />
+                </Row>
+                <Row label="窗口控件样式" hint="可选左上角 macOS 红绿灯，或右上角自绘全局液态玻璃三控件胶囊">
+                    <Segmented
+                        options=vec![
+                            SegmentedOption::new("traffic_lights", "红绿灯（左上）"),
+                            SegmentedOption::new("windows", "Windows 胶囊（右上）"),
+                        ]
+                        value=Signal::derive(move || {
+                            if state.settings.get().window_controls_style == "windows" {
+                                "windows".to_string()
+                            } else {
+                                "traffic_lights".to_string()
+                            }
+                        })
+                        label="窗口控件样式"
+                        on_change=Callback::new(move |style: String| {
+                            let mut next = state.settings.get_untracked();
+                            next.window_controls_style = if style == "windows" {
+                                "windows".to_string()
+                            } else {
+                                "traffic_lights".to_string()
                             };
                             state.apply_settings(next);
                         })

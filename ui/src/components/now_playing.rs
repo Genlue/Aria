@@ -577,7 +577,11 @@ pub fn NowPlayingView() -> impl IntoView {
                     data-tauri-drag-region=move || is_open.get().then_some("deep")
                 >
                     <div class="aria-np-topbar__left" data-no-drag="true">
-                        <div class="aria-lights-spacer" aria-hidden="true"></div>
+                        {move || {
+                            (state.settings.get().window_controls_style != "windows").then(|| {
+                                view! { <div class="aria-lights-spacer" aria-hidden="true"></div> }
+                            })
+                        }}
                         <Capsule size=CapsuleSize::Round class="aria-np-capsule">
                             <IconButton
                                 icon=IconName::CHEVRON_DOWN
@@ -1122,6 +1126,11 @@ pub fn NowPlayingView() -> impl IntoView {
                                 }
                             }}
                         </Capsule>
+                        {move || {
+                            (state.settings.get().window_controls_style == "windows").then(|| {
+                                view! { <div class="aria-wincontrols-spacer" aria-hidden="true"></div> }
+                            })
+                        }}
                     </div>
                 </header>
 

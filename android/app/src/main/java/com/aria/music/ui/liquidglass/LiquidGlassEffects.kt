@@ -166,6 +166,38 @@ fun Modifier.layerBackdropSource(backdrop: LayerBackdrop): Modifier =
         }
 
 /**
+ * Records this subtree into [backdrop] without drawing it to screen, avoiding `.alpha(0f)`
+ * hardware layer culling while letting [onRecordRead] subscribe to animation states.
+ */
+fun Modifier.recordBackdropOnly(
+    backdrop: LayerBackdrop,
+    onRecordRead: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = {}
+): Modifier =
+    this
+        .onGloballyPositioned { coords ->
+            if (coords.isAttached) {
+                backdrop.layerCoordinates = coords
+            }
+        }
+        .drawWithContent {
+            onRecordRead()
+            val intSize = IntSize(
+                width = size.width.roundToInt().coerceAtLeast(1),
+                height = size.height.roundToInt().coerceAtLeast(1)
+            )
+            val density = this
+            backdrop.graphicsLayer.record(intSize) {
+                val prevDensity = drawContext.density
+                drawContext.density = density
+                try {
+                    this@drawWithContent.drawContent()
+                } finally {
+                    drawContext.density = prevDensity
+                }
+            }
+        }
+
+/**
  * Continuous MIUIX/LiquidTab squircle path matching `BottomBarSquircleShape` in LiquidTab.
  */
 fun Path.addBottomBarSquircle(

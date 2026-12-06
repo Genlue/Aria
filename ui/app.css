@@ -2685,3 +2685,101 @@
     background: rgb(64 66 78 / 0.92);
   }
 }
+
+/* ==========================================================================
+   Windows Right-Side Self-Drawn Window Controls Capsule (Global Top Layer)
+   ========================================================================== */
+
+html[data-window-controls="windows"] .aria-shell {
+  --chrome-lights-w: 0px;
+  --chrome-end: calc(var(--topbar-pad-l, var(--s-7)) + var(--chrome-btn-w));
+  --wincontrols-w: 112px;
+}
+
+.aria-window-controls {
+  position: absolute;
+  top: 0;
+  right: var(--topbar-pad-r, var(--s-6));
+  height: var(--toolbar-h);
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.aria-window-controls > .c-capsule--wincontrols {
+  pointer-events: auto;
+  padding: 0 3px;
+  gap: 2px;
+}
+
+.aria-window-controls[data-np-open="1"] {
+  color-scheme: dark;
+  --glass-rgb: 20 20 28;
+  --lg-coating: 0.24;
+  --lg-stroke-alpha: 0.34;
+  --text-primary: rgb(255 255 255 / 0.96);
+  --surface-control-hover: rgb(255 255 255 / 0.22);
+  --surface-control-active: rgb(255 255 255 / 0.30);
+  --surface-elevated: rgb(64 66 78);
+}
+
+.c-wincontrols__btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: var(--ctl-h, 28px);
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-primary);
+  cursor: default;
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out),
+    transform var(--dur-1) var(--ease-out);
+}
+
+.c-wincontrols__btn:hover {
+  background: var(--surface-control-hover);
+}
+
+.c-wincontrols__btn:active {
+  background: var(--surface-control-active);
+  transform: scale(0.93);
+}
+
+.c-wincontrols__btn--close:hover {
+  background: rgb(232 17 35 / 0.86);
+  color: #ffffff;
+}
+
+.c-wincontrols__btn--close:active {
+  background: rgb(198 16 32 / 0.94);
+  color: #ffffff;
+}
+
+.c-wincontrols__btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-ring, rgb(255 255 255 / 0.4));
+}
+
+.c-wincontrols__svg {
+  display: block;
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+}
+
+.aria-wincontrols-spacer {
+  flex: none;
+  width: var(--wincontrols-w, 112px);
+  height: var(--capsule-h, 34px);
+  pointer-events: none;
+}
+
+html[data-window-controls="windows"] .aria-np-topbar__right {
+  gap: var(--topbar-gap, var(--s-7));
+}

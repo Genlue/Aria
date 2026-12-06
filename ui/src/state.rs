@@ -2688,5 +2688,11 @@ pub fn apply_theme_settings(theme: Theme, settings: &AppSettings) {
             "accent"
         };
         let _ = root.set_attribute("data-nav-bg", nav_bg);
+        let win_controls = if settings.window_controls_style == "windows" {
+            "windows"
+        } else {
+            "traffic_lights"
+        };
+        let _ = root.set_attribute("data-window-controls", win_controls);
     }
 }
