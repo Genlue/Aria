@@ -102,8 +102,10 @@ class LayerBackdrop internal constructor(
     val graphicsLayer: GraphicsLayer
 ) : LiquidBackdrop {
     internal var layerCoordinates: LayoutCoordinates? by mutableStateOf(null)
+    internal var isRecording: Boolean = false
 
     override fun DrawScope.drawSourceAt(dstCoords: LayoutCoordinates, paddingPx: Float) {
+        if (isRecording) return
         val srcCoords = layerCoordinates ?: return
         if (!srcCoords.isAttached || !dstCoords.isAttached) return
         val offset = try {
@@ -158,14 +160,19 @@ fun Modifier.layerBackdropSource(backdrop: LayerBackdrop): Modifier =
                 height = size.height.roundToInt().coerceAtLeast(1)
             )
             val density = this
-            backdrop.graphicsLayer.record(intSize) {
-                val prevDensity = drawContext.density
-                drawContext.density = density
-                try {
-                    this@drawWithContent.drawContent()
-                } finally {
-                    drawContext.density = prevDensity
+            backdrop.isRecording = true
+            try {
+                backdrop.graphicsLayer.record(intSize) {
+                    val prevDensity = drawContext.density
+                    drawContext.density = density
+                    try {
+                        this@drawWithContent.drawContent()
+                    } finally {
+                        drawContext.density = prevDensity
+                    }
                 }
+            } finally {
+                backdrop.isRecording = false
             }
             drawLayer(backdrop.graphicsLayer)
         }
@@ -191,14 +198,19 @@ fun Modifier.recordBackdropOnly(
                 height = size.height.roundToInt().coerceAtLeast(1)
             )
             val density = this
-            backdrop.graphicsLayer.record(intSize) {
-                val prevDensity = drawContext.density
-                drawContext.density = density
-                try {
-                    this@drawWithContent.drawContent()
-                } finally {
-                    drawContext.density = prevDensity
+            backdrop.isRecording = true
+            try {
+                backdrop.graphicsLayer.record(intSize) {
+                    val prevDensity = drawContext.density
+                    drawContext.density = density
+                    try {
+                        this@drawWithContent.drawContent()
+                    } finally {
+                        drawContext.density = prevDensity
+                    }
                 }
+            } finally {
+                backdrop.isRecording = false
             }
         }
 

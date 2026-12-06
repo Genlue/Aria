@@ -165,12 +165,14 @@ class MainActivity : ComponentActivity() {
                             )
 
                             Box(modifier = Modifier.fillMaxSize().then(if (wideScreen) Modifier.padding(start = shellNavWidth) else Modifier)) {
-                                when (state.activeTab) {
-                                    MainTab.DISCOVER -> DiscoverScreen(state, vm)
-                                    MainTab.SEARCH -> SearchScreen(state, vm)
-                                    MainTab.LIBRARY -> LibraryScreen(state, vm)
-                                    MainTab.SOURCES -> SourcesScreen(state, vm)
-                                    MainTab.SETTINGS -> SettingsScreen(state, vm)
+                                CompositionLocalProvider(LocalLiquidBackdrop provides null) {
+                                    when (state.activeTab) {
+                                        MainTab.DISCOVER -> DiscoverScreen(state, vm)
+                                        MainTab.SEARCH -> SearchScreen(state, vm)
+                                        MainTab.LIBRARY -> LibraryScreen(state, vm)
+                                        MainTab.SOURCES -> SourcesScreen(state, vm)
+                                        MainTab.SETTINGS -> SettingsScreen(state, vm)
+                                    }
                                 }
                             }
                         }

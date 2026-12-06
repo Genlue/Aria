@@ -184,7 +184,7 @@ fun DiscoverScreen(state: AriaUiState, vm: AriaViewModel) {
                         items = DISCOVER_PLATFORMS,
                         selected = state.discoverSource,
                         onSelect = { vm.loadDiscoverData(it) },
-                        backdrop = backdrop,
+                        backdrop = null,
                         height = 40.dp,
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
