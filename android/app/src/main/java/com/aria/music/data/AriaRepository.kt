@@ -12,6 +12,7 @@ import uniffi.aria_uniffi.FfiAppSettings
 import uniffi.aria_uniffi.FfiAudioProbeResult
 import uniffi.aria_uniffi.FfiBackupApplySummary
 import uniffi.aria_uniffi.FfiBackupImportMode
+import uniffi.aria_uniffi.FfiBackupInspectResult
 import uniffi.aria_uniffi.FfiBackupScopeSelection
 import uniffi.aria_uniffi.FfiCacheStats
 import uniffi.aria_uniffi.FfiChartInfo
@@ -314,16 +315,26 @@ class AriaRepository(private val context: Context) {
     suspend fun clearCache(scope: String, preserveLibrary: Boolean? = null): FfiCacheStats =
         withContext(Dispatchers.IO) { core.cacheClear(scope, preserveLibrary) }
 
-    suspend fun exportBackupJson(includeCredentials: Boolean = false): String =
+    suspend fun exportBackupJson(
+        scopes: FfiBackupScopeSelection = FfiBackupScopeSelection(true, true, true, true, true),
+        includeCredentials: Boolean = false
+    ): String =
         withContext(Dispatchers.IO) {
-            core.backupExportJson(FfiBackupScopeSelection(true, true, true, true), includeCredentials)
+            core.backupExportJson(scopes, includeCredentials)
         }
 
-    suspend fun importBackupJson(json: String, merge: Boolean = true): FfiBackupApplySummary =
+    suspend fun inspectBackupJson(json: String): FfiBackupInspectResult =
+        withContext(Dispatchers.IO) { core.backupInspectJson(json) }
+
+    suspend fun importBackupJson(
+        json: String,
+        scopes: FfiBackupScopeSelection = FfiBackupScopeSelection(true, true, true, true, true),
+        merge: Boolean = true
+    ): FfiBackupApplySummary =
         withContext(Dispatchers.IO) {
             core.backupImportJson(
                 json,
-                FfiBackupScopeSelection(true, true, true, true),
+                scopes,
                 if (merge) FfiBackupImportMode.MERGE else FfiBackupImportMode.REPLACE,
                 true
             )
@@ -332,16 +343,26 @@ class AriaRepository(private val context: Context) {
     suspend fun webdavTest(config: FfiWebDavConfig): FfiWebDavTestResult =
         withContext(Dispatchers.IO) { core.webdavTest(config) }
 
-    suspend fun webdavUpload(config: FfiWebDavConfig): FfiWebDavUploadResult =
+    suspend fun webdavInspect(config: FfiWebDavConfig): FfiBackupInspectResult =
+        withContext(Dispatchers.IO) { core.webdavInspect(config) }
+
+    suspend fun webdavUpload(
+        config: FfiWebDavConfig,
+        scopes: FfiBackupScopeSelection = FfiBackupScopeSelection(true, true, true, true, true)
+    ): FfiWebDavUploadResult =
         withContext(Dispatchers.IO) {
-            core.webdavUpload(config, FfiBackupScopeSelection(true, true, true, true), false)
+            core.webdavUpload(config, scopes, false)
         }
 
-    suspend fun webdavDownload(config: FfiWebDavConfig, merge: Boolean = true): FfiWebDavDownloadResult =
+    suspend fun webdavDownload(
+        config: FfiWebDavConfig,
+        scopes: FfiBackupScopeSelection = FfiBackupScopeSelection(true, true, true, true, true),
+        merge: Boolean = true
+    ): FfiWebDavDownloadResult =
         withContext(Dispatchers.IO) {
             core.webdavDownload(
                 config,
-                FfiBackupScopeSelection(true, true, true, true),
+                scopes,
                 if (merge) FfiBackupImportMode.MERGE else FfiBackupImportMode.REPLACE,
                 true
             )

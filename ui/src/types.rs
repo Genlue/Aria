@@ -572,6 +572,8 @@ pub struct BackupScopeSelection {
     #[serde(default = "default_true")]
     pub playlists: bool,
     #[serde(default = "default_true")]
+    pub quick_playlists: bool,
+    #[serde(default = "default_true")]
     pub favorites: bool,
 }
 
@@ -581,6 +583,7 @@ impl Default for BackupScopeSelection {
             sources: true,
             settings: true,
             playlists: true,
+            quick_playlists: true,
             favorites: true,
         }
     }
@@ -607,6 +610,10 @@ pub struct BackupInspectResult {
     pub has_playlists: bool,
     pub playlists_count: usize,
     pub playlist_tracks_count: usize,
+    #[serde(default)]
+    pub has_quick_playlists: bool,
+    #[serde(default)]
+    pub quick_playlists_count: usize,
     pub has_favorites: bool,
     pub favorites_count: usize,
     pub has_webdav_credentials: bool,
@@ -620,6 +627,10 @@ pub struct BackupApplySummary {
     pub applied_settings: bool,
     pub imported_playlists: usize,
     pub total_playlists: usize,
+    #[serde(default)]
+    pub imported_quick_playlists: usize,
+    #[serde(default)]
+    pub total_quick_playlists: usize,
     pub imported_favorites: usize,
     pub total_favorites: usize,
     pub library: LibraryState,

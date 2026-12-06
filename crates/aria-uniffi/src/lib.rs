@@ -564,6 +564,7 @@ pub struct FfiBackupScopeSelection {
     pub sources: bool,
     pub settings: bool,
     pub playlists: bool,
+    pub quick_playlists: bool,
     pub favorites: bool,
 }
 
@@ -573,6 +574,7 @@ impl From<FfiBackupScopeSelection> for BackupScopeSelection {
             sources: s.sources,
             settings: s.settings,
             playlists: s.playlists,
+            quick_playlists: s.quick_playlists,
             favorites: s.favorites,
         }
     }
@@ -605,6 +607,8 @@ pub struct FfiBackupInspectResult {
     pub has_playlists: bool,
     pub playlists_count: u64,
     pub playlist_tracks_count: u64,
+    pub has_quick_playlists: bool,
+    pub quick_playlists_count: u64,
     pub has_favorites: bool,
     pub favorites_count: u64,
     pub has_webdav_credentials: bool,
@@ -623,6 +627,8 @@ impl From<BackupInspectResult> for FfiBackupInspectResult {
             has_playlists: r.has_playlists,
             playlists_count: r.playlists_count as u64,
             playlist_tracks_count: r.playlist_tracks_count as u64,
+            has_quick_playlists: r.has_quick_playlists,
+            quick_playlists_count: r.quick_playlists_count as u64,
             has_favorites: r.has_favorites,
             favorites_count: r.favorites_count as u64,
             has_webdav_credentials: r.has_webdav_credentials,
@@ -637,6 +643,8 @@ pub struct FfiBackupApplySummary {
     pub applied_settings: bool,
     pub imported_playlists: u64,
     pub total_playlists: u64,
+    pub imported_quick_playlists: u64,
+    pub total_quick_playlists: u64,
     pub imported_favorites: u64,
     pub total_favorites: u64,
     pub library: FfiLibraryState,
@@ -651,6 +659,8 @@ impl From<BackupApplySummary> for FfiBackupApplySummary {
             applied_settings: s.applied_settings,
             imported_playlists: s.imported_playlists as u64,
             total_playlists: s.total_playlists as u64,
+            imported_quick_playlists: s.imported_quick_playlists as u64,
+            total_quick_playlists: s.total_quick_playlists as u64,
             imported_favorites: s.imported_favorites as u64,
             total_favorites: s.total_favorites as u64,
             library: s.library.into(),

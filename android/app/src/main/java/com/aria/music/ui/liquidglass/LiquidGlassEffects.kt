@@ -33,6 +33,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -41,6 +42,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
@@ -57,9 +59,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -71,6 +75,7 @@ import com.aria.music.ui.theme.LocalAriaDarkTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.max
@@ -688,7 +693,10 @@ fun Modifier.liquidGlass(
     tint: Color = Color.Unspecified,
     vibrancySaturation: Float = 1.5f,
     highlightAlpha: Float = 1f,
-    drawShadow: Boolean = true
+    drawShadow: Boolean = true,
+    depthEffect: Float = 0f,
+    chromaticAberration: Float = 0f,
+    innerGlowAlpha: Float = 1f
 ): Modifier = composed {
     val activeBackdrop = backdrop ?: LocalLiquidBackdrop.current
     val isDark = LocalAriaDarkTheme.current
@@ -702,9 +710,10 @@ fun Modifier.liquidGlass(
     val glassLayer = if (activeBackdrop != null) rememberGraphicsLayer() else null
     var selfCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
-    val effectCache33 = remember {
+    val useDispersion = chromaticAberration > 0f
+    val effectCache33 = remember(useDispersion) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            LiquidLensEffectCache(useDispersion = false)
+            LiquidLensEffectCache(useDispersion = useDispersion)
         } else null
     }
     val effectCache31 = remember {
@@ -713,8 +722,8 @@ fun Modifier.liquidGlass(
 
     val surfaceTint = when {
         tint != Color.Unspecified -> tint
-        isDark -> Color(0xFF211F26).copy(alpha = if (activeBackdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.44f else 0.78f)
-        else -> Color.White.copy(alpha = if (activeBackdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.44f else 0.84f)
+        isDark -> Color(0xFF1D202C).copy(alpha = if (activeBackdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.44f else 0.80f)
+        else -> Color.White.copy(alpha = if (activeBackdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.44f else 0.86f)
     }
 
     val lightDir = computeGravityLightDirection(tilt, extraDegrees = -45f)
@@ -750,7 +759,10 @@ fun Modifier.liquidGlass(
                 val dstCoords = selfCoords
                 if (dstCoords != null && dstCoords.isAttached) {
                     val samplePadPx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        NativeBackdropBlur.padding(blurPx, refractionAmtPx)
+                        NativeBackdropBlur.padding(
+                            blurPx,
+                            refractionAmtPx * (1f + chromaticAberration.coerceAtLeast(0f))
+                        )
                     } else {
                         0f
                     }
@@ -786,8 +798,8 @@ fun Modifier.liquidGlass(
                                 cornerPx = cornerPx,
                                 refractionHeightPx = refractionHPx,
                                 refractionAmountPx = refractionAmtPx,
-                                depthEffect = 0f,
-                                chromaticAberration = 0f,
+                                depthEffect = depthEffect,
+                                chromaticAberration = chromaticAberration,
                                 saturation = vibrancySaturation
                             )
                         }
@@ -808,9 +820,37 @@ fun Modifier.liquidGlass(
                 }
             }
 
-            // LiquidTab translucent tinted glass fill
+            // LiquidTab translucent tinted glass fill + Kyant inner bezel depth & ambient glow
             clipPath(outlinePath) {
                 drawRect(surfaceTint)
+                if (innerGlowAlpha > 0.005f) {
+                    val glow = innerGlowAlpha.coerceIn(0f, 2f)
+                    drawRect(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = (if (isDark) 0.08f else 0.28f) * glow),
+                                Color.Transparent,
+                                Color.Black.copy(alpha = (if (isDark) 0.10f else 0.03f) * glow)
+                            ),
+                            startY = 0f,
+                            endY = size.height
+                        )
+                    )
+                    // Inner bezel highlight + bottom inner shadow rim clipped inside glass outline
+                    drawOutline(
+                        outline = outline,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = (if (isDark) 0.16f else 0.44f) * glow),
+                                Color.Transparent,
+                                Color.Black.copy(alpha = (if (isDark) 0.22f else 0.09f) * glow)
+                            ),
+                            startY = 0f,
+                            endY = size.height
+                        ),
+                        style = Stroke(width = 2.dp.toPx())
+                    )
+                }
             }
 
             // Gravity-rotated 5-stop specular rim stroke matching LiquidTab ManagerGlassBottomBar
@@ -820,8 +860,8 @@ fun Modifier.liquidGlass(
                 colors = listOf(
                     Color.Transparent,
                     Color.White.copy(alpha = (if (isDark) 0.04f else 0.10f) * highlightAlpha),
-                    Color.White.copy(alpha = (if (isDark) 0.34f else 0.68f) * highlightAlpha),
-                    Color.White.copy(alpha = (if (isDark) 0.07f else 0.16f) * highlightAlpha),
+                    Color.White.copy(alpha = (if (isDark) 0.36f else 0.72f) * highlightAlpha),
+                    Color.White.copy(alpha = (if (isDark) 0.08f else 0.18f) * highlightAlpha),
                     Color.Transparent
                 ),
                 start = center - Offset(lightDir.x * reach, lightDir.y * reach),
@@ -845,17 +885,18 @@ fun Modifier.liquidGlassSurface(
     shape: Shape = RoundedCornerShape(20.dp),
     tint: Color = Color.Unspecified,
     highlightAlpha: Float = 1f,
-    borderWidth: Dp = 0.85.dp
+    borderWidth: Dp = 0.85.dp,
+    innerGlow: Boolean = true
 ): Modifier = composed {
     val isDark = LocalAriaDarkTheme.current
     val fill = when {
         tint != Color.Unspecified -> tint
-        isDark -> Color(0xFF191D2A).copy(alpha = 0.62f)
-        else -> Color(0xFFFFFFFF).copy(alpha = 0.72f)
+        isDark -> Color(0xFF171B28).copy(alpha = 0.64f)
+        else -> Color(0xFFFFFFFF).copy(alpha = 0.76f)
     }
-    val topSpecular = if (isDark) Color.White.copy(alpha = 0.17f * highlightAlpha) else Color.White.copy(alpha = 0.82f * highlightAlpha)
-    val midSpecular = if (isDark) Color.White.copy(alpha = 0.05f * highlightAlpha) else Color.White.copy(alpha = 0.25f * highlightAlpha)
-    val bottomSpecular = if (isDark) Color.White.copy(alpha = 0.07f * highlightAlpha) else Color(0xFF0F172A).copy(alpha = 0.07f * highlightAlpha)
+    val topSpecular = if (isDark) Color.White.copy(alpha = 0.20f * highlightAlpha) else Color.White.copy(alpha = 0.88f * highlightAlpha)
+    val midSpecular = if (isDark) Color.White.copy(alpha = 0.06f * highlightAlpha) else Color.White.copy(alpha = 0.28f * highlightAlpha)
+    val bottomSpecular = if (isDark) Color.White.copy(alpha = 0.09f * highlightAlpha) else Color(0xFF0F172A).copy(alpha = 0.08f * highlightAlpha)
 
     this.drawWithContent {
         if (size.width > 1f && size.height > 1f) {
@@ -863,16 +904,33 @@ fun Modifier.liquidGlassSurface(
             val path = buildOutlinePath(outline)
             clipPath(path) {
                 drawRect(fill)
-                drawRect(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            if (isDark) Color.White.copy(alpha = 0.05f * highlightAlpha) else Color.White.copy(alpha = 0.28f * highlightAlpha),
-                            Color.Transparent
-                        ),
-                        startY = 0f,
-                        endY = size.height * 0.55f
+                if (innerGlow) {
+                    // Top sheen + subtle bottom ambient depth
+                    drawRect(
+                        Brush.verticalGradient(
+                            0.0f to (if (isDark) Color.White.copy(alpha = 0.065f * highlightAlpha) else Color.White.copy(alpha = 0.34f * highlightAlpha)),
+                            0.48f to Color.Transparent,
+                            0.72f to Color.Transparent,
+                            1.0f to (if (isDark) Color.Black.copy(alpha = 0.11f) else Color(0xFF0F172A).copy(alpha = 0.03f)),
+                            startY = 0f,
+                            endY = size.height
+                        )
                     )
-                )
+                    // Soft inner ambient rim
+                    drawOutline(
+                        outline = outline,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = (if (isDark) 0.10f else 0.36f) * highlightAlpha),
+                                Color.Transparent,
+                                Color.Black.copy(alpha = if (isDark) 0.14f else 0.04f)
+                            ),
+                            startY = 0f,
+                            endY = size.height
+                        ),
+                        style = Stroke(width = 1.6.dp.toPx())
+                    )
+                }
             }
             drawOutline(
                 outline = outline,
@@ -889,49 +947,252 @@ fun Modifier.liquidGlassSurface(
 }
 
 /**
- * Tactile spring press scale + soft glass bloom inspired by Kyant0/AndroidLiquidGlass InteractiveHighlight.
+ * Shared Kyant-style InteractiveHighlight & damped jelly deformation state.
+ * Tracks pointer press/drag position, spring press progress, and directional jelly squash/stretch.
  */
 @Stable
-class LiquidInteractiveState internal constructor(
-    private val scope: CoroutineScope
+open class InteractiveHighlightState internal constructor(
+    protected val scope: CoroutineScope
 ) {
     val scale = Animatable(1f)
+    val scaleX = Animatable(1f)
+    val scaleY = Animatable(1f)
+    val pressProgress = Animatable(0f)
+
     var pressed by mutableStateOf(false)
         internal set
+    var pressOffset by mutableStateOf(Offset.Unspecified)
+        internal set
+    var containerSize by mutableStateOf(IntSize.Zero)
+        internal set
 
-    fun onPress() {
+    private var lastPointerPos: Offset = Offset.Unspecified
+
+    fun onPressAt(offset: Offset, size: IntSize) {
         pressed = true
+        pressOffset = offset
+        lastPointerPos = offset
+        if (size.width > 0 && size.height > 0) {
+            containerSize = size
+        }
+        scope.launch {
+            pressProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.65f, stiffness = 420f)
+            )
+        }
         scope.launch {
             scale.animateTo(
-                targetValue = 0.965f,
-                animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium)
+                targetValue = 0.968f,
+                animationSpec = spring(dampingRatio = 0.70f, stiffness = Spring.StiffnessMedium)
+            )
+        }
+        val w = size.width.toFloat().coerceAtLeast(1f)
+        val h = size.height.toFloat().coerceAtLeast(1f)
+        val nx = ((offset.x / w) - 0.5f).coerceIn(-0.5f, 0.5f)
+        val ny = ((offset.y / h) - 0.5f).coerceIn(-0.5f, 0.5f)
+        val targetSX = (0.972f - abs(nx) * 0.018f + abs(ny) * 0.014f).coerceIn(0.94f, 1.03f)
+        val targetSY = (0.972f - abs(ny) * 0.018f + abs(nx) * 0.014f).coerceIn(0.94f, 1.03f)
+        scope.launch {
+            scaleX.animateTo(
+                targetValue = targetSX,
+                animationSpec = spring(dampingRatio = 0.64f, stiffness = Spring.StiffnessMedium)
+            )
+        }
+        scope.launch {
+            scaleY.animateTo(
+                targetValue = targetSY,
+                animationSpec = spring(dampingRatio = 0.64f, stiffness = Spring.StiffnessMedium)
             )
         }
     }
 
+    fun onMoveAt(offset: Offset, size: IntSize) {
+        val prev = lastPointerPos
+        pressOffset = offset
+        lastPointerPos = offset
+        if (size.width > 0 && size.height > 0) {
+            containerSize = size
+        }
+        if (prev != Offset.Unspecified) {
+            val delta = offset - prev
+            val w = size.width.toFloat().coerceAtLeast(1f)
+            val h = size.height.toFloat().coerceAtLeast(1f)
+            val vx = (delta.x / w).coerceIn(-0.28f, 0.28f)
+            val vy = (delta.y / h).coerceIn(-0.28f, 0.28f)
+            if (abs(vx) > 0.002f || abs(vy) > 0.002f) {
+                val targetSX = (0.974f + abs(vx) * 0.24f - abs(vy) * 0.10f).coerceIn(0.93f, 1.05f)
+                val targetSY = (0.974f + abs(vy) * 0.24f - abs(vx) * 0.10f).coerceIn(0.93f, 1.05f)
+                scope.launch {
+                    scaleX.animateTo(targetSX, spring(dampingRatio = 0.62f, stiffness = 520f))
+                }
+                scope.launch {
+                    scaleY.animateTo(targetSY, spring(dampingRatio = 0.62f, stiffness = 520f))
+                }
+            }
+        }
+    }
+
+    fun onPress() {
+        val center = if (containerSize.width > 0 && containerSize.height > 0) {
+            Offset(containerSize.width * 0.5f, containerSize.height * 0.5f)
+        } else {
+            Offset.Unspecified
+        }
+        onPressAt(center, containerSize)
+    }
+
     fun onRelease() {
         pressed = false
+        lastPointerPos = Offset.Unspecified
+        scope.launch {
+            pressProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.62f, stiffness = 360f)
+            )
+        }
         scope.launch {
             scale.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow)
+                animationSpec = spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMediumLow)
+            )
+        }
+        scope.launch {
+            scaleX.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.56f, stiffness = 360f)
+            )
+        }
+        scope.launch {
+            scaleY.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.56f, stiffness = 360f)
             )
         }
     }
 }
 
-fun Modifier.liquidPressEffect(state: LiquidInteractiveState): Modifier =
+@Composable
+fun rememberInteractiveHighlightState(): InteractiveHighlightState {
+    val scope = rememberCoroutineScope()
+    return remember(scope) { InteractiveHighlightState(scope) }
+}
+
+/**
+ * Tactile spring press scale + finger-tracked specular bloom + damped jelly physics
+ * inspired by Kyant0/AndroidLiquidGlass InteractiveHighlight.
+ */
+@Stable
+class LiquidInteractiveState internal constructor(
+    scope: CoroutineScope
+) : InteractiveHighlightState(scope)
+
+internal fun Modifier.applyInteractiveHighlight(
+    state: InteractiveHighlightState,
+    shape: Shape,
+    highlightColor: Color,
+    enabled: Boolean,
+    enableJelly: Boolean
+): Modifier = composed {
+    val isDark = LocalAriaDarkTheme.current
+    val resolvedGlow = when {
+        highlightColor != Color.Unspecified -> highlightColor
+        isDark -> Color.White
+        else -> Color.White
+    }
+
     this
+        .onSizeChanged { state.containerSize = it }
         .graphicsLayer {
-            val s = state.scale.value
-            scaleX = s
-            scaleY = s
-        }
-        .pointerInput(state) {
-            awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false)
-                state.onPress()
-                waitForUpOrCancellation()
-                state.onRelease()
+            if (enableJelly) {
+                scaleX = state.scaleX.value
+                scaleY = state.scaleY.value
+            } else {
+                val s = state.scale.value
+                scaleX = s
+                scaleY = s
             }
         }
+        .drawWithContent {
+            drawContent()
+            val p = state.pressProgress.value
+            if (p > 0.005f && size.width > 1f && size.height > 1f) {
+                val outline = shape.createOutline(size, layoutDirection, this)
+                val path = buildOutlinePath(outline)
+                val center = if (state.pressOffset != Offset.Unspecified) {
+                    state.pressOffset
+                } else {
+                    Offset(size.width * 0.5f, size.height * 0.5f)
+                }
+                val radius = max(size.width, size.height) * 0.78f
+                clipPath(path) {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                resolvedGlow.copy(alpha = (if (isDark) 0.30f else 0.40f) * p),
+                                resolvedGlow.copy(alpha = (if (isDark) 0.11f else 0.16f) * p),
+                                Color.Transparent
+                            ),
+                            center = center,
+                            radius = radius.coerceAtLeast(1f)
+                        ),
+                        blendMode = BlendMode.Plus
+                    )
+                }
+            }
+        }
+        .then(
+            if (enabled) {
+                Modifier.pointerInput(state) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        state.onPressAt(down.position, size)
+                        try {
+                            do {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                val scrolledByParent = event.changes.any {
+                                    it.isConsumed && it.position != it.previousPosition
+                                }
+                                if (scrolledByParent) break
+                                val active = event.changes.firstOrNull { it.pressed }
+                                if (active != null) {
+                                    state.onMoveAt(active.position, size)
+                                }
+                            } while (event.changes.any { it.pressed })
+                        } finally {
+                            state.onRelease()
+                        }
+                    }
+                }
+            } else {
+                Modifier
+            }
+        )
+}
+
+fun Modifier.interactiveHighlight(
+    state: InteractiveHighlightState,
+    shape: Shape = CircleShape,
+    highlightColor: Color = Color.Unspecified,
+    enabled: Boolean = true,
+    enableJelly: Boolean = true
+): Modifier = applyInteractiveHighlight(
+    state = state,
+    shape = shape,
+    highlightColor = highlightColor,
+    enabled = enabled,
+    enableJelly = enableJelly
+)
+
+fun Modifier.liquidPressEffect(
+    state: LiquidInteractiveState,
+    shape: Shape = CircleShape,
+    highlightColor: Color = Color.Unspecified,
+    enableJelly: Boolean = true
+): Modifier = applyInteractiveHighlight(
+    state = state,
+    shape = shape,
+    highlightColor = highlightColor,
+    enabled = true,
+    enableJelly = enableJelly
+)

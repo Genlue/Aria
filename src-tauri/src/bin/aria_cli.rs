@@ -371,6 +371,8 @@ enum BackupCmd {
         #[arg(long)]
         playlists: bool,
         #[arg(long)]
+        quick_playlists: bool,
+        #[arg(long)]
         favorites: bool,
         #[arg(long)]
         all: bool,
@@ -388,6 +390,8 @@ enum BackupCmd {
         settings: bool,
         #[arg(long)]
         playlists: bool,
+        #[arg(long)]
+        quick_playlists: bool,
         #[arg(long)]
         favorites: bool,
         #[arg(long)]
@@ -1075,11 +1079,12 @@ async fn run(cli: Cli) -> Result<CliOutput, String> {
                 sources,
                 settings,
                 playlists,
+                quick_playlists,
                 favorites,
                 all,
                 include_credentials,
             } => {
-                let scopes = resolve_backup_scopes(*all, *sources, *settings, *playlists, *favorites);
+                let scopes = resolve_backup_scopes(*all, *sources, *settings, *playlists, *quick_playlists, *favorites);
                 let bundle_val = backend
                     .call(
                         "backup.export",
@@ -1114,13 +1119,14 @@ async fn run(cli: Cli) -> Result<CliOutput, String> {
                 sources,
                 settings,
                 playlists,
+                quick_playlists,
                 favorites,
                 all,
                 preserve_credentials,
             } => {
                 let raw = read_file_or_stdin(file)?;
                 let bundle = backup::parse_bundle(&raw)?;
-                let scopes = resolve_backup_scopes(*all, *sources, *settings, *playlists, *favorites);
+                let scopes = resolve_backup_scopes(*all, *sources, *settings, *playlists, *quick_playlists, *favorites);
                 let mode_val = match mode {
                     ImportModeArg::Merge => BackupImportMode::Merge,
                     ImportModeArg::Replace => BackupImportMode::Replace,
@@ -1200,15 +1206,17 @@ fn resolve_backup_scopes(
     sources: bool,
     settings: bool,
     playlists: bool,
+    quick_playlists: bool,
     favorites: bool,
 ) -> BackupScopeSelection {
-    if all || (!sources && !settings && !playlists && !favorites) {
+    if all || (!sources && !settings && !playlists && !quick_playlists && !favorites) {
         BackupScopeSelection::default()
     } else {
         BackupScopeSelection {
             sources,
             settings,
             playlists,
+            quick_playlists,
             favorites,
         }
     }

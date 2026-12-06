@@ -25,7 +25,12 @@ pub fn build_bundle(
     scopes: &BackupScopeSelection,
     include_credentials: bool,
 ) -> Result<BackupBundle, String> {
-    if !scopes.sources && !scopes.settings && !scopes.playlists && !scopes.favorites {
+    if !scopes.sources
+        && !scopes.settings
+        && !scopes.playlists
+        && !scopes.quick_playlists
+        && !scopes.favorites
+    {
         return Err("请至少选择一项需要备份的内容".to_string());
     }
 
@@ -78,7 +83,35 @@ pub fn build_bundle(
 
     let playlists = if scopes.playlists {
         scope_names.push("playlists".to_string());
-        Some(library.playlists.clone())
+        if scopes.quick_playlists {
+            Some(library.playlists.clone())
+        } else {
+            Some(
+                library
+                    .playlists
+                    .iter()
+                    .cloned()
+                    .map(|mut p| {
+                        p.pinned = false;
+                        p
+                    })
+                    .collect(),
+            )
+        }
+    } else {
+        None
+    };
+
+    let quick_playlists = if scopes.quick_playlists {
+        scope_names.push("quick_playlists".to_string());
+        Some(
+            library
+                .playlists
+                .iter()
+                .filter(|p| p.pinned)
+                .cloned()
+                .collect(),
+        )
     } else {
         None
     };
@@ -100,6 +133,7 @@ pub fn build_bundle(
         active_lx_source_ids: bundle_active_ids,
         settings,
         playlists,
+        quick_playlists,
         favorites,
     })
 }
@@ -118,6 +152,7 @@ pub fn parse_bundle(raw_json: &str) -> Result<BackupBundle, String> {
     if bundle.lx_sources.is_none()
         && bundle.settings.is_none()
         && bundle.playlists.is_none()
+        && bundle.quick_playlists.is_none()
         && bundle.favorites.is_none()
     {
         return Err("备份文件中不包含任何可恢复的数据".to_string());
@@ -137,6 +172,17 @@ pub fn inspect_bundle(bundle: &BackupBundle) -> BackupInspectResult {
         .as_ref()
         .map(|v| v.iter().map(|p| p.tracks.len()).sum())
         .unwrap_or(0);
+    let (has_quick_playlists, quick_playlists_count) = match bundle.quick_playlists.as_ref() {
+        Some(qp) => (true, qp.len()),
+        None => {
+            let legacy_pinned = bundle
+                .playlists
+                .as_ref()
+                .map(|v| v.iter().filter(|p| p.pinned).count())
+                .unwrap_or(0);
+            (legacy_pinned > 0, legacy_pinned)
+        }
+    };
     let favorites_count = bundle.favorites.as_ref().map(|v| v.len()).unwrap_or(0);
     let has_webdav_credentials = bundle.settings.as_ref().is_some_and(|s| {
         !s.webdav_username.trim().is_empty() || !s.webdav_password.trim().is_empty()
@@ -153,6 +199,8 @@ pub fn inspect_bundle(bundle: &BackupBundle) -> BackupInspectResult {
         has_playlists: bundle.playlists.is_some(),
         playlists_count,
         playlist_tracks_count,
+        has_quick_playlists,
+        quick_playlists_count,
         has_favorites: bundle.favorites.is_some(),
         favorites_count,
         has_webdav_credentials,
@@ -214,9 +262,26 @@ pub fn apply_bundle(
     let do_sources = scopes.sources && bundle.lx_sources.is_some();
     let do_settings = scopes.settings && bundle.settings.is_some();
     let do_playlists = scopes.playlists && bundle.playlists.is_some();
+    let legacy_quick_list: Option<Vec<UserPlaylist>> = if bundle.quick_playlists.is_none() {
+        bundle.playlists.as_ref().and_then(|pls| {
+            let pinned: Vec<UserPlaylist> = pls.iter().filter(|p| p.pinned).cloned().collect();
+            if pinned.is_empty() {
+                None
+            } else {
+                Some(pinned)
+            }
+        })
+    } else {
+        None
+    };
+    let incoming_quick_playlists = bundle
+        .quick_playlists
+        .as_deref()
+        .or(legacy_quick_list.as_deref());
+    let do_quick_playlists = scopes.quick_playlists && incoming_quick_playlists.is_some();
     let do_favorites = scopes.favorites && bundle.favorites.is_some();
 
-    if !do_sources && !do_settings && !do_playlists && !do_favorites {
+    if !do_sources && !do_settings && !do_playlists && !do_quick_playlists && !do_favorites {
         return Err("所选恢复范围在备份文件中没有对应数据".to_string());
     }
 
@@ -232,6 +297,7 @@ pub fn apply_bundle(
 
     let mut applied_settings = false;
     let mut imported_playlists = 0usize;
+    let mut imported_quick_playlists = 0usize;
     let mut imported_favorites = 0usize;
 
     let library = storage.update_library_with(|lib| {
@@ -260,7 +326,18 @@ pub fn apply_bundle(
         if do_playlists {
             if let Some(ref incoming_playlists) = bundle.playlists {
                 imported_playlists =
-                    apply_playlists(&mut lib.playlists, incoming_playlists, mode);
+                    apply_playlists(&mut lib.playlists, incoming_playlists, mode, do_quick_playlists);
+            }
+        }
+
+        if do_quick_playlists {
+            if let Some(incoming_quick) = incoming_quick_playlists {
+                imported_quick_playlists = apply_quick_playlists(
+                    &mut lib.playlists,
+                    incoming_quick,
+                    mode,
+                    do_playlists,
+                );
             }
         }
 
@@ -272,6 +349,7 @@ pub fn apply_bundle(
         }
     })?;
 
+    let total_quick_playlists = library.playlists.iter().filter(|p| p.pinned).count();
     let lx_sources = storage.list_lx_sources();
     Ok(BackupApplySummary {
         imported_sources,
@@ -279,6 +357,8 @@ pub fn apply_bundle(
         applied_settings,
         imported_playlists,
         total_playlists: library.playlists.len(),
+        imported_quick_playlists,
+        total_quick_playlists,
         imported_favorites,
         total_favorites: library.favorites.len(),
         library,
@@ -542,9 +622,21 @@ fn apply_playlists(
     target: &mut Vec<UserPlaylist>,
     incoming: &[UserPlaylist],
     mode: BackupImportMode,
+    sync_pinned: bool,
 ) -> usize {
     match mode {
         BackupImportMode::Replace => {
+            let local_pinned_ids: HashSet<String> = target
+                .iter()
+                .filter(|p| p.pinned && !p.id.trim().is_empty())
+                .map(|p| p.id.clone())
+                .collect();
+            let local_pinned_names: HashSet<String> = target
+                .iter()
+                .filter(|p| p.pinned && !p.name.trim().is_empty())
+                .map(|p| p.name.trim().to_string())
+                .collect();
+
             let mut seen_ids = HashSet::new();
             let mut out = Vec::with_capacity(incoming.len());
             for pl in incoming {
@@ -552,6 +644,10 @@ fn apply_playlists(
                 if cloned.id.trim().is_empty() || !seen_ids.insert(cloned.id.clone()) {
                     cloned.id = uuid::Uuid::new_v4().to_string();
                     seen_ids.insert(cloned.id.clone());
+                }
+                if !sync_pinned {
+                    cloned.pinned = local_pinned_ids.contains(&cloned.id)
+                        || local_pinned_names.contains(cloned.name.trim());
                 }
                 cloned.tracks = dedup_tracks(&cloned.tracks);
                 out.push(cloned);
@@ -583,15 +679,19 @@ fn apply_playlists(
                         .iter()
                         .map(|t| format!("{}:{}", t.source, t.id))
                         .collect();
-                    let mut added_tracks = 0usize;
+                    let mut changed = false;
                     for t in &in_pl.tracks {
                         let key = format!("{}:{}", t.source, t.id);
                         if seen_tracks.insert(key) {
                             ex.tracks.push(t.clone());
-                            added_tracks += 1;
+                            changed = true;
                         }
                     }
-                    if added_tracks > 0 {
+                    if sync_pinned && in_pl.pinned && !ex.pinned {
+                        ex.pinned = true;
+                        changed = true;
+                    }
+                    if changed {
                         touched += 1;
                     }
                 } else {
@@ -599,6 +699,9 @@ fn apply_playlists(
                     if created.id.trim().is_empty() || !used_ids.insert(created.id.clone()) {
                         created.id = uuid::Uuid::new_v4().to_string();
                         used_ids.insert(created.id.clone());
+                    }
+                    if !sync_pinned {
+                        created.pinned = false;
                     }
                     created.tracks = dedup_tracks(&created.tracks);
                     target.push(created);
@@ -608,6 +711,72 @@ fn apply_playlists(
             touched
         }
     }
+}
+
+fn apply_quick_playlists(
+    target: &mut Vec<UserPlaylist>,
+    incoming_quick: &[UserPlaylist],
+    mode: BackupImportMode,
+    playlists_already_replaced: bool,
+) -> usize {
+    if mode == BackupImportMode::Replace && !playlists_already_replaced {
+        for pl in target.iter_mut() {
+            pl.pinned = false;
+        }
+    }
+
+    let mut used_ids: HashSet<String> = target.iter().map(|p| p.id.clone()).collect();
+    let mut touched = 0usize;
+
+    for in_pl in incoming_quick {
+        let in_name = in_pl.name.trim();
+        let match_pos = target
+            .iter()
+            .position(|p| !p.id.trim().is_empty() && p.id == in_pl.id)
+            .or_else(|| {
+                if in_name.is_empty() {
+                    None
+                } else {
+                    target.iter().position(|p| p.name.trim() == in_name)
+                }
+            });
+
+        if let Some(pos) = match_pos {
+            let ex = &mut target[pos];
+            let mut changed = false;
+            if !ex.pinned {
+                ex.pinned = true;
+                changed = true;
+            }
+            let mut seen_tracks: HashSet<String> = ex
+                .tracks
+                .iter()
+                .map(|t| format!("{}:{}", t.source, t.id))
+                .collect();
+            for t in &in_pl.tracks {
+                let key = format!("{}:{}", t.source, t.id);
+                if seen_tracks.insert(key) {
+                    ex.tracks.push(t.clone());
+                    changed = true;
+                }
+            }
+            if changed || mode == BackupImportMode::Replace {
+                touched += 1;
+            }
+        } else {
+            let mut created = in_pl.clone();
+            if created.id.trim().is_empty() || !used_ids.insert(created.id.clone()) {
+                created.id = uuid::Uuid::new_v4().to_string();
+                used_ids.insert(created.id.clone());
+            }
+            created.pinned = true;
+            created.tracks = dedup_tracks(&created.tracks);
+            target.push(created);
+            touched += 1;
+        }
+    }
+
+    touched
 }
 
 /* ---- WebDAV Client (Jianguoyun / 坚果云 & Standard WebDAV) ---- */

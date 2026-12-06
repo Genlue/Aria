@@ -5,7 +5,7 @@ import Foundation
 enum AriaAppInfo {
     static let repoSlug = "Genlue/Aria"
     static let repoUrl = "https://github.com/Genlue/Aria"
-    static let fallbackVersion = "1.6.8"
+    static let fallbackVersion = "1.6.9"
 
     static var currentVersion: String {
         if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
@@ -415,6 +415,7 @@ struct BackupScopeSelection: Codable, Hashable, Sendable {
     var sources: Bool = true
     var settings: Bool = true
     var playlists: Bool = true
+    var quickPlaylists: Bool = true
     var favorites: Bool = true
 }
 
@@ -440,6 +441,7 @@ struct BackupBundle: Codable, Hashable, Sendable {
     var activeLxSourceIds: [String]? = nil
     var settings: AppSettings? = nil
     var playlists: [UserPlaylist]? = nil
+    var quickPlaylists: [UserPlaylist]? = nil
     var favorites: [Track]? = nil
 }
 
@@ -454,6 +456,8 @@ struct BackupInspectResult: Codable, Hashable, Sendable {
     var hasPlaylists: Bool
     var playlistsCount: Int
     var playlistTracksCount: Int
+    var hasQuickPlaylists: Bool = false
+    var quickPlaylistsCount: Int = 0
     var hasFavorites: Bool
     var favoritesCount: Int
     var hasWebdavCredentials: Bool

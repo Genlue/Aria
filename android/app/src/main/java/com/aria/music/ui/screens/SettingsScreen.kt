@@ -16,12 +16,15 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,6 +36,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -42,16 +46,14 @@ import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,8 +69,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -77,30 +81,42 @@ import com.aria.music.data.formatBytes
 import com.aria.music.data.sourceLabel
 import com.aria.music.ui.AriaUiState
 import com.aria.music.ui.AriaViewModel
+import com.aria.music.ui.liquidglass.BottomBarSquircleShape
+import com.aria.music.ui.liquidglass.LiquidGlassBadgeIcon
 import com.aria.music.ui.liquidglass.LiquidGlassButton
 import com.aria.music.ui.liquidglass.LiquidGlassChip
+import com.aria.music.ui.liquidglass.LiquidGlassDialog
 import com.aria.music.ui.liquidglass.LiquidGlassDivider
+import com.aria.music.ui.liquidglass.LiquidGlassFloatingTopBar
+import com.aria.music.ui.liquidglass.LiquidGlassProgressBar
 import com.aria.music.ui.liquidglass.LiquidGlassSearchBar
 import com.aria.music.ui.liquidglass.LiquidGlassSection
+import com.aria.music.ui.liquidglass.LiquidGlassSegmentedControl
 import com.aria.music.ui.liquidglass.LiquidGlassSlider
 import com.aria.music.ui.liquidglass.LiquidGlassSwitch
 import com.aria.music.ui.liquidglass.LiquidGlassTextField
-import com.aria.music.ui.liquidglass.LiquidGlassTopHeader
 import com.aria.music.ui.liquidglass.LocalLiquidContentPadding
+import com.aria.music.ui.liquidglass.interactiveHighlight
+import com.aria.music.ui.liquidglass.layerBackdropSource
 import com.aria.music.ui.liquidglass.liquidGlassSurface
+import com.aria.music.ui.liquidglass.rememberInteractiveHighlightState
+import com.aria.music.ui.liquidglass.rememberLayerBackdrop
+import com.aria.music.ui.theme.LocalAriaDarkTheme
 import com.aria.music.ui.theme.accentColorLabel
 import com.aria.music.ui.theme.normalizeAccentKey
 import com.aria.music.ui.theme.resolveAccentColor
 import kotlinx.coroutines.launch
 import uniffi.aria_uniffi.FfiAppSettings
+import uniffi.aria_uniffi.FfiBackupInspectResult
+import uniffi.aria_uniffi.FfiBackupScopeSelection
 import uniffi.aria_uniffi.FfiWebDavConfig
 
-private enum class SettingsCategory(val label: String, val icon: ImageVector) {
-    AUDIO("常规与音频", Icons.Rounded.Tune),
-    STORAGE("缓存与存储", Icons.Rounded.Storage),
-    APPEARANCE("外观与歌词", Icons.Rounded.Palette),
-    BACKUP("备份与云同步", Icons.Rounded.CloudSync),
-    ABOUT("快捷键与关于", Icons.Rounded.Keyboard)
+private enum class SettingsCategory(val label: String, val icon: ImageVector, val badgeTint: Color) {
+    AUDIO("常规与音频", Icons.Rounded.Tune, Color(0xFF5E5CE6)),
+    STORAGE("缓存与存储", Icons.Rounded.Storage, Color(0xFF32ADE6)),
+    APPEARANCE("外观与歌词", Icons.Rounded.Palette, Color(0xFFFF2D55)),
+    BACKUP("备份与云同步", Icons.Rounded.CloudSync, Color(0xFF30D158)),
+    ABOUT("快捷键与关于", Icons.Rounded.Keyboard, Color(0xFFFF9F0A))
 }
 
 private data class SettingsSearchEntry(
@@ -123,8 +139,8 @@ private val SETTINGS_SEARCH_ENTRIES = listOf(
     SettingsSearchEntry(SettingsCategory.APPEARANCE, "外观主题与强调色", "深色、浅色、跟随系统与主题色", "深色 浅色 跟随系统 强调色 主题"),
     SettingsSearchEntry(SettingsCategory.APPEARANCE, "封面模式与背景动效", "方形封面/黑胶唱片、流体极光动效", "封面 黑胶 流体 极光 漩涡 脉冲 棱镜 速度 强度"),
     SettingsSearchEntry(SettingsCategory.APPEARANCE, "歌词排版与翻译", "字号、行距、缩放、柔焦、对齐与双语翻译", "歌词 字号 行间距 放大 压暗 柔焦 高度 对齐 翻译"),
-    SettingsSearchEntry(SettingsCategory.BACKUP, "本地备份", "导出或导入 JSON 快照", "导出 导入 JSON 备份 恢复"),
-    SettingsSearchEntry(SettingsCategory.BACKUP, "WebDAV 云同步", "坚果云兼容上传与拉取恢复", "WebDAV 坚果云 同步 服务器 密码 合并 覆盖"),
+    SettingsSearchEntry(SettingsCategory.BACKUP, "本地备份与 sync 范围", "导出或导入 JSON 快照、快捷歌单同步范围", "导出 导入 JSON 备份 恢复 快捷歌单 歌单 收藏 音源"),
+    SettingsSearchEntry(SettingsCategory.BACKUP, "WebDAV 云同步", "坚果云兼容上传、预览与拉取恢复", "WebDAV 坚果云 同步 快捷歌单 服务器 密码 合并 覆盖 预览"),
     SettingsSearchEntry(SettingsCategory.ABOUT, "快捷键与操作", "返回键、Aa 歌词设置与快捷操作", "快捷键 操作 返回"),
     SettingsSearchEntry(SettingsCategory.ABOUT, "软件更新与关于", "检查 GitHub 新版本并下载安装", "更新 版本 下载 APK GitHub 关于"),
 )
@@ -152,15 +168,30 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
     var webdavUser by remember(settings?.webdavUsername) { mutableStateOf(settings?.webdavUsername.orEmpty()) }
     var webdavPass by remember(settings?.webdavPassword) { mutableStateOf(settings?.webdavPassword.orEmpty()) }
     var webdavPath by remember(settings?.webdavRemotePath) { mutableStateOf(settings?.webdavRemotePath.orEmpty()) }
-    var mergeRestore by remember { mutableStateOf(true) }
+    var scopeSources by rememberSaveable { mutableStateOf(true) }
+    var scopeSettings by rememberSaveable { mutableStateOf(true) }
+    var scopePlaylists by rememberSaveable { mutableStateOf(true) }
+    var scopeQuickPlaylists by rememberSaveable { mutableStateOf(true) }
+    var scopeFavorites by rememberSaveable { mutableStateOf(true) }
+    var mergeRestore by rememberSaveable { mutableStateOf(true) }
     var webdavMsg by remember { mutableStateOf("") }
+    var inspectedBackup by remember { mutableStateOf<FfiBackupInspectResult?>(null) }
     var pendingConfirmation by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+
+    val currentScopes = FfiBackupScopeSelection(
+        sources = scopeSources,
+        settings = scopeSettings,
+        playlists = scopePlaylists,
+        quickPlaylists = scopeQuickPlaylists,
+        favorites = scopeFavorites
+    )
+    val hasAnyScope = scopeSources || scopeSettings || scopePlaylists || scopeQuickPlaylists || scopeFavorites
 
     LaunchedEffect(Unit) { vm.refreshCacheStats() }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
         if (uri != null) {
-            vm.exportBackupJson { json ->
+            vm.exportBackupJson(currentScopes) { json ->
                 context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
                 vm.showToast("已导出备份 JSON")
             }
@@ -170,8 +201,8 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
         if (uri != null) {
             val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
             if (!json.isNullOrBlank()) {
-                if (mergeRestore) vm.importBackupJson(json, true)
-                else pendingConfirmation = "覆盖替换恢复？" to { vm.importBackupJson(json, false) }
+                if (mergeRestore) vm.importBackupJson(json, currentScopes, true)
+                else pendingConfirmation = "覆盖替换恢复？" to { vm.importBackupJson(json, currentScopes, false) }
             }
         }
     }
@@ -188,14 +219,18 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().imePadding()) {
-        LiquidGlassTopHeader(title = "设置", subtitle = "音频、存储、外观、备份与关于")
-        LiquidGlassSearchBar(
-            query = settingsQuery,
-            onQueryChange = { settingsQuery = it },
-            placeholder = "搜索设置项",
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
-        )
+    val density = LocalDensity.current
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val settingsBackdrop = rememberLayerBackdrop()
+    val pagerState = rememberPagerState(initialPage = selectedCategory.coerceIn(0, 4)) { SettingsCategory.entries.size }
+    var topChromeHeightPx by remember { mutableIntStateOf(0) }
+    val topClearance = if (topChromeHeightPx > 0) {
+        with(density) { topChromeHeightPx.toDp() }
+    } else {
+        statusBarTop + 132.dp
+    }
+
+    Box(modifier = Modifier.fillMaxSize().imePadding()) {
         if (settings == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -204,159 +239,223 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                     Text("若长时间未加载，请返回后重试", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            return
-        }
-
-        pendingConfirmation?.let { (title, action) ->
-            AlertDialog(
-                onDismissRequest = { pendingConfirmation = null },
-                containerColor = MaterialTheme.colorScheme.surface,
-                titleContentColor = MaterialTheme.colorScheme.onSurface,
-                textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                title = { Text(title) },
-                text = { Text("此操作可能移除本地数据，且无法撤销。请确认后继续。") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        pendingConfirmation = null
-                        action()
-                    }) { Text("确认", color = MaterialTheme.colorScheme.error) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { pendingConfirmation = null }) { Text("取消") }
-                }
-            )
-        }
-
-        val content: @Composable (SettingsCategory) -> Unit = { category ->
-            SettingsCategoryList(
-                category = category,
-                state = state,
-                settings = settings,
-                vm = vm,
-                bottomPad = bottomPad,
-                webdavUrl = webdavUrl,
-                webdavUser = webdavUser,
-                webdavPass = webdavPass,
-                webdavPath = webdavPath,
-                mergeRestore = mergeRestore,
-                webdavMsg = webdavMsg,
-                onWebdavUrl = { webdavUrl = it },
-                onWebdavUser = { webdavUser = it },
-                onWebdavPass = { webdavPass = it },
-                onWebdavPath = { webdavPath = it },
-                onMergeRestore = { mergeRestore = it },
-                onWebdavMessage = { webdavMsg = it },
-                onPickCacheDir = { cacheDirPickerLauncher.launch(null) },
-                onPickDownloadDir = { downloadDirPickerLauncher.launch(settings.downloadDir.takeIf { it.isNotBlank() }?.let(Uri::parse)) },
-                onExport = { exportLauncher.launch("aria-backup.json") },
-                onImport = { importLauncher.launch(arrayOf("application/json", "*/*")) },
-                onConfirm = { title, action -> pendingConfirmation = title to action }
-            )
-        }
-
-        val queryLower = settingsQuery.trim().lowercase()
-        val matchedEntries = remember(queryLower) {
-            if (queryLower.isEmpty()) emptyList()
-            else SETTINGS_SEARCH_ENTRIES.filter { entry ->
-                entry.title.lowercase().contains(queryLower) ||
-                    entry.subtitle.lowercase().contains(queryLower) ||
-                    entry.category.label.lowercase().contains(queryLower) ||
-                    entry.keywords.lowercase().contains(queryLower)
+        } else {
+            pendingConfirmation?.let { (title, action) ->
+                LiquidGlassDialog(
+                    onDismissRequest = { pendingConfirmation = null },
+                    title = title,
+                    message = "此操作可能移除本地数据，且无法撤销。请确认后继续。",
+                    confirmLabel = "确认",
+                    dismissLabel = "取消",
+                    destructive = true,
+                    onConfirm = action
+                )
             }
-        }
 
-        if (queryLower.isNotEmpty()) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomPad + 20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                item {
-                    Text(
-                        text = if (matchedEntries.isEmpty()) "未找到匹配的设置项" else "找到 ${matchedEntries.size} 项设置",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                    )
+            val content: @Composable (SettingsCategory, androidx.compose.ui.unit.Dp) -> Unit = { category, listTopPad ->
+                SettingsCategoryList(
+                    category = category,
+                    state = state,
+                    settings = settings,
+                    vm = vm,
+                    topPad = listTopPad,
+                    bottomPad = bottomPad,
+                    webdavUrl = webdavUrl,
+                    webdavUser = webdavUser,
+                    webdavPass = webdavPass,
+                    webdavPath = webdavPath,
+                    scopes = currentScopes,
+                    hasAnyScope = hasAnyScope,
+                    mergeRestore = mergeRestore,
+                    webdavMsg = webdavMsg,
+                    inspectedBackup = inspectedBackup,
+                    onWebdavUrl = { webdavUrl = it },
+                    onWebdavUser = { webdavUser = it },
+                    onWebdavPass = { webdavPass = it },
+                    onWebdavPath = { webdavPath = it },
+                    onToggleScope = { key, value ->
+                        when (key) {
+                            "sources" -> scopeSources = value
+                            "settings" -> scopeSettings = value
+                            "playlists" -> scopePlaylists = value
+                            "quickPlaylists" -> scopeQuickPlaylists = value
+                            "favorites" -> scopeFavorites = value
+                        }
+                    },
+                    onSelectAllScopes = {
+                        scopeSources = true
+                        scopeSettings = true
+                        scopePlaylists = true
+                        scopeQuickPlaylists = true
+                        scopeFavorites = true
+                    },
+                    onSelectPlaylistAndFavScopes = {
+                        scopeSources = false
+                        scopeSettings = false
+                        scopePlaylists = true
+                        scopeQuickPlaylists = true
+                        scopeFavorites = true
+                    },
+                    onMergeRestore = { mergeRestore = it },
+                    onWebdavMessage = { webdavMsg = it },
+                    onInspectedBackup = { inspectedBackup = it },
+                    onPickCacheDir = { cacheDirPickerLauncher.launch(null) },
+                    onPickDownloadDir = { downloadDirPickerLauncher.launch(settings.downloadDir.takeIf { it.isNotBlank() }?.let(Uri::parse)) },
+                    onExport = {
+                        if (hasAnyScope) exportLauncher.launch("aria-backup.json")
+                        else vm.showToast("请至少选择一项需要导出的内容")
+                    },
+                    onImport = {
+                        if (hasAnyScope) importLauncher.launch(arrayOf("application/json", "*/*"))
+                        else vm.showToast("请至少选择一项需要恢复的内容")
+                    },
+                    onConfirm = { title, action -> pendingConfirmation = title to action }
+                )
+            }
+
+            val queryLower = settingsQuery.trim().lowercase()
+            val matchedEntries = remember(queryLower) {
+                if (queryLower.isEmpty()) emptyList()
+                else SETTINGS_SEARCH_ENTRIES.filter { entry ->
+                    entry.title.lowercase().contains(queryLower) ||
+                        entry.subtitle.lowercase().contains(queryLower) ||
+                        entry.category.label.lowercase().contains(queryLower) ||
+                        entry.keywords.lowercase().contains(queryLower)
                 }
-                items(matchedEntries) { entry ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .liquidGlassSurface(shape = RoundedCornerShape(16.dp))
-                            .clickable {
-                                selectedCategory = entry.category.ordinal
-                                settingsQuery = ""
-                            }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .layerBackdropSource(settingsBackdrop)
+            ) {
+                if (queryLower.isNotEmpty()) {
+                    val searchRowShape = remember { BottomBarSquircleShape(CornerSize(18.dp), smoothing = 0.6f) }
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topClearance + 4.dp, bottom = bottomPad + 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = entry.category.icon,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        item {
                             Text(
-                                text = entry.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "${entry.category.label} · ${entry.subtitle}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = if (matchedEntries.isEmpty()) "未找到匹配的设置项" else "找到 ${matchedEntries.size} 项设置",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                             )
                         }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        items(matchedEntries) { entry ->
+                            val rowHighlight = rememberInteractiveHighlightState()
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(searchRowShape)
+                                    .liquidGlassSurface(shape = searchRowShape)
+                                    .interactiveHighlight(state = rowHighlight, shape = searchRowShape, enableJelly = false)
+                                    .clickable {
+                                        selectedCategory = entry.category.ordinal
+                                        settingsQuery = ""
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                LiquidGlassBadgeIcon(
+                                    icon = entry.category.icon,
+                                    tint = entry.category.badgeTint,
+                                    size = 32.dp
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = entry.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "${entry.category.label} · ${entry.subtitle}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                } else if (wideScreen) {
+                    val selected = SettingsCategory.entries.getOrElse(selectedCategory) { SettingsCategory.AUDIO }
+                    Row(Modifier.fillMaxSize()) {
+                        SettingsCategoryRail(
+                            selected = selected,
+                            onSelect = { selectedCategory = it.ordinal },
+                            modifier = Modifier
+                                .width(228.dp)
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(start = 16.dp, end = 8.dp, top = topClearance + 4.dp, bottom = bottomPad + 16.dp)
                         )
+                        Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                            Box(Modifier.widthIn(max = 760.dp).fillMaxSize()) { content(selected, topClearance + 4.dp) }
+                        }
+                    }
+                } else {
+                    val selected = SettingsCategory.entries.getOrElse(selectedCategory) { SettingsCategory.AUDIO }
+                    LaunchedEffect(pagerState.currentPage) {
+                        selectedCategory = pagerState.currentPage
+                        tabRowState.animateScrollToItem(pagerState.currentPage)
+                    }
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxSize()
+                    ) { page ->
+                        content(SettingsCategory.entries[page], topClearance + 4.dp)
                     }
                 }
             }
-        } else if (wideScreen) {
-            val selected = SettingsCategory.entries.getOrElse(selectedCategory) { SettingsCategory.AUDIO }
-            Row(Modifier.fillMaxSize()) {
-                SettingsCategoryRail(
-                    selected = selected,
-                    onSelect = { selectedCategory = it.ordinal },
-                    modifier = Modifier.width(220.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
+        }
+
+        // Floating iOS 27 top glass header + search bar + category chips
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .onGloballyPositioned { topChromeHeightPx = it.size.height }
+        ) {
+            LiquidGlassFloatingTopBar(
+                title = "设置",
+                subtitle = "音频、存储、外观、备份与关于",
+                backdrop = settingsBackdrop
+            )
+            if (settings != null) {
+                LiquidGlassSearchBar(
+                    query = settingsQuery,
+                    onQueryChange = { settingsQuery = it },
+                    placeholder = "搜索设置项",
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
                 )
-                Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                    Box(Modifier.widthIn(max = 760.dp).fillMaxSize()) { content(selected) }
+                if (settingsQuery.trim().isEmpty() && !wideScreen) {
+                    val selected = SettingsCategory.entries.getOrElse(selectedCategory) { SettingsCategory.AUDIO }
+                    LazyRow(
+                        state = tabRowState,
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        itemsIndexed(SettingsCategory.entries) { idx, category ->
+                            LiquidGlassChip(
+                                selected = category == selected,
+                                onClick = {
+                                    selectedCategory = idx
+                                    scope.launch { pagerState.animateScrollToPage(idx) }
+                                },
+                                leadingIcon = category.icon,
+                                label = category.label
+                            )
+                        }
+                    }
                 }
-            }
-        } else {
-            val selected = SettingsCategory.entries.getOrElse(selectedCategory) { SettingsCategory.AUDIO }
-            val pagerState = rememberPagerState(initialPage = selectedCategory.coerceIn(0, 4)) { SettingsCategory.entries.size }
-            LazyRow(
-                state = tabRowState,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                itemsIndexed(SettingsCategory.entries) { idx, category ->
-                    LiquidGlassChip(
-                        selected = category == selected,
-                        onClick = {
-                            selectedCategory = idx
-                            scope.launch { pagerState.animateScrollToPage(idx) }
-                        },
-                        label = category.label
-                    )
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            LaunchedEffect(pagerState.currentPage) {
-                selectedCategory = pagerState.currentPage
-                tabRowState.animateScrollToItem(pagerState.currentPage)
-            }
-            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxWidth().weight(1f)) { page ->
-                content(SettingsCategory.entries[page])
             }
         }
     }
@@ -365,19 +464,44 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsCategoryRail(selected: SettingsCategory, onSelect: (SettingsCategory) -> Unit, modifier: Modifier = Modifier) {
+    val isDark = LocalAriaDarkTheme.current
+    val itemShape = remember { BottomBarSquircleShape(CornerSize(16.dp), smoothing = 0.6f) }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SettingsCategory.entries.forEach { category ->
             val active = category == selected
+            val highlightState = rememberInteractiveHighlightState()
+            val activeTint = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.22f else 0.14f)
             Row(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                    .background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(itemShape)
+                    .then(
+                        if (active) {
+                            Modifier.liquidGlassSurface(
+                                shape = itemShape,
+                                tint = activeTint,
+                                highlightAlpha = 1.2f
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .interactiveHighlight(state = highlightState, shape = itemShape, enableJelly = false)
                     .clickable(role = androidx.compose.ui.semantics.Role.Tab) { onSelect(category) }
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                    .padding(horizontal = 12.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(category.icon, contentDescription = null, tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(category.label, color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
+                LiquidGlassBadgeIcon(
+                    icon = category.icon,
+                    tint = if (active) MaterialTheme.colorScheme.primary else category.badgeTint,
+                    size = 30.dp
+                )
+                Text(
+                    text = category.label,
+                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+                )
             }
         }
     }
@@ -389,19 +513,27 @@ private fun SettingsCategoryList(
     state: AriaUiState,
     settings: FfiAppSettings,
     vm: AriaViewModel,
+    topPad: androidx.compose.ui.unit.Dp,
     bottomPad: androidx.compose.ui.unit.Dp,
     webdavUrl: String,
     webdavUser: String,
     webdavPass: String,
     webdavPath: String,
+    scopes: FfiBackupScopeSelection,
+    hasAnyScope: Boolean,
     mergeRestore: Boolean,
     webdavMsg: String,
+    inspectedBackup: FfiBackupInspectResult?,
     onWebdavUrl: (String) -> Unit,
     onWebdavUser: (String) -> Unit,
     onWebdavPass: (String) -> Unit,
     onWebdavPath: (String) -> Unit,
+    onToggleScope: (String, Boolean) -> Unit,
+    onSelectAllScopes: () -> Unit,
+    onSelectPlaylistAndFavScopes: () -> Unit,
     onMergeRestore: (Boolean) -> Unit,
     onWebdavMessage: (String) -> Unit,
+    onInspectedBackup: (FfiBackupInspectResult?) -> Unit,
     onPickCacheDir: () -> Unit,
     onPickDownloadDir: () -> Unit,
     onExport: () -> Unit,
@@ -410,14 +542,40 @@ private fun SettingsCategoryList(
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPad + 20.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topPad, bottom = bottomPad + 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         when (category) {
             SettingsCategory.AUDIO -> audioSettings(settings, vm, onPickDownloadDir)
             SettingsCategory.STORAGE -> storageSettings(state, settings, vm, onPickCacheDir, onConfirm)
             SettingsCategory.APPEARANCE -> appearanceSettings(settings, vm)
-            SettingsCategory.BACKUP -> backupSettings(settings, vm, webdavUrl, webdavUser, webdavPass, webdavPath, mergeRestore, webdavMsg, onWebdavUrl, onWebdavUser, onWebdavPass, onWebdavPath, onMergeRestore, onWebdavMessage, onExport, onImport, onConfirm)
+            SettingsCategory.BACKUP -> backupSettings(
+                state = state,
+                settings = settings,
+                vm = vm,
+                webdavUrl = webdavUrl,
+                webdavUser = webdavUser,
+                webdavPass = webdavPass,
+                webdavPath = webdavPath,
+                scopes = scopes,
+                hasAnyScope = hasAnyScope,
+                mergeRestore = mergeRestore,
+                webdavMsg = webdavMsg,
+                inspectedBackup = inspectedBackup,
+                onWebdavUrl = onWebdavUrl,
+                onWebdavUser = onWebdavUser,
+                onWebdavPass = onWebdavPass,
+                onWebdavPath = onWebdavPath,
+                onToggleScope = onToggleScope,
+                onSelectAllScopes = onSelectAllScopes,
+                onSelectPlaylistAndFavScopes = onSelectPlaylistAndFavScopes,
+                onMergeRestore = onMergeRestore,
+                onWebdavMessage = onWebdavMessage,
+                onInspectedBackup = onInspectedBackup,
+                onExport = onExport,
+                onImport = onImport,
+                onConfirm = onConfirm
+            )
             SettingsCategory.ABOUT -> aboutSettings(state, vm)
         }
     }
@@ -507,7 +665,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.storageSettings(
             Text("已缓存：${fc.cachedCount} / ${state.favorites.count { it.source != "local" }} 首 (${formatBytes(fc.totalBytes)})", style = MaterialTheme.typography.bodySmall)
             if (fc.isSyncing && fc.syncingTotal > 0) {
                 val frac = (fc.syncingDone.toFloat() / fc.syncingTotal.toFloat()).coerceIn(0f, 1f)
-                LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape))
+                LiquidGlassProgressBar(progress = frac)
                 Text("正在缓存 (${fc.syncingDone}/${fc.syncingTotal})：${fc.syncingTrackName.orEmpty()}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -586,52 +744,133 @@ private fun androidx.compose.foundation.lazy.LazyListScope.appearanceSettings(se
 
 @OptIn(ExperimentalLayoutApi::class)
 private fun androidx.compose.foundation.lazy.LazyListScope.backupSettings(
+    state: AriaUiState,
     settings: FfiAppSettings,
     vm: AriaViewModel,
     webdavUrl: String,
     webdavUser: String,
     webdavPass: String,
     webdavPath: String,
+    scopes: FfiBackupScopeSelection,
+    hasAnyScope: Boolean,
     mergeRestore: Boolean,
     webdavMsg: String,
+    inspectedBackup: FfiBackupInspectResult?,
     onWebdavUrl: (String) -> Unit,
     onWebdavUser: (String) -> Unit,
     onWebdavPass: (String) -> Unit,
     onWebdavPath: (String) -> Unit,
+    onToggleScope: (String, Boolean) -> Unit,
+    onSelectAllScopes: () -> Unit,
+    onSelectPlaylistAndFavScopes: () -> Unit,
     onMergeRestore: (Boolean) -> Unit,
     onWebdavMessage: (String) -> Unit,
+    onInspectedBackup: (FfiBackupInspectResult?) -> Unit,
     onExport: () -> Unit,
     onImport: () -> Unit,
     onConfirm: (String, () -> Unit) -> Unit
 ) {
     item {
-        LiquidGlassSection(title = "本地备份", subtitle = "收藏、歌单、音源与设置的 JSON 快照") {
+        val quickCount = state.playlists.count { it.pinned }
+        LiquidGlassSection(title = "云同步与备份对象", subtitle = "选择导出、上传或恢复的数据模块") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                LiquidGlassButton(
+                    onClick = onSelectAllScopes,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) { Text("全选", style = MaterialTheme.typography.labelMedium) }
+                LiquidGlassButton(
+                    onClick = onSelectPlaylistAndFavScopes,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) { Text("仅歌单与收藏", style = MaterialTheme.typography.labelMedium) }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                LiquidGlassChip(selected = scopes.sources, onClick = { onToggleScope("sources", !scopes.sources) }, label = "自定义音源 (${state.lxSources.size})")
+                LiquidGlassChip(selected = scopes.settings, onClick = { onToggleScope("settings", !scopes.settings) }, label = "应用设置")
+                LiquidGlassChip(selected = scopes.playlists, onClick = { onToggleScope("playlists", !scopes.playlists) }, label = "自建歌单 (${state.playlists.size})")
+                LiquidGlassChip(selected = scopes.quickPlaylists, onClick = { onToggleScope("quickPlaylists", !scopes.quickPlaylists) }, label = "快捷歌单 ($quickCount)")
+                LiquidGlassChip(selected = scopes.favorites, onClick = { onToggleScope("favorites", !scopes.favorites) }, label = "我喜欢的 (${state.favorites.size})")
+            }
+            LiquidGlassDivider()
+            Text("恢复模式", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            LiquidGlassSegmentedControl(
+                items = listOf(true to "合并去重", false to "覆盖替换"),
+                selected = mergeRestore,
+                onSelect = onMergeRestore,
+                backdrop = null,
+                height = 38.dp
+            )
+            LiquidGlassDivider()
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LiquidGlassButton(onClick = onExport) { Text("导出 JSON") }
-                LiquidGlassButton(onClick = onImport) { Text("导入 JSON") }
+                LiquidGlassButton(onClick = onExport, enabled = hasAnyScope) { Text("导出 JSON") }
+                LiquidGlassButton(onClick = onImport, enabled = hasAnyScope) { Text("导入 JSON") }
             }
         }
     }
     item {
-        LiquidGlassSection(title = "WebDAV 云同步", subtitle = "坚果云兼容 · 支持上传与拉取恢复") {
+        LiquidGlassSection(title = "WebDAV 云同步", subtitle = "坚果云兼容 · 支持上传、预览与拉取恢复") {
             LiquidGlassTextField(value = webdavUrl, onValueChange = onWebdavUrl, label = "服务器地址", placeholder = "https://dav.jianguoyun.com/dav/", singleLine = true, modifier = Modifier.fillMaxWidth())
             LiquidGlassTextField(value = webdavUser, onValueChange = onWebdavUser, label = "用户名（邮箱）", singleLine = true, modifier = Modifier.fillMaxWidth())
             LiquidGlassTextField(value = webdavPass, onValueChange = onWebdavPass, label = "应用专用密码", visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
             LiquidGlassTextField(value = webdavPath, onValueChange = onWebdavPath, label = "远程路径", singleLine = true, modifier = Modifier.fillMaxWidth())
             val cfg = FfiWebDavConfig(webdavUrl, webdavUser, webdavPass, webdavPath)
             LiquidGlassDivider()
-            Text("恢复模式", style = MaterialTheme.typography.bodySmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LiquidGlassChip(selected = mergeRestore, onClick = { onMergeRestore(true) }, label = "合并去重")
-                LiquidGlassChip(selected = !mergeRestore, onClick = { onMergeRestore(false) }, label = "覆盖替换")
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 LiquidGlassButton(onClick = { vm.testWebDav(cfg) { onWebdavMessage(it) } }) { Text("测试") }
-                LiquidGlassButton(onClick = { vm.uploadWebDav(cfg) { onWebdavMessage(it) } }, accent = true) { Text("上传") }
                 LiquidGlassButton(onClick = {
-                    if (mergeRestore) vm.downloadWebDav(cfg, true) { onWebdavMessage(it) }
-                    else onConfirm("覆盖替换恢复？") { vm.downloadWebDav(cfg, false) { onWebdavMessage(it) } }
-                }) { Text("拉取恢复") }
+                    vm.inspectWebDav(cfg) { res ->
+                        res.onSuccess { info ->
+                            onInspectedBackup(info)
+                            onWebdavMessage("云端预览：音源 ${info.sourcesCount} 个 · 歌单 ${info.playlistsCount} 个 · 快捷歌单 ${info.quickPlaylistsCount} 个 · 收藏 ${info.favoritesCount} 首")
+                        }.onFailure { err ->
+                            onWebdavMessage("预览失败：${err.message}")
+                        }
+                    }
+                }) { Text("预览云端") }
+                LiquidGlassButton(onClick = {
+                    if (hasAnyScope) vm.uploadWebDav(cfg, scopes) { onWebdavMessage(it) }
+                    else vm.showToast("请至少选择一项需要上传同步的内容")
+                }, enabled = hasAnyScope, accent = true) { Text("上传") }
+                LiquidGlassButton(onClick = {
+                    if (!hasAnyScope) {
+                        vm.showToast("请至少选择一项需要恢复的内容")
+                    } else if (mergeRestore) {
+                        vm.downloadWebDav(cfg, scopes, true) { onWebdavMessage(it) }
+                    } else {
+                        onConfirm("覆盖替换恢复？") { vm.downloadWebDav(cfg, scopes, false) { onWebdavMessage(it) } }
+                    }
+                }, enabled = hasAnyScope) { Text("拉取恢复") }
+            }
+            inspectedBackup?.let { info ->
+                val previewShape = remember { BottomBarSquircleShape(CornerSize(14.dp), smoothing = 0.6f) }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(previewShape)
+                        .liquidGlassSurface(shape = previewShape)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "云端备份概览 · v${info.appVersion.ifBlank { "未知" }}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "音源 ${info.sourcesCount} 个 · 自建歌单 ${info.playlistsCount} 个（${info.playlistTracksCount} 首）· 快捷歌单 ${info.quickPlaylistsCount} 个 · 收藏 ${info.favoritesCount} 首",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
             if (webdavMsg.isNotEmpty()) Text(webdavMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
             settings.webdavLastSyncAt?.let { Text("上次同步时间戳：$it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -677,7 +916,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.aboutSettings(state: 
                     if (upd.releaseNotes.isNotBlank()) Text(upd.releaseNotes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val prog = state.updateDownloadProgress
                     if (state.isDownloadingUpdate && prog != null) {
-                        LinearProgressIndicator(progress = { prog.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape))
+                        LiquidGlassProgressBar(progress = prog.coerceIn(0f, 1f))
                         Text("正在下载更新包 ${(prog * 100).toInt()}%…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -1112,6 +1112,9 @@ fn backup_bundle_serialization_and_webdav_settings_backwards_compat() {
     storage.toggle_favorite(sample_track()).unwrap();
     let pl = storage.create_playlist("开车歌单".to_string()).unwrap();
     storage.add_to_playlist(&pl.id, sample_track()).unwrap();
+    storage
+        .update_playlist(&pl.id, pl.name.clone(), None, None, Some(true))
+        .unwrap();
 
     // Export excluding credentials
     let scopes_all = BackupScopeSelection::default();
@@ -1123,6 +1126,7 @@ fn backup_bundle_serialization_and_webdav_settings_backwards_compat() {
     assert!(inspect.has_sources && inspect.sources_count == 1);
     assert!(inspect.has_settings && !inspect.has_webdav_credentials);
     assert!(inspect.has_playlists && inspect.playlists_count == 1 && inspect.playlist_tracks_count == 1);
+    assert!(inspect.has_quick_playlists && inspect.quick_playlists_count == 1);
     assert!(inspect.has_favorites && inspect.favorites_count == 1);
 
     // Export including credentials
@@ -1139,6 +1143,7 @@ fn backup_bundle_serialization_and_webdav_settings_backwards_compat() {
         sources: false,
         settings: false,
         playlists: false,
+        quick_playlists: false,
         favorites: true,
     };
     let fav_bundle = build_bundle(&storage, &scopes_fav_only, false).unwrap();
@@ -1254,6 +1259,7 @@ fn backup_import_merge_vs_replace_and_lx_source_restoration() {
         sources: true,
         settings: false,
         playlists: false,
+        quick_playlists: false,
         favorites: true,
     };
     let bundle = build_bundle(&src_storage, &all_scopes, false).unwrap();
@@ -1281,6 +1287,109 @@ fn backup_import_merge_vs_replace_and_lx_source_restoration() {
     assert_eq!(
         dst_storage.get_lx_source_script(&sa.id).unwrap(),
         script_a
+    );
+
+    let _ = std::fs::remove_dir_all(&src_dir);
+    let _ = std::fs::remove_dir_all(&dst_dir);
+}
+
+#[test]
+fn backup_quick_playlists_scope_sync_merge_and_replace() {
+    use crate::backup::{apply_bundle, build_bundle, inspect_bundle};
+    use crate::models::{BackupImportMode, BackupScopeSelection};
+
+    let src_dir = temp_test_dir("quick_sync_src");
+    let dst_dir = temp_test_dir("quick_sync_dst");
+    let src_storage = Storage::new_in_dir(src_dir.clone()).expect("src storage");
+    let dst_storage = Storage::new_in_dir(dst_dir.clone()).expect("dst storage");
+
+    let t1 = sample_track();
+    let mut t2 = sample_track();
+    t2.id = "quick_t2".to_string();
+    t2.name = "七里香".to_string();
+
+    let pl_pinned = src_storage.create_playlist("通勤快捷".to_string()).unwrap();
+    src_storage.add_to_playlist(&pl_pinned.id, t1.clone()).unwrap();
+    src_storage
+        .update_playlist(&pl_pinned.id, pl_pinned.name.clone(), None, None, Some(true))
+        .unwrap();
+
+    let pl_normal = src_storage.create_playlist("普通归档".to_string()).unwrap();
+    src_storage.add_to_playlist(&pl_normal.id, t2.clone()).unwrap();
+
+    // Destination already has "通勤快捷" unpinned and "本地快捷" pinned
+    let dst_existing = dst_storage.create_playlist("通勤快捷".to_string()).unwrap();
+    dst_storage.add_to_playlist(&dst_existing.id, t2.clone()).unwrap();
+    let dst_other = dst_storage.create_playlist("本地快捷".to_string()).unwrap();
+    dst_storage
+        .update_playlist(&dst_other.id, dst_other.name.clone(), None, None, Some(true))
+        .unwrap();
+
+    // Export quick_playlists ONLY
+    let quick_only_scopes = BackupScopeSelection {
+        sources: false,
+        settings: false,
+        playlists: false,
+        quick_playlists: true,
+        favorites: false,
+    };
+    let bundle = build_bundle(&src_storage, &quick_only_scopes, false).expect("build quick only");
+    assert!(bundle.playlists.is_none());
+    assert_eq!(bundle.quick_playlists.as_ref().unwrap().len(), 1);
+
+    let inspect = inspect_bundle(&bundle);
+    assert!(inspect.has_quick_playlists);
+    assert_eq!(inspect.quick_playlists_count, 1);
+    assert!(!inspect.has_playlists);
+
+    // Merge quick playlists: "通勤快捷" becomes pinned and keeps t2 + gains t1; "本地快捷" stays pinned
+    let merge_summary = apply_bundle(
+        &dst_storage,
+        &bundle,
+        &quick_only_scopes,
+        BackupImportMode::Merge,
+        true,
+    )
+    .expect("merge quick");
+    assert_eq!(merge_summary.total_quick_playlists, 2);
+    assert_eq!(merge_summary.total_playlists, 2);
+    let merged_commute = merge_summary
+        .library
+        .playlists
+        .iter()
+        .find(|p| p.name == "通勤快捷")
+        .unwrap();
+    assert!(merged_commute.pinned);
+    assert_eq!(merged_commute.tracks.len(), 2);
+
+    // Replace quick playlists ONLY: unpins "本地快捷", keeps "通勤快捷" pinned, preserves all playlists
+    let replace_summary = apply_bundle(
+        &dst_storage,
+        &bundle,
+        &quick_only_scopes,
+        BackupImportMode::Replace,
+        true,
+    )
+    .expect("replace quick");
+    assert_eq!(replace_summary.total_quick_playlists, 1);
+    assert_eq!(replace_summary.total_playlists, 2);
+    assert!(
+        replace_summary
+            .library
+            .playlists
+            .iter()
+            .find(|p| p.name == "通勤快捷")
+            .unwrap()
+            .pinned
+    );
+    assert!(
+        !replace_summary
+            .library
+            .playlists
+            .iter()
+            .find(|p| p.name == "本地快捷")
+            .unwrap()
+            .pinned
     );
 
     let _ = std::fs::remove_dir_all(&src_dir);

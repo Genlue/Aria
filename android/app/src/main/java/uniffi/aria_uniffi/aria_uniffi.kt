@@ -2871,6 +2871,8 @@ data class FfiBackupApplySummary (
     var `appliedSettings`: kotlin.Boolean, 
     var `importedPlaylists`: kotlin.ULong, 
     var `totalPlaylists`: kotlin.ULong, 
+    var `importedQuickPlaylists`: kotlin.ULong, 
+    var `totalQuickPlaylists`: kotlin.ULong, 
     var `importedFavorites`: kotlin.ULong, 
     var `totalFavorites`: kotlin.ULong, 
     var `library`: FfiLibraryState, 
@@ -2893,6 +2895,8 @@ public object FfiConverterTypeFfiBackupApplySummary: FfiConverterRustBuffer<FfiB
             FfiConverterULong.read(buf),
             FfiConverterULong.read(buf),
             FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
             FfiConverterTypeFfiLibraryState.read(buf),
             FfiConverterSequenceTypeFfiLxSourceMeta.read(buf),
         )
@@ -2904,6 +2908,8 @@ public object FfiConverterTypeFfiBackupApplySummary: FfiConverterRustBuffer<FfiB
             FfiConverterBoolean.allocationSize(value.`appliedSettings`) +
             FfiConverterULong.allocationSize(value.`importedPlaylists`) +
             FfiConverterULong.allocationSize(value.`totalPlaylists`) +
+            FfiConverterULong.allocationSize(value.`importedQuickPlaylists`) +
+            FfiConverterULong.allocationSize(value.`totalQuickPlaylists`) +
             FfiConverterULong.allocationSize(value.`importedFavorites`) +
             FfiConverterULong.allocationSize(value.`totalFavorites`) +
             FfiConverterTypeFfiLibraryState.allocationSize(value.`library`) +
@@ -2916,6 +2922,8 @@ public object FfiConverterTypeFfiBackupApplySummary: FfiConverterRustBuffer<FfiB
             FfiConverterBoolean.write(value.`appliedSettings`, buf)
             FfiConverterULong.write(value.`importedPlaylists`, buf)
             FfiConverterULong.write(value.`totalPlaylists`, buf)
+            FfiConverterULong.write(value.`importedQuickPlaylists`, buf)
+            FfiConverterULong.write(value.`totalQuickPlaylists`, buf)
             FfiConverterULong.write(value.`importedFavorites`, buf)
             FfiConverterULong.write(value.`totalFavorites`, buf)
             FfiConverterTypeFfiLibraryState.write(value.`library`, buf)
@@ -2936,6 +2944,8 @@ data class FfiBackupInspectResult (
     var `hasPlaylists`: kotlin.Boolean, 
     var `playlistsCount`: kotlin.ULong, 
     var `playlistTracksCount`: kotlin.ULong, 
+    var `hasQuickPlaylists`: kotlin.Boolean, 
+    var `quickPlaylistsCount`: kotlin.ULong, 
     var `hasFavorites`: kotlin.Boolean, 
     var `favoritesCount`: kotlin.ULong, 
     var `hasWebdavCredentials`: kotlin.Boolean
@@ -2963,6 +2973,8 @@ public object FfiConverterTypeFfiBackupInspectResult: FfiConverterRustBuffer<Ffi
             FfiConverterBoolean.read(buf),
             FfiConverterULong.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -2977,6 +2989,8 @@ public object FfiConverterTypeFfiBackupInspectResult: FfiConverterRustBuffer<Ffi
             FfiConverterBoolean.allocationSize(value.`hasPlaylists`) +
             FfiConverterULong.allocationSize(value.`playlistsCount`) +
             FfiConverterULong.allocationSize(value.`playlistTracksCount`) +
+            FfiConverterBoolean.allocationSize(value.`hasQuickPlaylists`) +
+            FfiConverterULong.allocationSize(value.`quickPlaylistsCount`) +
             FfiConverterBoolean.allocationSize(value.`hasFavorites`) +
             FfiConverterULong.allocationSize(value.`favoritesCount`) +
             FfiConverterBoolean.allocationSize(value.`hasWebdavCredentials`)
@@ -2993,6 +3007,8 @@ public object FfiConverterTypeFfiBackupInspectResult: FfiConverterRustBuffer<Ffi
             FfiConverterBoolean.write(value.`hasPlaylists`, buf)
             FfiConverterULong.write(value.`playlistsCount`, buf)
             FfiConverterULong.write(value.`playlistTracksCount`, buf)
+            FfiConverterBoolean.write(value.`hasQuickPlaylists`, buf)
+            FfiConverterULong.write(value.`quickPlaylistsCount`, buf)
             FfiConverterBoolean.write(value.`hasFavorites`, buf)
             FfiConverterULong.write(value.`favoritesCount`, buf)
             FfiConverterBoolean.write(value.`hasWebdavCredentials`, buf)
@@ -3005,6 +3021,7 @@ data class FfiBackupScopeSelection (
     var `sources`: kotlin.Boolean, 
     var `settings`: kotlin.Boolean, 
     var `playlists`: kotlin.Boolean, 
+    var `quickPlaylists`: kotlin.Boolean, 
     var `favorites`: kotlin.Boolean
 ) {
     
@@ -3021,6 +3038,7 @@ public object FfiConverterTypeFfiBackupScopeSelection: FfiConverterRustBuffer<Ff
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -3028,6 +3046,7 @@ public object FfiConverterTypeFfiBackupScopeSelection: FfiConverterRustBuffer<Ff
             FfiConverterBoolean.allocationSize(value.`sources`) +
             FfiConverterBoolean.allocationSize(value.`settings`) +
             FfiConverterBoolean.allocationSize(value.`playlists`) +
+            FfiConverterBoolean.allocationSize(value.`quickPlaylists`) +
             FfiConverterBoolean.allocationSize(value.`favorites`)
     )
 
@@ -3035,6 +3054,7 @@ public object FfiConverterTypeFfiBackupScopeSelection: FfiConverterRustBuffer<Ff
             FfiConverterBoolean.write(value.`sources`, buf)
             FfiConverterBoolean.write(value.`settings`, buf)
             FfiConverterBoolean.write(value.`playlists`, buf)
+            FfiConverterBoolean.write(value.`quickPlaylists`, buf)
             FfiConverterBoolean.write(value.`favorites`, buf)
     }
 }

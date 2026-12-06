@@ -53,6 +53,9 @@ fn format_inspect_summary(info: &BackupInspectResult) -> String {
             info.playlists_count, info.playlist_tracks_count
         ));
     }
+    if info.has_quick_playlists {
+        parts.push(format!("快捷歌单 {} 个", info.quick_playlists_count));
+    }
     if info.has_favorites {
         parts.push(format!("我的收藏 {} 首", info.favorites_count));
     }
@@ -104,6 +107,12 @@ fn format_apply_summary(summary: &BackupApplySummary, mode: BackupImportMode) ->
             summary.imported_playlists, summary.total_playlists
         ));
     }
+    if summary.imported_quick_playlists > 0 || summary.total_quick_playlists > 0 {
+        parts.push(format!(
+            "快捷歌单：同步 {} 个（当前共 {} 个）",
+            summary.imported_quick_playlists, summary.total_quick_playlists
+        ));
+    }
     if summary.imported_favorites > 0 || summary.total_favorites > 0 {
         parts.push(format!(
             "收藏：导入 {} 首（当前共 {} 首）",
@@ -122,6 +131,7 @@ struct BackupTabSignals {
     scope_sources: RwSignal<bool>,
     scope_settings: RwSignal<bool>,
     scope_playlists: RwSignal<bool>,
+    scope_quick_playlists: RwSignal<bool>,
     scope_favorites: RwSignal<bool>,
     import_mode: RwSignal<String>,
     include_credentials: RwSignal<bool>,
@@ -157,6 +167,7 @@ impl BackupTabSignals {
             scope_sources: RwSignal::new(true),
             scope_settings: RwSignal::new(true),
             scope_playlists: RwSignal::new(true),
+            scope_quick_playlists: RwSignal::new(true),
             scope_favorites: RwSignal::new(true),
             import_mode: RwSignal::new("merge".to_string()),
             include_credentials: RwSignal::new(false),
@@ -181,6 +192,7 @@ impl BackupTabSignals {
             sources: self.scope_sources.get_untracked(),
             settings: self.scope_settings.get_untracked(),
             playlists: self.scope_playlists.get_untracked(),
+            quick_playlists: self.scope_quick_playlists.get_untracked(),
             favorites: self.scope_favorites.get_untracked(),
         }
     }
@@ -189,6 +201,7 @@ impl BackupTabSignals {
         self.scope_sources.get()
             || self.scope_settings.get()
             || self.scope_playlists.get()
+            || self.scope_quick_playlists.get()
             || self.scope_favorites.get()
     }
 
@@ -255,7 +268,7 @@ const SETTINGS_SEARCH_INDEX: &[(&str, &str, &str, &str)] = &[
     ("appearance", "外观与歌词", "当前行高度", "歌词垂直位置 封面中心 偏高 偏低 锚点 -0.20 0.30"),
     ("appearance", "外观与歌词", "歌词对齐方式", "左对齐 居中 排版 恢复默认"),
     ("backup", "备份与云同步", "本地备份与恢复", "导出 导入 JSON 歌单 收藏 音源 配置 文件路径 合并去重 覆盖替换"),
-    ("backup", "备份与云同步", "备份范围与凭证策略", "自定义音源 配置文件 自建歌单 我的收藏 WebDAV 账号 密码 包含凭证 保留凭证"),
+    ("backup", "备份与云同步", "备份范围与凭证策略", "自定义音源 配置文件 自建歌单 快捷歌单 我的收藏 WebDAV 账号 密码 包含凭证 保留凭证"),
     ("backup", "备份与云同步", "WebDAV 服务器地址", "坚果云 云端同步 服务地址 URL dav"),
     ("backup", "备份与云同步", "WebDAV 用户名", "坚果云 邮箱 账号 登录"),
     ("backup", "备份与云同步", "WebDAV 应用专用密码", "坚果云 密码 第三方应用 显示密码 凭证"),
@@ -2472,6 +2485,7 @@ fn BackupSettingsTab(
                                         backup.scope_sources.set(true);
                                         backup.scope_settings.set(true);
                                         backup.scope_playlists.set(true);
+                                        backup.scope_quick_playlists.set(true);
                                         backup.scope_favorites.set(true);
                                     })
                                 />
@@ -2483,6 +2497,7 @@ fn BackupSettingsTab(
                                         backup.scope_sources.set(false);
                                         backup.scope_settings.set(false);
                                         backup.scope_playlists.set(true);
+                                        backup.scope_quick_playlists.set(true);
                                         backup.scope_favorites.set(true);
                                     })
                                 />
@@ -2516,6 +2531,16 @@ fn BackupSettingsTab(
                                 />
                                 <span class="aria-muted">
                                     {move || format!("当前 {} 个歌单", state.playlists.with(|v| v.len()))}
+                                </span>
+                            </div>
+                            <div class="aria-backup-scope-card">
+                                <Checkbox
+                                    checked=Signal::derive(move || backup.scope_quick_playlists.get())
+                                    label="快捷歌单"
+                                    on_change=Callback::new(move |v| backup.scope_quick_playlists.set(v))
+                                />
+                                <span class="aria-muted">
+                                    {move || format!("当前 {} 个已置顶歌单", state.playlists.with(|v| v.iter().filter(|p| p.pinned).count()))}
                                 </span>
                             </div>
                             <div class="aria-backup-scope-card">

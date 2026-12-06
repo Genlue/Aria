@@ -44,7 +44,21 @@ final class BackupWebDAVService: Sendable {
         var playlistsOut: [UserPlaylist]? = nil
         if scopes.playlists {
             scopeNames.append("playlists")
-            playlistsOut = lib.playlists
+            if scopes.quickPlaylists {
+                playlistsOut = lib.playlists
+            } else {
+                playlistsOut = lib.playlists.map { pl in
+                    var copy = pl
+                    copy.pinned = false
+                    return copy
+                }
+            }
+        }
+
+        var quickPlaylistsOut: [UserPlaylist]? = nil
+        if scopes.quickPlaylists {
+            scopeNames.append("quick_playlists")
+            quickPlaylistsOut = lib.playlists.filter(\.pinned)
         }
 
         var favoritesOut: [Track]? = nil
@@ -63,6 +77,7 @@ final class BackupWebDAVService: Sendable {
             activeLxSourceIds: bundleActiveIds,
             settings: settingsOut,
             playlists: playlistsOut,
+            quickPlaylists: quickPlaylistsOut,
             favorites: favoritesOut
         )
     }
@@ -73,6 +88,16 @@ final class BackupWebDAVService: Sendable {
             .count ?? 0
         let playlistsCount = bundle.playlists?.count ?? 0
         let playlistTracksCount = bundle.playlists?.reduce(0) { $0 + $1.tracks.count } ?? 0
+        let hasQuickPlaylists: Bool
+        let quickPlaylistsCount: Int
+        if let qp = bundle.quickPlaylists {
+            hasQuickPlaylists = true
+            quickPlaylistsCount = qp.count
+        } else {
+            let legacyPinned = bundle.playlists?.filter(\.pinned).count ?? 0
+            hasQuickPlaylists = legacyPinned > 0
+            quickPlaylistsCount = legacyPinned
+        }
         let favoritesCount = bundle.favorites?.count ?? 0
         let hasWebdavCredentials = bundle.settings.map {
             !$0.webdavUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
@@ -90,6 +115,8 @@ final class BackupWebDAVService: Sendable {
             hasPlaylists: bundle.playlists != nil,
             playlistsCount: playlistsCount,
             playlistTracksCount: playlistTracksCount,
+            hasQuickPlaylists: hasQuickPlaylists,
+            quickPlaylistsCount: quickPlaylistsCount,
             hasFavorites: bundle.favorites != nil,
             favoritesCount: favoritesCount,
             hasWebdavCredentials: hasWebdavCredentials
@@ -145,8 +172,25 @@ final class BackupWebDAVService: Sendable {
                 lib.settings.activeLxSourceIds = active
                 lib.settings.activeLxSourceId = active.first
             }
-            if scopes.playlists, let incoming = bundle.playlists {
-                applyPlaylists(target: &lib.playlists, incoming: incoming, mode: mode)
+            let doPlaylists = scopes.playlists && bundle.playlists != nil
+            let legacyQuick: [UserPlaylist]? = {
+                guard bundle.quickPlaylists == nil, let pls = bundle.playlists else { return nil }
+                let pinned = pls.filter(\.pinned)
+                return pinned.isEmpty ? nil : pinned
+            }()
+            let incomingQuick = bundle.quickPlaylists ?? legacyQuick
+            let doQuickPlaylists = scopes.quickPlaylists && incomingQuick != nil
+
+            if doPlaylists, let incoming = bundle.playlists {
+                applyPlaylists(target: &lib.playlists, incoming: incoming, mode: mode, syncPinned: doQuickPlaylists)
+            }
+            if doQuickPlaylists, let quickIncoming = incomingQuick {
+                applyQuickPlaylists(
+                    target: &lib.playlists,
+                    incoming: quickIncoming,
+                    mode: mode,
+                    playlistsAlreadyReplaced: doPlaylists
+                )
             }
             if scopes.favorites, let incoming = bundle.favorites {
                 if mode == .replace {
@@ -323,15 +367,21 @@ final class BackupWebDAVService: Sendable {
         return tracks.filter { seen.insert($0.key).inserted }
     }
 
-    private func applyPlaylists(target: inout [UserPlaylist], incoming: [UserPlaylist], mode: BackupImportMode) {
+    private func applyPlaylists(target: inout [UserPlaylist], incoming: [UserPlaylist], mode: BackupImportMode, syncPinned: Bool) {
         switch mode {
         case .replace:
+            let localPinnedIds = Set(target.filter { $0.pinned && !$0.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map(\.id))
+            let localPinnedNames = Set(target.filter { $0.pinned && !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) })
             var seenIds = Set<String>()
             target = incoming.map { pl in
                 var copy = pl
                 if copy.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !seenIds.insert(copy.id).inserted {
                     copy.id = UUID().uuidString
                     seenIds.insert(copy.id)
+                }
+                if !syncPinned {
+                    let trimmedName = copy.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    copy.pinned = localPinnedIds.contains(copy.id) || localPinnedNames.contains(trimmedName)
                 }
                 copy.tracks = dedupTracks(copy.tracks)
                 return copy
@@ -350,15 +400,59 @@ final class BackupWebDAVService: Sendable {
                     for t in pl.tracks where seen.insert(t.key).inserted {
                         target[idx].tracks.append(t)
                     }
+                    if syncPinned && pl.pinned && !target[idx].pinned {
+                        target[idx].pinned = true
+                    }
                 } else {
                     var created = pl
                     if created.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !usedIds.insert(created.id).inserted {
                         created.id = UUID().uuidString
                         usedIds.insert(created.id)
                     }
+                    if !syncPinned {
+                        created.pinned = false
+                    }
                     created.tracks = dedupTracks(created.tracks)
                     target.append(created)
                 }
+            }
+        }
+    }
+
+    private func applyQuickPlaylists(
+        target: inout [UserPlaylist],
+        incoming: [UserPlaylist],
+        mode: BackupImportMode,
+        playlistsAlreadyReplaced: Bool
+    ) {
+        if mode == .replace && !playlistsAlreadyReplaced {
+            for i in target.indices {
+                target[i].pinned = false
+            }
+        }
+        var usedIds = Set(target.map(\.id))
+        for pl in incoming {
+            let trimmedName = pl.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let matchIdx = target.firstIndex(where: { !$0.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.id == pl.id })
+                ?? (trimmedName.isEmpty ? nil : target.firstIndex(where: {
+                    $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedName
+                }))
+
+            if let idx = matchIdx {
+                target[idx].pinned = true
+                var seen = Set(target[idx].tracks.map(\.key))
+                for t in pl.tracks where seen.insert(t.key).inserted {
+                    target[idx].tracks.append(t)
+                }
+            } else {
+                var created = pl
+                if created.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !usedIds.insert(created.id).inserted {
+                    created.id = UUID().uuidString
+                    usedIds.insert(created.id)
+                }
+                created.pinned = true
+                created.tracks = dedupTracks(created.tracks)
+                target.append(created)
             }
         }
     }

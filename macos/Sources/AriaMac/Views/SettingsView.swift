@@ -229,16 +229,36 @@ struct SettingsView: View {
             .padding(.bottom, 6)
 
             if settingsSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                List(selection: $selectedCategory) {
+                List {
                     Section("设置") {
                         ForEach(SettingsCategory.allCases) { category in
-                            Label(category.title, systemImage: category.systemImage)
-                                .tag(category)
+                            let isSelected = selectedCategory == category
+                            Button {
+                                selectedCategory = category
+                            } label: {
+                                Label {
+                                    Text(category.title)
+                                        .fontWeight(isSelected ? .semibold : .regular)
+                                        .foregroundStyle(isSelected ? state.accentSwiftColor : .primary)
+                                } icon: {
+                                    Image(systemName: category.systemImage)
+                                        .foregroundStyle(state.accentSwiftColor)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 3)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .listRowBackground(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(isSelected ? state.accentSwiftColor.opacity(0.16) : Color.clear)
+                            )
                         }
                     }
                 }
                 .listStyle(.sidebar)
                 .scrollContentBackground(.hidden)
+                .tint(state.accentSwiftColor)
             } else {
                 List {
                     Section("搜索结果 (\(filteredSearchEntries.count))") {
@@ -248,6 +268,7 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                         } else {
                             ForEach(filteredSearchEntries) { item in
+                                let isSelected = selectedCategory == item.category
                                 Button {
                                     let targetSection = item.sectionId
                                     selectedCategory = item.category
@@ -258,20 +279,19 @@ struct SettingsView: View {
                                 } label: {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(item.title)
-                                            .font(.subheadline)
-                                            .foregroundStyle(.primary)
+                                            .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                                            .foregroundStyle(isSelected ? state.accentSwiftColor : .primary)
                                         Text(item.category.title)
                                             .font(.caption2)
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(isSelected ? state.accentSwiftColor.opacity(0.85) : .secondary)
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .listRowBackground(
-                                    selectedCategory == item.category
-                                        ? state.accentSwiftColor.opacity(0.14)
-                                        : Color.clear
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(isSelected ? state.accentSwiftColor.opacity(0.16) : Color.clear)
                                 )
                             }
                         }
@@ -279,6 +299,7 @@ struct SettingsView: View {
                 }
                 .listStyle(.sidebar)
                 .scrollContentBackground(.hidden)
+                .tint(state.accentSwiftColor)
             }
         }
     }
@@ -836,7 +857,7 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
-                    Text("包含：音源 \(preview.sourcesCount) 个 · 歌单 \(preview.playlistsCount) 个（共 \(preview.playlistTracksCount) 首）· 我喜欢 \(preview.favoritesCount) 首 · 应用设置 \(preview.hasSettings ? "有" : "无") · WebDAV 凭据 \(preview.hasWebdavCredentials ? "有" : "无")")
+                    Text("包含：音源 \(preview.sourcesCount) 个 · 歌单 \(preview.playlistsCount) 个（共 \(preview.playlistTracksCount) 首）· 快捷歌单 \(preview.quickPlaylistsCount) 个 · 我喜欢 \(preview.favoritesCount) 首 · 应用设置 \(preview.hasSettings ? "有" : "无") · WebDAV 凭据 \(preview.hasWebdavCredentials ? "有" : "无")")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
@@ -862,6 +883,7 @@ struct SettingsView: View {
         Toggle("自定义音源", isOn: $backupScopes.sources)
         Toggle("应用设置", isOn: $backupScopes.settings)
         Toggle("自建歌单", isOn: $backupScopes.playlists)
+        Toggle("快捷歌单", isOn: $backupScopes.quickPlaylists)
         Toggle("我喜欢的", isOn: $backupScopes.favorites)
     }
 
@@ -1156,7 +1178,7 @@ struct SettingsView: View {
                 let preview = try await state.backupService.inspectWebDAV(config: config)
                 inspectedBackup = preview
                 webdavStatusIsError = false
-                webdavStatus = "已读取云端备份预览（歌单 \(preview.playlistsCount) 个，收藏 \(preview.favoritesCount) 首，音源 \(preview.sourcesCount) 个）"
+                webdavStatus = "已读取云端备份预览（歌单 \(preview.playlistsCount) 个，快捷歌单 \(preview.quickPlaylistsCount) 个，收藏 \(preview.favoritesCount) 首，音源 \(preview.sourcesCount) 个）"
             } catch {
                 webdavStatusIsError = true
                 webdavStatus = "预览云端备份失败：\(error.localizedDescription)"

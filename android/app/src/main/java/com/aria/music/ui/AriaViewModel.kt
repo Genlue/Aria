@@ -2043,20 +2043,27 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun exportBackupJson(onReady: (String) -> Unit) {
+    fun exportBackupJson(
+        scopes: uniffi.aria_uniffi.FfiBackupScopeSelection = uniffi.aria_uniffi.FfiBackupScopeSelection(true, true, true, true, true),
+        onReady: (String) -> Unit
+    ) {
         viewModelScope.launch {
-            runCatching { repo.exportBackupJson(false) }
+            runCatching { repo.exportBackupJson(scopes, false) }
                 .onSuccess(onReady)
                 .onFailure { showToast("导出失败：${it.message}") }
         }
     }
 
-    fun importBackupJson(json: String, merge: Boolean = true) {
+    fun importBackupJson(
+        json: String,
+        scopes: uniffi.aria_uniffi.FfiBackupScopeSelection = uniffi.aria_uniffi.FfiBackupScopeSelection(true, true, true, true, true),
+        merge: Boolean = true
+    ) {
         viewModelScope.launch {
-            runCatching { repo.importBackupJson(json, merge) }
+            runCatching { repo.importBackupJson(json, scopes, merge) }
                 .onSuccess { summary ->
                     applyRestoredSummary(summary)
-                    showToast("恢复成功：当前收藏 ${summary.totalFavorites} 首，歌单 ${summary.totalPlaylists} 个")
+                    showToast("恢复成功：收藏 ${summary.totalFavorites} 首，歌单 ${summary.totalPlaylists} 个，快捷歌单 ${summary.totalQuickPlaylists} 个")
                 }
                 .onFailure { showToast("恢复失败：${it.message}") }
         }
@@ -2070,9 +2077,23 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun uploadWebDav(config: FfiWebDavConfig, onResult: (String) -> Unit) {
+    fun inspectWebDav(
+        config: FfiWebDavConfig,
+        onResult: (Result<uniffi.aria_uniffi.FfiBackupInspectResult>) -> Unit
+    ) {
         viewModelScope.launch {
-            runCatching { repo.webdavUpload(config) }
+            val res = runCatching { repo.webdavInspect(config) }
+            onResult(res)
+        }
+    }
+
+    fun uploadWebDav(
+        config: FfiWebDavConfig,
+        scopes: uniffi.aria_uniffi.FfiBackupScopeSelection = uniffi.aria_uniffi.FfiBackupScopeSelection(true, true, true, true, true),
+        onResult: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            runCatching { repo.webdavUpload(config, scopes) }
                 .onSuccess { res ->
                     _ui.update { it.copy(settings = res.settings) }
                     onResult("上传成功 (${res.bytesUploaded} bytes)")
@@ -2081,12 +2102,17 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun downloadWebDav(config: FfiWebDavConfig, merge: Boolean = true, onResult: (String) -> Unit) {
+    fun downloadWebDav(
+        config: FfiWebDavConfig,
+        scopes: uniffi.aria_uniffi.FfiBackupScopeSelection = uniffi.aria_uniffi.FfiBackupScopeSelection(true, true, true, true, true),
+        merge: Boolean = true,
+        onResult: (String) -> Unit
+    ) {
         viewModelScope.launch {
-            runCatching { repo.webdavDownload(config, merge) }
+            runCatching { repo.webdavDownload(config, scopes, merge) }
                 .onSuccess { res ->
                     applyRestoredSummary(res.summary)
-                    onResult("云端恢复完成：收藏 ${res.summary.totalFavorites} 首，歌单 ${res.summary.totalPlaylists} 个，音源 ${res.summary.totalSources} 个")
+                    onResult("云端恢复完成：收藏 ${res.summary.totalFavorites} 首，歌单 ${res.summary.totalPlaylists} 个，快捷歌单 ${res.summary.totalQuickPlaylists} 个，音源 ${res.summary.totalSources} 个")
                 }
                 .onFailure { onResult("拉取失败：${it.message}") }
         }

@@ -30,10 +30,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Extension
@@ -51,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,13 +70,17 @@ import com.aria.music.ui.components.MiniPlayerBar
 import com.aria.music.ui.components.PlaylistPickerSheet
 import com.aria.music.ui.components.QueueSheet
 import com.aria.music.ui.components.TrackSourceSheet
+import com.aria.music.ui.liquidglass.BottomBarSquircleShape
 import com.aria.music.ui.liquidglass.LiquidGlassAmbientBackground
 import com.aria.music.ui.liquidglass.LiquidGlassBottomTabs
 import com.aria.music.ui.liquidglass.LiquidTabItem
 import com.aria.music.ui.liquidglass.LocalLiquidBackdrop
 import com.aria.music.ui.liquidglass.LocalLiquidContentPadding
+import com.aria.music.ui.liquidglass.interactiveHighlight
 import com.aria.music.ui.liquidglass.layerBackdropSource
 import com.aria.music.ui.liquidglass.liquidGlass
+import com.aria.music.ui.liquidglass.liquidGlassSurface
+import com.aria.music.ui.liquidglass.rememberInteractiveHighlightState
 import com.aria.music.ui.liquidglass.rememberLayerBackdrop
 import com.aria.music.ui.screens.DiscoverScreen
 import com.aria.music.ui.screens.LibraryScreen
@@ -157,7 +160,8 @@ class MainActivity : ComponentActivity() {
                                 .layerBackdropSource(rootBackdrop)
                         ) {
                             LiquidGlassAmbientBackground(
-                                accentColor = MaterialTheme.colorScheme.primary
+                                accentColor = MaterialTheme.colorScheme.primary,
+                                isPlaying = state.isPlaying
                             )
 
                             Box(modifier = Modifier.fillMaxSize().then(if (wideScreen) Modifier.padding(start = shellNavWidth) else Modifier)) {
@@ -173,6 +177,8 @@ class MainActivity : ComponentActivity() {
 
                         // Layer 2: Floating MiniPlayer; phone dock below, tablet rail on the left.
                         if (wideScreen) {
+                            val railShape = remember { BottomBarSquircleShape(CornerSize(26.dp), smoothing = 0.6f) }
+                            val railItemShape = remember { BottomBarSquircleShape(CornerSize(16.dp), smoothing = 0.6f) }
                             Row(modifier = Modifier.fillMaxSize()) {
                                 Column(
                                     modifier = Modifier
@@ -180,8 +186,16 @@ class MainActivity : ComponentActivity() {
                                         .fillMaxHeight()
                                         .navigationBarsPadding()
                                         .padding(if (compactRail) 8.dp else 16.dp)
-                                        .clip(RoundedCornerShape(24.dp))
-                                        .liquidGlass(backdrop = rootBackdrop, shape = RoundedCornerShape(24.dp))
+                                        .liquidGlass(
+                                            backdrop = rootBackdrop,
+                                            shape = railShape,
+                                            blurRadius = 16.dp,
+                                            refractionHeight = 16.dp,
+                                            refractionAmount = 18.dp,
+                                            depthEffect = 0.15f,
+                                            chromaticAberration = 0.25f
+                                        )
+                                        .clip(railShape)
                                         .verticalScroll(rememberScrollState())
                                         .padding(vertical = 20.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -198,12 +212,28 @@ class MainActivity : ComponentActivity() {
                                     LIQUID_TABS.forEachIndexed { index, tab ->
                                         val selected = state.activeTab.ordinal == index &&
                                             !(tab.id == "library" && state.openedUserPlaylistId != null && state.playlists.any { it.pinned && it.id == state.openedUserPlaylistId })
+                                        val itemHighlight = rememberInteractiveHighlightState()
+                                        val selectedGlassModifier = if (selected) {
+                                            Modifier.liquidGlassSurface(
+                                                shape = railItemShape,
+                                                tint = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.22f else 0.14f),
+                                                highlightAlpha = 1.15f
+                                            )
+                                        } else {
+                                            Modifier
+                                        }
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(horizontal = if (compactRail) 4.dp else 10.dp)
-                                                .clip(RoundedCornerShape(16.dp))
-                                                .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent)
+                                                .then(selectedGlassModifier)
+                                                .interactiveHighlight(
+                                                    state = itemHighlight,
+                                                    shape = railItemShape,
+                                                    highlightColor = if (selected) MaterialTheme.colorScheme.primary else Color.Unspecified,
+                                                    enableJelly = false
+                                                )
+                                                .clip(railItemShape)
                                                 .clickable(role = androidx.compose.ui.semantics.Role.Tab) {
                                                     if (MainTab.entries[index] == MainTab.LIBRARY) {
                                                         vm.openUserPlaylist(null)
@@ -228,36 +258,54 @@ class MainActivity : ComponentActivity() {
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         quickPlaylists.forEach { pl ->
-                                            val plSelected = state.activeTab == MainTab.LIBRARY && state.openedUserPlaylistId == pl.id
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 10.dp)
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .background(if (plSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent)
-                                                    .clickable { vm.openUserPlaylist(pl.id) }
-                                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.PushPin,
-                                                    contentDescription = null,
-                                                    tint = if (plSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Text(
-                                                    text = pl.name,
-                                                    color = if (plSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                Text(
-                                                    text = "${pl.tracks.size}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
+                                            key(pl.id) {
+                                                val plSelected = state.activeTab == MainTab.LIBRARY && state.openedUserPlaylistId == pl.id
+                                                val plHighlight = rememberInteractiveHighlightState()
+                                                val plGlassModifier = if (plSelected) {
+                                                    Modifier.liquidGlassSurface(
+                                                        shape = railItemShape,
+                                                        tint = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.22f else 0.14f),
+                                                        highlightAlpha = 1.15f
+                                                    )
+                                                } else {
+                                                    Modifier
+                                                }
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 10.dp)
+                                                        .then(plGlassModifier)
+                                                        .interactiveHighlight(
+                                                            state = plHighlight,
+                                                            shape = railItemShape,
+                                                            highlightColor = if (plSelected) MaterialTheme.colorScheme.primary else Color.Unspecified,
+                                                            enableJelly = false
+                                                        )
+                                                        .clip(railItemShape)
+                                                        .clickable { vm.openUserPlaylist(pl.id) }
+                                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.PushPin,
+                                                        contentDescription = null,
+                                                        tint = if (plSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Text(
+                                                        text = pl.name,
+                                                        color = if (plSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    Text(
+                                                        text = "${pl.tracks.size}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -323,12 +371,14 @@ class MainActivity : ComponentActivity() {
                                 .padding(horizontal = 24.dp)
                                 .padding(bottom = bottomOverlayClearance + 8.dp)
                         ) { data ->
+                            val snackbarShape = remember { BottomBarSquircleShape(CornerSize(24.dp), smoothing = 0.6f) }
                             Box(
                                 modifier = Modifier
                                     .liquidGlass(
                                         backdrop = rootBackdrop,
-                                        shape = CircleShape,
-                                        blurRadius = 16.dp
+                                        shape = snackbarShape,
+                                        blurRadius = 18.dp,
+                                        chromaticAberration = 0.3f
                                     )
                                     .padding(horizontal = 18.dp, vertical = 10.dp)
                             ) {

@@ -1,5 +1,6 @@
 package com.aria.music.ui.components
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -19,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -45,7 +47,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -56,8 +57,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -76,6 +81,7 @@ import com.aria.music.data.trackKey
 import com.aria.music.lx.LxInitResult
 import com.aria.music.ui.PlaybackProgress
 import com.aria.music.ui.SourceCandidateInfo
+import com.aria.music.ui.liquidglass.BottomBarSquircleShape
 import com.aria.music.ui.liquidglass.LayerBackdrop
 import com.aria.music.ui.liquidglass.LiquidGlassBottomSheet
 import com.aria.music.ui.liquidglass.LiquidGlassButton
@@ -86,8 +92,10 @@ import com.aria.music.ui.liquidglass.LiquidGlassSearchBar
 import com.aria.music.ui.liquidglass.LiquidGlassSlider
 import com.aria.music.ui.liquidglass.LiquidGlassTextField
 import com.aria.music.ui.liquidglass.LocalLiquidBackdrop
+import com.aria.music.ui.liquidglass.interactiveHighlight
 import com.aria.music.ui.liquidglass.liquidGlass
 import com.aria.music.ui.liquidglass.liquidGlassSurface
+import com.aria.music.ui.liquidglass.rememberInteractiveHighlightState
 import com.aria.music.ui.theme.LocalAriaDarkTheme
 import kotlinx.coroutines.flow.StateFlow
 import uniffi.aria_uniffi.FfiLxSourceMeta
@@ -117,7 +125,7 @@ fun CoverArtwork(
 ) {
     val context = LocalContext.current
     val sizePx = with(LocalDensity.current) { size.roundToPx().coerceAtLeast(48) }
-    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val shape = remember(cornerRadius) { BottomBarSquircleShape(CornerSize(cornerRadius), smoothing = 0.6f) }
     if (url.isNullOrBlank()) {
         Box(
             modifier = modifier
@@ -173,11 +181,13 @@ fun TrackListItem(
 ) {
     var showActions by remember { mutableStateOf(false) }
     val isDark = LocalAriaDarkTheme.current
+    val rowShape = remember { BottomBarSquircleShape(CornerSize(16.dp), smoothing = 0.6f) }
+    val rowHighlight = rememberInteractiveHighlightState()
     val activeRowModifier = if (isCurrent) {
         Modifier
             .padding(horizontal = 10.dp, vertical = 2.dp)
             .liquidGlassSurface(
-                shape = RoundedCornerShape(16.dp),
+                shape = rowShape,
                 tint = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.16f else 0.10f)
             )
     } else {
@@ -188,7 +198,13 @@ fun TrackListItem(
         modifier = Modifier
             .fillMaxWidth()
             .then(activeRowModifier)
-            .clip(RoundedCornerShape(16.dp))
+            .interactiveHighlight(
+                state = rowHighlight,
+                shape = rowShape,
+                highlightColor = if (isCurrent) MaterialTheme.colorScheme.primary else Color.Unspecified,
+                enableJelly = false
+            )
+            .clip(rowShape)
             .clickable(onClick = onPlay)
             .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -286,11 +302,12 @@ fun TrackListItem(
 
     if (showActions) {
         LiquidGlassBottomSheet(onDismissRequest = { showActions = false }) {
+            val headerShape = remember { BottomBarSquircleShape(CornerSize(16.dp), smoothing = 0.6f) }
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .liquidGlassSurface(shape = RoundedCornerShape(16.dp))
+                        .liquidGlassSurface(shape = headerShape)
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -359,10 +376,17 @@ private fun SheetActionRow(
     tint: Color = MaterialTheme.colorScheme.onSurface,
     onClick: () -> Unit
 ) {
+    val actionShape = remember { BottomBarSquircleShape(CornerSize(14.dp), smoothing = 0.6f) }
+    val actionHighlight = rememberInteractiveHighlightState()
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .interactiveHighlight(
+                state = actionHighlight,
+                shape = actionShape,
+                enableJelly = false
+            )
+            .clip(actionShape)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -394,7 +418,8 @@ fun MiniPlayerBar(
     val isDark = LocalAriaDarkTheme.current
     val currentOnClick by rememberUpdatedState(onClick)
     val swipeUpThresholdPx = with(LocalDensity.current) { 26.dp.toPx() }
-    val pillShape = RoundedCornerShape(24.dp)
+    val pillShape = remember { BottomBarSquircleShape(CornerSize(26.dp), smoothing = 0.6f) }
+    val barHighlight = rememberInteractiveHighlightState()
 
     Box(
         modifier = Modifier
@@ -427,9 +452,16 @@ fun MiniPlayerBar(
                 backdrop = activeBackdrop,
                 shape = pillShape,
                 blurRadius = 18.dp,
-                refractionHeight = 14.dp,
-                refractionAmount = 18.dp,
+                refractionHeight = 16.dp,
+                refractionAmount = 20.dp,
+                depthEffect = 0.25f,
+                chromaticAberration = 0.35f,
                 drawShadow = true
+            )
+            .interactiveHighlight(
+                state = barHighlight,
+                shape = pillShape,
+                enableJelly = false
             )
             .clip(pillShape)
             .clickable { currentOnClick() }
@@ -495,20 +527,21 @@ fun MiniPlayerBar(
                     )
                 }
                 Spacer(Modifier.width(4.dp))
-                IconButton(onClick = onNext, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        Icons.Rounded.SkipNext,
-                        contentDescription = "下一首",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                IconButton(onClick = onOpenQueue, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.QueueMusic,
-                        contentDescription = "播放队列",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
+                LiquidGlassIconButton(
+                    onClick = onNext,
+                    icon = Icons.Rounded.SkipNext,
+                    contentDescription = "下一首",
+                    size = 34.dp,
+                    iconSize = 19.dp
+                )
+                Spacer(Modifier.width(4.dp))
+                LiquidGlassIconButton(
+                    onClick = onOpenQueue,
+                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                    contentDescription = "播放队列",
+                    size = 34.dp,
+                    iconSize = 19.dp
+                )
             }
             MiniPlaybackProgressBar(progressFlow = progressFlow)
         }
@@ -523,25 +556,59 @@ private fun MiniPlaybackProgressBar(progressFlow: StateFlow<PlaybackProgress>) {
     } else 0f
     val accent = MaterialTheme.colorScheme.primary
     val isDark = LocalAriaDarkTheme.current
+    val trackColor = if (isDark) Color.White.copy(alpha = 0.13f) else Color(0xFF0F172A).copy(alpha = 0.08f)
+    val highlightEnd = lerp(accent, Color.White, if (isDark) 0.34f else 0.22f)
 
-    Box(
+    Canvas(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .padding(bottom = 3.dp)
-            .height(2.dp)
-            .clip(CircleShape)
-            .background(
-                if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFF0F172A).copy(alpha = 0.08f)
-            )
+            .height(6.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(fraction)
-                .height(2.dp)
-                .clip(CircleShape)
-                .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.7f), accent)))
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+        val barH = 2.6.dp.toPx()
+        val barTop = (h - barH) * 0.5f
+        val corner = CornerRadius(barH * 0.5f, barH * 0.5f)
+
+        drawRoundRect(
+            color = trackColor,
+            topLeft = Offset(0f, barTop),
+            size = Size(w, barH),
+            cornerRadius = corner
         )
+
+        val activeW = (w * fraction).coerceIn(0f, w)
+        if (activeW > 0.5f) {
+            val glowH = barH * 2.2f
+            val glowTop = (h - glowH) * 0.5f
+            drawRoundRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        accent.copy(alpha = 0.14f),
+                        accent.copy(alpha = 0.32f),
+                        highlightEnd.copy(alpha = 0.42f)
+                    ),
+                    startX = 0f,
+                    endX = activeW
+                ),
+                topLeft = Offset(0f, glowTop),
+                size = Size(activeW, glowH),
+                cornerRadius = CornerRadius(glowH * 0.5f, glowH * 0.5f)
+            )
+            drawRoundRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(accent.copy(alpha = 0.72f), accent, highlightEnd),
+                    startX = 0f,
+                    endX = activeW
+                ),
+                topLeft = Offset(0f, barTop),
+                size = Size(activeW, barH),
+                cornerRadius = corner
+            )
+        }
     }
 }
 
@@ -583,16 +650,23 @@ fun PlaylistPickerSheet(
             }
             Spacer(Modifier.height(12.dp))
             val orderedPlaylists = remember(playlists) { playlists.sortedBy { !it.pinned } }
+            val itemShape = remember { BottomBarSquircleShape(CornerSize(14.dp), smoothing = 0.6f) }
             LazyColumn(
                 modifier = Modifier.height(260.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 itemsIndexed(orderedPlaylists) { _, pl ->
+                    val itemHighlight = rememberInteractiveHighlightState()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .liquidGlassSurface(shape = RoundedCornerShape(14.dp))
-                            .clip(RoundedCornerShape(14.dp))
+                            .liquidGlassSurface(shape = itemShape)
+                            .interactiveHighlight(
+                                state = itemHighlight,
+                                shape = itemShape,
+                                enableJelly = false
+                            )
+                            .clip(itemShape)
                             .clickable { onSelectPlaylist(pl.id) }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -656,33 +730,53 @@ fun FallbackPickerSheet(
                     modifier = Modifier.padding(vertical = 24.dp)
                 )
 
-                else -> LazyColumn(
-                    modifier = Modifier.height(280.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    itemsIndexed(candidates) { _, cand ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .liquidGlassSurface(shape = RoundedCornerShape(14.dp))
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { onPick(cand) }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CoverArtwork(url = cand.coverUrl, size = 40.dp, cornerRadius = 8.dp)
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(cand.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-                                Text(
-                                    "${cand.artist} · ${sourceLabel(cand.source)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                else -> {
+                    val itemShape = remember { BottomBarSquircleShape(CornerSize(14.dp), smoothing = 0.6f) }
+                    LazyColumn(
+                        modifier = Modifier.height(280.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        itemsIndexed(candidates) { _, cand ->
+                            val itemHighlight = rememberInteractiveHighlightState()
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .liquidGlassSurface(shape = itemShape)
+                                    .interactiveHighlight(
+                                        state = itemHighlight,
+                                        shape = itemShape,
+                                        enableJelly = false
+                                    )
+                                    .clip(itemShape)
+                                    .clickable { onPick(cand) }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CoverArtwork(url = cand.coverUrl, size = 40.dp, cornerRadius = 8.dp)
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(cand.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        "${cand.artist} · ${sourceLabel(cand.source)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                LiquidGlassButton(
+                                    onClick = { onPick(cand) },
+                                    accent = true,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        "替换播放",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
-                            TextButton(onClick = { onPick(cand) }) { Text("替换播放") }
                         }
                     }
                 }
@@ -700,6 +794,7 @@ fun QueueSheet(
     onSelectIndex: (Int) -> Unit
 ) {
     val isDark = LocalAriaDarkTheme.current
+    val itemShape = remember { BottomBarSquircleShape(CornerSize(14.dp), smoothing = 0.6f) }
     LiquidGlassBottomSheet(onDismissRequest = onDismiss) {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             Text("播放队列 (${queue.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -710,14 +805,21 @@ fun QueueSheet(
             ) {
                 itemsIndexed(queue, key = { idx, t -> "${t.trackKey()}_$idx" }) { idx, track ->
                     val active = idx == currentIndex
+                    val itemHighlight = rememberInteractiveHighlightState()
                     val tint = if (active) {
                         MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.22f else 0.14f)
                     } else Color.Unspecified
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .liquidGlassSurface(shape = RoundedCornerShape(14.dp), tint = tint)
-                            .clip(RoundedCornerShape(14.dp))
+                            .liquidGlassSurface(shape = itemShape, tint = tint)
+                            .interactiveHighlight(
+                                state = itemHighlight,
+                                shape = itemShape,
+                                highlightColor = if (active) MaterialTheme.colorScheme.primary else Color.Unspecified,
+                                enableJelly = false
+                            )
+                            .clip(itemShape)
                             .clickable {
                                 onSelectIndex(idx)
                                 onDismiss()
@@ -787,13 +889,20 @@ fun EqualizerSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("10 段均衡器", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                TextButton(onClick = {
-                    val flat = List(10) { 0.0 }
-                    preset = "flat"
-                    bands = flat
-                    onApply("flat", flat)
-                }) {
-                    Text("重置")
+                LiquidGlassButton(
+                    onClick = {
+                        val flat = List(10) { 0.0 }
+                        preset = "flat"
+                        bands = flat
+                        onApply("flat", flat)
+                    },
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        "重置",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -880,6 +989,8 @@ fun TrackSourceSheet(
     onDismiss: () -> Unit
 ) {
     LiquidGlassBottomSheet(onDismissRequest = onDismiss) {
+        val headerShape = remember { BottomBarSquircleShape(CornerSize(16.dp), smoothing = 0.6f) }
+        val itemShape = remember { BottomBarSquircleShape(CornerSize(14.dp), smoothing = 0.6f) }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -889,7 +1000,7 @@ fun TrackSourceSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .liquidGlassSurface(shape = RoundedCornerShape(16.dp))
+                    .liquidGlassSurface(shape = headerShape)
                     .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1025,11 +1136,17 @@ fun TrackSourceSheet(
                     itemsIndexed(candidates, key = { idx, c -> "${c.track.trackKey()}_$idx" }) { _, candInfo ->
                         val cand = candInfo.track
                         val durLabel = if (cand.durationMs > 0UL) " · ${formatDurationMs(cand.durationMs.toLong())}" else ""
+                        val itemHighlight = rememberInteractiveHighlightState()
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .liquidGlassSurface(shape = RoundedCornerShape(14.dp))
-                                .clip(RoundedCornerShape(14.dp))
+                                .liquidGlassSurface(shape = itemShape)
+                                .interactiveHighlight(
+                                    state = itemHighlight,
+                                    shape = itemShape,
+                                    enableJelly = false
+                                )
+                                .clip(itemShape)
                                 .clickable { onSelectCandidate(cand) }
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -1082,8 +1199,17 @@ fun TrackSourceSheet(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            TextButton(onClick = { onSelectCandidate(cand) }) {
-                                Text("切换播放")
+                            Spacer(Modifier.width(8.dp))
+                            LiquidGlassButton(
+                                onClick = { onSelectCandidate(cand) },
+                                accent = true,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    "切换播放",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                         }
                     }
