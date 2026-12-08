@@ -64,10 +64,19 @@ import com.aria.music.ui.liquidglass.LiquidGlassTextField
 import com.aria.music.ui.liquidglass.LocalLiquidBackdrop
 import com.aria.music.ui.liquidglass.LocalLiquidContentPadding
 import com.aria.music.ui.liquidglass.interactiveHighlight
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.aria.music.ui.liquidglass.layerBackdropSource
-import com.aria.music.ui.liquidglass.liquidGlassSurface
 import com.aria.music.ui.liquidglass.rememberInteractiveHighlightState
 import com.aria.music.ui.liquidglass.rememberLayerBackdrop
+import com.glassdesign.components.GlassCard
+import com.glassdesign.components.GlassCollapsibleSearchBar
+import com.glassdesign.components.rememberGlassCollapsibleCapsuleState
+import com.glassdesign.glass.glassShape
+import com.glassdesign.theme.GlassTheme
+import com.glassdesign.tokens.GlassGeneratedTokens
 import uniffi.aria_uniffi.FfiTrack
 
 private fun trackMatchesLibraryQuery(track: FfiTrack, queryLower: String): Boolean {
@@ -143,9 +152,6 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
         } else {
             104.dp
         }
-        val heroCoverShape = remember { BottomBarSquircleShape(CornerSize(16.dp), smoothing = 0.6f) }
-        val heroCardShape = remember { BottomBarSquircleShape(CornerSize(22.dp), smoothing = 0.6f) }
-
         Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
                 modifier = Modifier
@@ -154,22 +160,21 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
                 contentPadding = PaddingValues(top = detailTopPad, bottom = bottomPad + 16.dp)
             ) {
                 item(key = "playlist_hero") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                            .liquidGlassSurface(shape = heroCardShape)
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    GlassCard(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        contentPadding = PaddingValues(14.dp)
                     ) {
-                        CoverArtwork(
-                            url = currentOpened.coverUrl
-                                ?: currentOpened.tracks.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl,
-                            size = 72.dp,
-                            cornerRadius = 16.dp,
-                            modifier = Modifier.clip(heroCoverShape)
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            CoverArtwork(
+                                url = currentOpened.coverUrl
+                                    ?: currentOpened.tracks.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl,
+                                size = 72.dp,
+                                cornerRadius = GlassGeneratedTokens.Radii.sm
+                            )
                         Column(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -206,6 +211,7 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                        }
                         }
                     }
                 }
@@ -346,19 +352,21 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
         )
     }
     val libraryBackdrop = rememberLayerBackdrop()
+    val colors = GlassTheme.colors
+    val searchCapsuleState = rememberGlassCollapsibleCapsuleState(initialExpanded = false)
     var headerHeightPx by remember { mutableIntStateOf(0) }
     val contentTopPad = if (headerHeightPx > 0) {
         with(density) { headerHeightPx.toDp() } + 6.dp
     } else {
-        184.dp
+        124.dp
     }
-    val playlistCardShape = remember { BottomBarSquircleShape(CornerSize(20.dp), smoothing = 0.6f) }
-    val playlistThumbShape = remember { BottomBarSquircleShape(CornerSize(12.dp), smoothing = 0.6f) }
+    val playlistCardShape = glassShape(GlassGeneratedTokens.Radii.lg)
 
     Box(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .nestedScroll(searchCapsuleState.nestedScrollConnection)
                 .layerBackdropSource(libraryBackdrop)
         ) {
             when (selectedSubTab) {
@@ -516,14 +524,19 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
                                         .interactiveHighlight(
                                             state = highlightState,
                                             shape = playlistCardShape,
-                                            enableJelly = true
+                                            enableJelly = false
                                         )
                                         .clip(playlistCardShape)
-                                        .liquidGlassSurface(shape = playlistCardShape)
-                                        .clickable {
-                                            playlistQuery = libraryQuery
-                                            vm.openUserPlaylist(pl.id)
-                                        }
+                                        .background(colors.surfaceCard, playlistCardShape)
+                                        .border(0.5.dp, colors.lineSoft, playlistCardShape)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = {
+                                                playlistQuery = libraryQuery
+                                                vm.openUserPlaylist(pl.id)
+                                            }
+                                        )
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -531,8 +544,7 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
                                         url = pl.coverUrl
                                             ?: pl.tracks.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl,
                                         size = 52.dp,
-                                        cornerRadius = 12.dp,
-                                        modifier = Modifier.clip(playlistThumbShape)
+                                        cornerRadius = GlassGeneratedTokens.Radii.sm
                                     )
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
@@ -848,27 +860,32 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
                 }
             },
             bottomContent = {
-                LiquidGlassSearchBar(
-                    query = libraryQuery,
-                    onQueryChange = { libraryQuery = it },
-                    placeholder = "在音乐库中搜索歌名、歌手、专辑或歌单",
-                    backdrop = libraryBackdrop,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
                 LiquidGlassSegmentedControl(
                     items = subTabItems,
                     selected = selectedSubTab,
                     onSelect = { vm.setLibrarySubTab(it) },
                     backdrop = libraryBackdrop,
-                    height = 38.dp,
+                    height = 36.dp,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
             }
         )
+
+        GlassCollapsibleSearchBar(
+            query = libraryQuery,
+            onQueryChange = { libraryQuery = it },
+            state = searchCapsuleState,
+            placeholder = "在音乐库中搜索歌名、歌手或歌单…",
+            collapsedAlignment = Alignment.CenterEnd,
+            backdrop = libraryBackdrop,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(horizontal = 16.dp)
+                .padding(bottom = bottomPad + 12.dp)
+        )
     }
 
     if (showNewPlaylistDialog) {
-        val dialogPanelShape = remember { BottomBarSquircleShape(CornerSize(20.dp), smoothing = 0.6f) }
         LiquidGlassBottomSheet(onDismissRequest = { showNewPlaylistDialog = false }) {
             Column(
                 modifier = Modifier
@@ -878,22 +895,16 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
             ) {
                 Text(
                     text = "新建歌单",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    fontSize = GlassGeneratedTokens.Typography.fs17,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
                 )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .liquidGlassSurface(shape = dialogPanelShape)
-                        .padding(12.dp)
-                ) {
-                    LiquidGlassTextField(
-                        value = newPlaylistName,
-                        onValueChange = { newPlaylistName = it },
-                        placeholder = "输入歌单名称",
-                        singleLine = true
-                    )
-                }
+                LiquidGlassTextField(
+                    value = newPlaylistName,
+                    onValueChange = { newPlaylistName = it },
+                    placeholder = "输入歌单名称",
+                    singleLine = true
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)

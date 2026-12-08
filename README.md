@@ -38,10 +38,10 @@
 
 | 平台 | 前端与渲染 | 音频与底层核心 | 发行产物 | 平台专属特性 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Windows** | [Leptos](https://leptos.dev/) (WASM) + [GlassDesign](https://github.com/Genlue/GlassDesign) `v0.15.4` | Tauri v2 + `aria-core` | NSIS Setup 安装包、便携 `Aria.exe`、`aria-cli.exe` | 可选左上红绿灯 / 全局顶层右上角自绘液态玻璃三控件胶囊、独立顶栏模糊条、侧栏快捷歌单 |
-| **macOS** | 原生 SwiftUI (`macOS 14+`) + [GlassDesign](https://github.com/Genlue/GlassDesign) `v0.15.4` | `AVPlayer` + `JavaScriptCore` | `Aria-*-macOS.dmg`、`aria-cli-*-macOS` | 统一 `GlassTheme` / `.glassSurface` 液态玻璃浮层、菜单栏前景快捷控制图标、静默挂载一键自动更新 |
-| **Linux** | Leptos (WASM) + GlassDesign `v0.15.4` | Tauri v2 + `aria-core` | `.deb`、`.AppImage`、`aria-cli` | 完整桌面液态玻璃窗格、自定义玻璃效果档位（完整 / 仅模糊 / 性能优先） |
-| **Android** | Jetpack Compose + [GlassDesign](https://github.com/Genlue/GlassDesign) `v0.15.4`（Kyant0 Backdrop + Capsule + `GlassCrystalEffects`） | Media3 ExoPlayer + `aria-uniffi` | 通用签名 `Aria-*-android.apk` | 晶莹光学折射底栏、独立顶栏模糊纱幕与悬浮胶囊、无波纹纯净触控、平板双栏导航、独立收藏缓存 |
+| **Windows** | [Leptos](https://leptos.dev/) (WASM) + [GlassDesign](https://github.com/Genlue/GlassDesign) `v0.15.7` | Tauri v2 + `aria-core` | NSIS Setup 安装包、便携 `Aria.exe`、`aria-cli.exe` | 可选左上红绿灯 / 全局顶层右上角自绘液态玻璃三控件胶囊、独立顶栏模糊条、侧栏快捷歌单 |
+| **macOS** | 原生 SwiftUI (`macOS 14+`) + [GlassDesign](https://github.com/Genlue/GlassDesign) `v0.15.7` | `AVPlayer` + `JavaScriptCore` | `Aria-*-macOS.dmg`、`aria-cli-*-macOS` | 统一 `GlassTheme` / `.glassSurface` 液态玻璃浮层、菜单栏前景快捷控制图标、静默挂载一键自动更新 |
+| **Linux** | Leptos (WASM) + GlassDesign `v0.15.7` | Tauri v2 + `aria-core` | `.deb`、`.AppImage`、`aria-cli` | 完整桌面液态玻璃窗格、自定义玻璃效果档位（完整 / 仅模糊 / 性能优先） |
+| **Android** | Jetpack Compose + [GlassDesign](https://github.com/Genlue/GlassDesign) `v0.15.7`（Kyant0 Backdrop + Capsule + `GlassCrystalEffects`） | Media3 ExoPlayer + `aria-uniffi` | 通用签名 `Aria-*-android.apk` | 晶莹光学折射底栏、独立顶栏模糊纱幕与悬浮胶囊、无波纹纯净触控、平板双栏导航、独立收藏缓存 |
 
 ---
 

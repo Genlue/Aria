@@ -28,18 +28,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -75,14 +70,20 @@ import com.aria.music.ui.liquidglass.LiquidGlassAmbientBackground
 import com.aria.music.ui.liquidglass.LiquidGlassBottomTabs
 import com.aria.music.ui.liquidglass.LiquidTabItem
 import com.aria.music.ui.liquidglass.LocalLiquidBackdrop
-import com.glassdesign.glass.LocalCrystalBackdrop
 import com.aria.music.ui.liquidglass.LocalLiquidContentPadding
-import com.aria.music.ui.liquidglass.interactiveHighlight
 import com.aria.music.ui.liquidglass.layerBackdropSource
 import com.aria.music.ui.liquidglass.liquidGlass
-import com.aria.music.ui.liquidglass.liquidGlassSurface
-import com.aria.music.ui.liquidglass.rememberInteractiveHighlightState
 import com.aria.music.ui.liquidglass.rememberLayerBackdrop
+import com.glassdesign.components.DockItem
+import com.glassdesign.components.DockOrientation
+import com.glassdesign.components.GlassDivider
+import com.glassdesign.components.GlassNavColumn
+import com.glassdesign.components.GlassNavDock
+import com.glassdesign.components.GlassNavItem
+import com.glassdesign.components.GlassNavSection
+import com.glassdesign.glass.LocalCrystalBackdrop
+import com.glassdesign.theme.GlassTheme
+import com.glassdesign.tokens.GlassGeneratedTokens
 import com.aria.music.ui.screens.DiscoverScreen
 import com.aria.music.ui.screens.LibraryScreen
 import com.aria.music.ui.screens.NowPlayingScreen
@@ -145,9 +146,19 @@ class MainActivity : ComponentActivity() {
                 val rootBackdrop = rememberLayerBackdrop()
                 val screenWidth = LocalConfiguration.current.screenWidthDp
                 val wideScreen = screenWidth >= 840
-                val compactRail = screenWidth < 1200
-                val shellNavWidth = if (compactRail) 88.dp else 220.dp
-                val bottomOverlayClearance = if (state.currentTrack != null) (if (wideScreen) 92.dp else 168.dp) else (if (wideScreen) 16.dp else 96.dp)
+                val useFloatingLeftDock = wideScreen && screenWidth < 1200
+                val usePersistentSidebar = screenWidth >= 1200
+                val shellNavWidth = if (usePersistentSidebar) GlassGeneratedTokens.Metrics.navWidth else if (useFloatingLeftDock) 80.dp else 0.dp
+                val bottomOverlayClearance = if (state.currentTrack != null) (if (wideScreen) 92.dp else 166.dp) else (if (wideScreen) 18.dp else 94.dp)
+                val dockItems = remember {
+                    listOf(
+                        DockItem("discover", "发现", GlassGeneratedTokens.IconKey.COMPASS),
+                        DockItem("search", "搜索", GlassGeneratedTokens.IconKey.SEARCH),
+                        DockItem("library", "音乐库", GlassGeneratedTokens.IconKey.ALBUM),
+                        DockItem("sources", "音源", GlassGeneratedTokens.IconKey.PUZZLE),
+                        DockItem("settings", "设置", GlassGeneratedTokens.IconKey.SETTINGS),
+                    )
+                }
 
                 CompositionLocalProvider(
                     LocalLiquidBackdrop provides rootBackdrop,
@@ -155,7 +166,7 @@ class MainActivity : ComponentActivity() {
                     LocalLiquidContentPadding provides PaddingValues(bottom = bottomOverlayClearance)
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
-                        // Layer 1: Underlying luminous ambient mesh + scrolling page content recorded once
+                        // Layer 1: Underlying restrained neutral canvas + edge-to-edge scrolling content
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -166,170 +177,119 @@ class MainActivity : ComponentActivity() {
                                 isPlaying = state.isPlaying
                             )
 
-                            Box(modifier = Modifier.fillMaxSize().then(if (wideScreen) Modifier.padding(start = shellNavWidth) else Modifier)) {
-                                CompositionLocalProvider(LocalLiquidBackdrop provides null, LocalCrystalBackdrop provides null) {
-                                    when (state.activeTab) {
-                                        MainTab.DISCOVER -> DiscoverScreen(state, vm)
-                                        MainTab.SEARCH -> SearchScreen(state, vm)
-                                        MainTab.LIBRARY -> LibraryScreen(state, vm)
-                                        MainTab.SOURCES -> SourcesScreen(state, vm)
-                                        MainTab.SETTINGS -> SettingsScreen(state, vm)
-                                    }
-                                }
-                            }
-                        }
-
-                        // Layer 2: Floating MiniPlayer; phone dock below, tablet rail on the left.
-                        if (wideScreen) {
-                            val railShape = remember { BottomBarSquircleShape(CornerSize(26.dp), smoothing = 0.6f) }
-                            val railItemShape = remember { BottomBarSquircleShape(CornerSize(16.dp), smoothing = 0.6f) }
                             Row(modifier = Modifier.fillMaxSize()) {
-                                Column(
-                                    modifier = Modifier
-                                        .width(shellNavWidth)
-                                        .fillMaxHeight()
-                                        .navigationBarsPadding()
-                                        .padding(if (compactRail) 8.dp else 16.dp)
-                                        .liquidGlass(
-                                            backdrop = rootBackdrop,
-                                            shape = railShape,
-                                            blurRadius = 16.dp,
-                                            refractionHeight = 16.dp,
-                                            refractionAmount = 18.dp,
-                                            depthEffect = 0.15f,
-                                            chromaticAberration = 0.25f
-                                        )
-                                        .clip(railShape)
-                                        .verticalScroll(rememberScrollState())
-                                        .padding(vertical = 20.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    if (!compactRail) {
-                                        Text(
-                                            "Aria",
-                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                                            style = MaterialTheme.typography.headlineSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                    LIQUID_TABS.forEachIndexed { index, tab ->
-                                        val selected = state.activeTab.ordinal == index &&
-                                            !(tab.id == "library" && state.openedUserPlaylistId != null && state.playlists.any { it.pinned && it.id == state.openedUserPlaylistId })
-                                        val itemHighlight = rememberInteractiveHighlightState()
-                                        val selectedGlassModifier = if (selected) {
-                                            Modifier.liquidGlassSurface(
-                                                shape = railItemShape,
-                                                tint = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.22f else 0.14f),
-                                                highlightAlpha = 1.15f
-                                            )
-                                        } else {
-                                            Modifier
-                                        }
+                                if (usePersistentSidebar) {
+                                    GlassNavColumn(modifier = Modifier.width(shellNavWidth).fillMaxHeight()) {
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = if (compactRail) 4.dp else 10.dp)
-                                                .then(selectedGlassModifier)
-                                                .interactiveHighlight(
-                                                    state = itemHighlight,
-                                                    shape = railItemShape,
-                                                    highlightColor = if (selected) MaterialTheme.colorScheme.primary else Color.Unspecified,
-                                                    enableJelly = false
-                                                )
-                                                .clip(railItemShape)
-                                                .clickable(role = androidx.compose.ui.semantics.Role.Tab) {
+                                                .padding(
+                                                    horizontal = GlassGeneratedTokens.Spacing.s5,
+                                                    vertical = GlassGeneratedTokens.Spacing.s4,
+                                                ),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = "Aria",
+                                                color = GlassTheme.colors.textPrimary,
+                                                fontSize = GlassGeneratedTokens.Typography.fs20,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                        GlassNavSection(label = "导航")
+                                        dockItems.forEachIndexed { index, item ->
+                                            val selected = state.activeTab.ordinal == index &&
+                                                !(item.id == "library" && state.openedUserPlaylistId != null && state.playlists.any { it.pinned && it.id == state.openedUserPlaylistId })
+                                            GlassNavItem(
+                                                icon = item.icon,
+                                                label = item.label,
+                                                selected = selected,
+                                                onClick = {
                                                     if (MainTab.entries[index] == MainTab.LIBRARY) {
                                                         vm.openUserPlaylist(null)
                                                     }
                                                     vm.selectTab(MainTab.entries[index])
-                                                }
-                                                .padding(horizontal = if (compactRail) 12.dp else 14.dp, vertical = 14.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = if (compactRail) Arrangement.Center else Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            Icon(tab.icon, contentDescription = if (compactRail) tab.label else null, tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                                            if (!compactRail) Text(tab.label, color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                                                },
+                                            )
                                         }
-                                    }
-                                    val quickPlaylists = state.playlists.filter { it.pinned }
-                                    if (!compactRail && quickPlaylists.isNotEmpty()) {
-                                        Spacer(Modifier.height(6.dp))
-                                        Text(
-                                            text = "快捷歌单",
-                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        quickPlaylists.forEach { pl ->
-                                            key(pl.id) {
-                                                val plSelected = state.activeTab == MainTab.LIBRARY && state.openedUserPlaylistId == pl.id
-                                                val plHighlight = rememberInteractiveHighlightState()
-                                                val plGlassModifier = if (plSelected) {
-                                                    Modifier.liquidGlassSurface(
-                                                        shape = railItemShape,
-                                                        tint = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.22f else 0.14f),
-                                                        highlightAlpha = 1.15f
-                                                    )
-                                                } else {
-                                                    Modifier
-                                                }
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(horizontal = 10.dp)
-                                                        .then(plGlassModifier)
-                                                        .interactiveHighlight(
-                                                            state = plHighlight,
-                                                            shape = railItemShape,
-                                                            highlightColor = if (plSelected) MaterialTheme.colorScheme.primary else Color.Unspecified,
-                                                            enableJelly = false
-                                                        )
-                                                        .clip(railItemShape)
-                                                        .clickable { vm.openUserPlaylist(pl.id) }
-                                                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.PushPin,
-                                                        contentDescription = null,
-                                                        tint = if (plSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                    Text(
-                                                        text = pl.name,
-                                                        color = if (plSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f)
-                                                    )
-                                                    Text(
-                                                        text = "${pl.tracks.size}",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        val quickPlaylists = state.playlists.filter { it.pinned }
+                                        if (quickPlaylists.isNotEmpty()) {
+                                            Spacer(Modifier.height(GlassGeneratedTokens.Spacing.s4))
+                                            GlassNavSection(label = "快捷歌单")
+                                            quickPlaylists.forEach { pl ->
+                                                key(pl.id) {
+                                                    val plSelected = state.activeTab == MainTab.LIBRARY && state.openedUserPlaylistId == pl.id
+                                                    GlassNavItem(
+                                                        icon = GlassGeneratedTokens.IconKey.PIN,
+                                                        label = pl.name,
+                                                        selected = plSelected,
+                                                        badge = pl.tracks.size.toString(),
+                                                        onClick = { vm.openUserPlaylist(pl.id) },
                                                     )
                                                 }
                                             }
                                         }
                                     }
+                                    GlassDivider(vertical = true)
                                 }
-                                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                                    Box(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp)) {
-                                        state.currentTrack?.let { track ->
-                                            MiniPlayerBar(
-                                                track = track,
-                                                isPlaying = state.isPlaying,
-                                                isLoading = state.isLoadingStream,
-                                                progressFlow = vm.progress,
-                                                backdrop = rootBackdrop,
-                                                onClick = { vm.setNowPlayingExpanded(true) },
-                                                onTogglePlay = { vm.togglePlay() },
-                                                onNext = { vm.playNext() },
-                                                onOpenQueue = { vm.setShowQueueSheet(true) }
-                                            )
+
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .then(if (useFloatingLeftDock) Modifier.padding(start = shellNavWidth) else Modifier)
+                                ) {
+                                    CompositionLocalProvider(LocalLiquidBackdrop provides null, LocalCrystalBackdrop provides null) {
+                                        when (state.activeTab) {
+                                            MainTab.DISCOVER -> DiscoverScreen(state, vm)
+                                            MainTab.SEARCH -> SearchScreen(state, vm)
+                                            MainTab.LIBRARY -> LibraryScreen(state, vm)
+                                            MainTab.SOURCES -> SourcesScreen(state, vm)
+                                            MainTab.SETTINGS -> SettingsScreen(state, vm)
                                         }
                                     }
+                                }
+                            }
+                        }
+
+                        // Layer 2: Floating MiniPlayer + GlassDesign v0.15.7 unified floating dock (left on tablet, bottom on phone)
+                        if (wideScreen) {
+                            if (useFloatingLeftDock) {
+                                GlassNavDock(
+                                    items = dockItems,
+                                    selectedId = dockItems.getOrNull(state.activeTab.ordinal)?.id ?: "discover",
+                                    onSelect = { selectedId ->
+                                        val idx = dockItems.indexOfFirst { it.id == selectedId }
+                                        if (idx >= 0) {
+                                            if (MainTab.entries[idx] == MainTab.LIBRARY) vm.openUserPlaylist(null)
+                                            vm.selectTab(MainTab.entries[idx])
+                                        }
+                                    },
+                                    orientation = DockOrientation.Left,
+                                    modifier = Modifier.align(Alignment.CenterStart),
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .padding(start = shellNavWidth)
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                            ) {
+                                state.currentTrack?.let { track ->
+                                    MiniPlayerBar(
+                                        track = track,
+                                        isPlaying = state.isPlaying,
+                                        isLoading = state.isLoadingStream,
+                                        progressFlow = vm.progress,
+                                        backdrop = rootBackdrop,
+                                        onClick = { vm.setNowPlayingExpanded(true) },
+                                        onTogglePlay = { vm.togglePlay() },
+                                        onNext = { vm.playNext() },
+                                        onOpenQueue = { vm.setShowQueueSheet(true) }
+                                    )
                                 }
                             }
                         } else {

@@ -5,7 +5,7 @@
 }
 
 /* Liquid Glass backdrop (#wallpaper), uniform top veil (.c-topveil with --topveil-rgb/--topveil-a),
-   and restrained frosted sidebar (.l-app > .l-nav) are provided natively by GlassDesign v0.15.4. */
+   and restrained frosted sidebar (.l-app > .l-nav) are provided natively by GlassDesign v0.15.7. */
 
 .l-main {
   background: color-mix(in srgb, var(--surface-content) 92%, transparent);
@@ -16,9 +16,17 @@
   z-index: 1;
 }
 
+/* 上下无界：设置页/歌单页等分栏布局的淡灰二级侧边栏必须从窗口顶边贯穿至底边，
+   层级高于 .c-topveil(2) 且低于 .aria-player-dock(5) / .l-nav(8) / .c-topbar(10)，
+   避免顶部模糊条在淡灰背景上方切出留白或截断右侧分隔线。 */
+.aria-shell .l-main > .l-columns > .l-column[data-tone="subtle"] {
+  z-index: 3;
+  background: color-mix(in srgb, var(--surface-sunken) 92%, var(--surface-content));
+}
+
 .l-app > .l-nav {
   transition:
-    transform var(--nav-dur) var(--nav-ease),
+    left var(--nav-dur) var(--nav-ease),
     visibility 0s,
     background 260ms var(--ease-out);
 }
@@ -129,12 +137,12 @@
 /* When NavColumn is visible, offset the bottom dock or let it span full width smoothly */
 .l-app:has(> .l-nav):not(.l-app--nav-hidden):not(.l-app--plain) .aria-player-dock {
   left: var(--nav-w);
-  transition: left 0s linear var(--nav-dur);
+  transition: left var(--nav-dur) var(--nav-ease);
 }
 
 .l-app--nav-hidden .aria-player-dock {
   left: 0;
-  transition: none;
+  transition: left var(--nav-dur) var(--nav-ease);
 }
 
 /* Hero Banner on Discover page */
@@ -2622,7 +2630,7 @@
   margin-inline-start: var(--s-3);
 }
 
-/* ---- 玻璃效果档位与连续圆角双轨制（同步 GlassDesign v0.15.4） ---- */
+/* ---- 玻璃效果档位与连续圆角双轨制（同步 GlassDesign v0.15.7） ---- */
 /* 库内组件（含 .l-nav、StickyBar、ExpandCard）的降级由 GlassDesign effects.css 处理；
    这里补齐 Aria 自有的沉浸舞台材质降级，并同步 superellipse(1.15) 连续圆角。 */
 @supports (corner-shape: superellipse(1.15)) {
@@ -2776,7 +2784,7 @@ html[data-window-controls="windows"] .aria-shell {
 .aria-wincontrols-spacer {
   flex: none;
   width: var(--wincontrols-w, 112px);
-  height: var(--capsule-h, 40px);
+  height: var(--capsule-h, 34px);
   pointer-events: none;
 }
 

@@ -40,9 +40,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -76,10 +83,11 @@ import com.glassdesign.glass.LocalCrystalBackdrop
 import com.glassdesign.glass.glassCapsuleShape
 import com.glassdesign.glass.glassShape
 import com.glassdesign.theme.GlassTheme
+import com.glassdesign.theme.ResolvedGlassTier
 import com.glassdesign.tokens.GlassGeneratedTokens
 
 /**
- * GlassDesign v0.15.4 Android component layer for Aria.
+ * GlassDesign v0.15.7 Android component layer for Aria.
  *
  * Strictly enforces `docs/09-AI审美与布局规范.md`:
  * - Restrained neutral canvas via [GlassWallpaperBackground] (no flashy rainbow gradients)
@@ -231,91 +239,160 @@ fun LiquidGlassFloatingTopBar(
     bottomContent: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val colors = GlassTheme.colors
+    val density = LocalDensity.current
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val resolvedBackdrop = backdrop ?: LocalCrystalBackdrop.current
+    val topVeilBackdrop = rememberLayerBackdrop()
+    val recordTopVeil = GlassTheme.resolvedTier != ResolvedGlassTier.SolidFallback &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    var measuredHeightPx by remember { mutableIntStateOf(0) }
+    val veilHeight = if (measuredHeightPx > 0) {
+        with(density) { measuredHeightPx.toDp() }
+    } else {
+        statusTop + GlassGeneratedTokens.Metrics.toolbarHeight + 8.dp
+    }
 
     CompositionLocalProvider(
         LocalLiquidBackdrop provides resolvedBackdrop,
         LocalCrystalBackdrop provides resolvedBackdrop,
     ) {
-        Box(modifier = modifier.fillMaxWidth()) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .onSizeChanged { measuredHeightPx = it.height },
+        ) {
             GlassTopVeil(
-                modifier = Modifier.matchParentSize(),
-                height = Dp.Unspecified,
-            )
-            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(bottom = if (bottomContent != null) 8.dp else 4.dp),
+                    .align(Alignment.TopCenter)
+                    .layerBackdropSource(topVeilBackdrop),
+                height = veilHeight,
+            )
+            CompositionLocalProvider(
+                LocalCrystalBackdrop provides if (recordTopVeil) topVeilBackdrop else resolvedBackdrop,
+                LocalLiquidBackdrop provides if (recordTopVeil) topVeilBackdrop else resolvedBackdrop,
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp)
-                        .padding(horizontal = GlassGeneratedTokens.Spacing.s6),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s4),
+                        .statusBarsPadding()
+                        .padding(bottom = if (bottomContent != null) 10.dp else 6.dp),
                 ) {
-                    if (onBack != null) {
-                        GlassFloatingCapsule(circle = true) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(CircleShape)
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        role = Role.Button,
-                                        onClick = onBack,
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ArrowBackIosNew,
-                                    contentDescription = "返回",
-                                    tint = colors.textGlass1,
-                                    modifier = Modifier.size(16.dp),
-                                )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(GlassGeneratedTokens.Metrics.toolbarHeight)
+                            .padding(horizontal = GlassGeneratedTokens.Spacing.s7),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s4),
+                    ) {
+                        if (onBack != null) {
+                            GlassFloatingCapsule(circle = true) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(CircleShape)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            role = Role.Button,
+                                            onClick = onBack,
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ArrowBackIosNew,
+                                        contentDescription = "返回",
+                                        tint = colors.textGlass1,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
                             }
                         }
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Text(
-                            text = title,
-                            color = colors.textGlass1,
-                            fontSize = GlassGeneratedTokens.Typography.fs17,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (!subtitle.isNullOrBlank()) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.Center,
+                        ) {
                             Text(
-                                text = subtitle,
-                                color = colors.textGlass3,
-                                fontSize = GlassGeneratedTokens.Typography.fs11,
+                                text = title,
+                                color = colors.textGlass1,
+                                fontSize = if (onBack != null) GlassGeneratedTokens.Typography.fs17 else GlassGeneratedTokens.Typography.fs20,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.3).sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            if (!subtitle.isNullOrBlank()) {
+                                Text(
+                                    text = subtitle,
+                                    color = colors.textGlass3,
+                                    fontSize = GlassGeneratedTokens.Typography.fs11,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s3),
+                            content = trailing,
+                        )
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s3),
-                        content = trailing,
-                    )
-                }
-                if (bottomContent != null) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        content = bottomContent,
-                    )
+                    if (bottomContent != null) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            content = bottomContent,
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+fun LiquidGlassBadge(
+    text: String,
+    modifier: Modifier = Modifier,
+    accent: Boolean = false,
+    tint: Color = Color.Unspecified,
+    showDot: Boolean = false,
+) {
+    val colors = GlassTheme.colors
+    val badgeColor = when {
+        tint != Color.Unspecified -> tint
+        accent -> colors.accent
+        else -> colors.textSecondary
+    }
+    val bgColor = when {
+        tint != Color.Unspecified -> tint.copy(alpha = if (colors.isDark) 0.22f else 0.13f)
+        accent -> colors.accentSoft
+        else -> colors.surfaceControl
+    }
+    val shape = if (showDot || accent) glassCapsuleShape() else glassShape(GlassGeneratedTokens.Radii.xs)
+    Row(
+        modifier = modifier
+            .clip(shape)
+            .background(bgColor, shape)
+            .padding(horizontal = if (showDot) 9.dp else 7.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        if (showDot) {
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(badgeColor),
+            )
+        }
+        Text(
+            text = text,
+            color = badgeColor,
+            fontSize = GlassGeneratedTokens.Typography.fs11,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
     }
 }
 

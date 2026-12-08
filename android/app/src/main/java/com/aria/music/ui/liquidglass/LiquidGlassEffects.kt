@@ -21,7 +21,7 @@ import com.glassdesign.glass.rememberCrystalLayerBackdrop
 import com.glassdesign.glass.rememberLiquidPressState
 
 /**
- * GlassDesign v0.15.4 Android Liquid Glass optical bridge.
+ * GlassDesign v0.15.7 Android Liquid Glass optical bridge.
  *
  * Delegates all backdrop sampling, G2 continuous squircles, AGSL crystal lens refraction,
  * 7-band chromatic dispersion, dual-peak gravity bloom rim, and clean press highlights

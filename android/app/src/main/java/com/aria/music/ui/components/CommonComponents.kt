@@ -97,6 +97,11 @@ import com.aria.music.ui.liquidglass.liquidGlass
 import com.aria.music.ui.liquidglass.liquidGlassSurface
 import com.aria.music.ui.liquidglass.rememberInteractiveHighlightState
 import com.aria.music.ui.theme.LocalAriaDarkTheme
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.semantics.Role
+import com.glassdesign.glass.glassShape
+import com.glassdesign.theme.GlassTheme
+import com.glassdesign.tokens.GlassGeneratedTokens
 import kotlinx.coroutines.flow.StateFlow
 import uniffi.aria_uniffi.FfiLxSourceMeta
 import uniffi.aria_uniffi.FfiTrack
@@ -180,18 +185,16 @@ fun TrackListItem(
     onRemoveFromPlaylist: (() -> Unit)? = null
 ) {
     var showActions by remember { mutableStateOf(false) }
-    val isDark = LocalAriaDarkTheme.current
-    val rowShape = remember { BottomBarSquircleShape(CornerSize(16.dp), smoothing = 0.6f) }
+    val colors = GlassTheme.colors
+    val rowShape = glassShape(GlassGeneratedTokens.Radii.md)
+    val badgeShape = glassShape(GlassGeneratedTokens.Radii.xs)
     val rowHighlight = rememberInteractiveHighlightState()
     val activeRowModifier = if (isCurrent) {
         Modifier
-            .padding(horizontal = 10.dp, vertical = 2.dp)
-            .liquidGlassSurface(
-                shape = rowShape,
-                tint = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.16f else 0.10f)
-            )
+            .padding(horizontal = 12.dp, vertical = 2.dp)
+            .background(colors.accentSoft, rowShape)
     } else {
-        Modifier.padding(horizontal = 10.dp, vertical = 1.dp)
+        Modifier.padding(horizontal = 12.dp, vertical = 1.dp)
     }
 
     Row(
@@ -201,33 +204,36 @@ fun TrackListItem(
             .interactiveHighlight(
                 state = rowHighlight,
                 shape = rowShape,
-                highlightColor = if (isCurrent) MaterialTheme.colorScheme.primary else Color.Unspecified,
+                highlightColor = if (isCurrent) colors.accent else Color.Unspecified,
                 enableJelly = false
             )
             .clip(rowShape)
-            .clickable(onClick = onPlay)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onPlay
+            )
             .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (index != null) {
             Text(
                 text = "${index + 1}",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.width(28.dp)
+                fontSize = GlassGeneratedTokens.Typography.fs12,
+                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                color = if (isCurrent) colors.accent else colors.textTertiary,
+                modifier = Modifier.width(26.dp)
             )
         }
-        CoverArtwork(url = track.coverUrl, size = 48.dp, cornerRadius = 11.dp)
+        CoverArtwork(url = track.coverUrl, size = 48.dp, cornerRadius = GlassGeneratedTokens.Radii.sm)
         Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = track.name,
-                    style = MaterialTheme.typography.bodyLarge.copy(
-                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium
-                    ),
-                    color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    fontSize = GlassGeneratedTokens.Typography.fs14,
+                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (isCurrent) colors.accent else colors.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
@@ -235,21 +241,18 @@ fun TrackListItem(
                 Spacer(Modifier.width(6.dp))
                 Text(
                     text = sourceLabel(track.source),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = GlassGeneratedTokens.Typography.fs11,
+                    color = colors.textTertiary,
                     modifier = Modifier
-                        .background(
-                            color = if (isDark) Color.White.copy(alpha = 0.09f) else Color(0xFF0F172A).copy(alpha = 0.06f),
-                            shape = RoundedCornerShape(6.dp)
-                        )
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                        .background(color = colors.surfaceControl, shape = badgeShape)
+                        .padding(horizontal = 6.dp, vertical = 1.dp)
                 )
                 if (isCached) {
                     Spacer(Modifier.width(4.dp))
                     Icon(
                         imageVector = Icons.Rounded.OfflinePin,
                         contentDescription = "已缓存",
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = colors.accent,
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -257,18 +260,14 @@ fun TrackListItem(
                     Spacer(Modifier.width(4.dp))
                     Text(
                         text = "无法识别",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
+                        fontSize = GlassGeneratedTokens.Typography.fs11,
+                        color = colors.danger,
                         modifier = Modifier
-                            .background(
-                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
-                                shape = RoundedCornerShape(6.dp)
-                            )
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                            .background(color = colors.danger.copy(alpha = 0.14f), shape = badgeShape)
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
                     )
                 }
             }
-            Spacer(Modifier.height(2.dp))
             val subtitle = remember(track.artist, track.album, track.durationMs) {
                 buildString {
                     append(track.artist)
@@ -278,24 +277,48 @@ fun TrackListItem(
             }
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = GlassGeneratedTokens.Typography.fs12,
+                color = colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        IconButton(onClick = onToggleFavorite) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onToggleFavorite
+                ),
+            contentAlignment = Alignment.Center
+        ) {
             Icon(
                 imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                 contentDescription = "收藏",
-                tint = if (isFavorite) Color(0xFFFF375F) else MaterialTheme.colorScheme.onSurfaceVariant
+                tint = if (isFavorite) Color(0xFFFF375F) else colors.textTertiary,
+                modifier = Modifier.size(20.dp)
             )
         }
-        IconButton(onClick = { showActions = true }) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    role = Role.Button,
+                    onClick = { showActions = true }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
             Icon(
                 imageVector = Icons.Rounded.MoreVert,
                 contentDescription = "更多",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                tint = colors.textTertiary,
+                modifier = Modifier.size(20.dp)
             )
         }
     }
@@ -415,10 +438,11 @@ fun MiniPlayerBar(
     onOpenQueue: () -> Unit
 ) {
     val activeBackdrop = backdrop ?: LocalLiquidBackdrop.current
-    val isDark = LocalAriaDarkTheme.current
+    val colors = GlassTheme.colors
+    val isDark = colors.isDark
     val currentOnClick by rememberUpdatedState(onClick)
     val swipeUpThresholdPx = with(LocalDensity.current) { 26.dp.toPx() }
-    val pillShape = remember { BottomBarSquircleShape(CornerSize(26.dp), smoothing = 0.6f) }
+    val pillShape = remember { BottomBarSquircleShape(CornerSize(GlassGeneratedTokens.Radii.xl), smoothing = 0.6f) }
     val barHighlight = rememberInteractiveHighlightState()
 
     Box(
@@ -451,11 +475,14 @@ fun MiniPlayerBar(
             .liquidGlass(
                 backdrop = activeBackdrop,
                 shape = pillShape,
-                blurRadius = 18.dp,
+                blurRadius = 3.dp,
                 refractionHeight = 16.dp,
-                refractionAmount = 20.dp,
-                depthEffect = 0.25f,
-                chromaticAberration = 0.35f,
+                refractionAmount = 18.dp,
+                tint = colors.glassRgb.copy(alpha = if (isDark) 0.20f else 0.24f),
+                vibrancySaturation = 1.65f,
+                highlightAlpha = if (isDark) 0.98f else 1.04f,
+                depthEffect = 0.28f,
+                chromaticAberration = 0.30f,
                 drawShadow = true
             )
             .interactiveHighlight(
@@ -464,7 +491,11 @@ fun MiniPlayerBar(
                 enableJelly = false
             )
             .clip(pillShape)
-            .clickable { currentOnClick() }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = { currentOnClick() }
+            )
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Box(
@@ -478,32 +509,30 @@ fun MiniPlayerBar(
                         .width(34.dp)
                         .height(3.dp)
                         .clip(CircleShape)
-                        .background(
-                            if (isDark) Color.White.copy(alpha = 0.28f) else Color(0xFF0F172A).copy(alpha = 0.18f)
-                        )
+                        .background(colors.textGlass3.copy(alpha = 0.45f))
                 )
             }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 7.dp),
+                    .padding(start = 12.dp, end = 10.dp, top = 4.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CoverArtwork(url = track.coverUrl, size = 44.dp, cornerRadius = 11.dp)
-                Spacer(Modifier.width(11.dp))
-                Column(modifier = Modifier.weight(1f)) {
+                CoverArtwork(url = track.coverUrl, size = 44.dp, cornerRadius = GlassGeneratedTokens.Radii.sm)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
                         text = track.name,
-                        style = MaterialTheme.typography.titleSmall,
+                        fontSize = GlassGeneratedTokens.Typography.fs14,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = colors.textGlass1,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = track.artist,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = GlassGeneratedTokens.Typography.fs12,
+                        color = colors.textGlass3,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

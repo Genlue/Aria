@@ -56,18 +56,19 @@ import androidx.compose.ui.unit.dp
 import com.aria.music.data.sourceLabel
 import com.aria.music.ui.AriaUiState
 import com.aria.music.ui.AriaViewModel
-import com.aria.music.ui.liquidglass.BottomBarSquircleShape
+import com.aria.music.ui.liquidglass.LiquidGlassBadge
 import com.aria.music.ui.liquidglass.LiquidGlassButton
 import com.aria.music.ui.liquidglass.LiquidGlassDivider
 import com.aria.music.ui.liquidglass.LiquidGlassFloatingTopBar
 import com.aria.music.ui.liquidglass.LiquidGlassIconButton
+import com.aria.music.ui.liquidglass.LiquidGlassSection
 import com.aria.music.ui.liquidglass.LiquidGlassSwitch
 import com.aria.music.ui.liquidglass.LiquidGlassTextField
 import com.aria.music.ui.liquidglass.LocalLiquidContentPadding
 import com.aria.music.ui.liquidglass.layerBackdropSource
-import com.aria.music.ui.liquidglass.liquidGlassSurface
 import com.aria.music.ui.liquidglass.rememberLayerBackdrop
 import com.aria.music.ui.theme.LocalAriaDarkTheme
+import com.glassdesign.tokens.GlassGeneratedTokens
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -429,45 +430,18 @@ private fun SquircleGlassSection(
     modifier: Modifier = Modifier,
     title: String? = null,
     subtitle: String? = null,
-    cornerRadius: Dp = 22.dp,
-    contentPadding: PaddingValues = PaddingValues(16.dp),
+    cornerRadius: Dp = GlassGeneratedTokens.Radii.lg,
+    contentPadding: PaddingValues = PaddingValues(GlassGeneratedTokens.Spacing.s7),
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = remember(cornerRadius) { BottomBarSquircleShape(CornerSize(cornerRadius), smoothing = 0.6f) }
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .shadow(
-                elevation = 8.dp,
-                shape = shape,
-                clip = false,
-                ambientColor = Color.Black.copy(alpha = if (isDark) 0.22f else 0.08f),
-                spotColor = Color.Black.copy(alpha = if (isDark) 0.28f else 0.12f)
-            )
-            .clip(shape)
-            .liquidGlassSurface(shape = shape)
-            .padding(contentPadding),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        if (!title.isNullOrBlank()) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-        content()
-    }
+    LiquidGlassSection(
+        modifier = modifier,
+        title = title,
+        subtitle = subtitle,
+        cornerRadius = cornerRadius,
+        contentPadding = contentPadding,
+        content = content,
+    )
 }
 
 @Composable
@@ -477,40 +451,11 @@ private fun GlassStatusPill(
     isDark: Boolean,
     highlighted: Boolean
 ) {
-    val badgeTint = if (highlighted) {
-        accentColor.copy(alpha = if (isDark) 0.26f else 0.14f)
-    } else {
-        if (isDark) Color.White.copy(alpha = 0.10f) else Color(0xFF0F172A).copy(alpha = 0.07f)
-    }
-    val textColor = if (highlighted) accentColor else MaterialTheme.colorScheme.onSurfaceVariant
-
-    Row(
-        modifier = Modifier
-            .clip(CircleShape)
-            .liquidGlassSurface(
-                shape = CircleShape,
-                tint = badgeTint,
-                highlightAlpha = if (highlighted) 1.15f else 0.85f
-            )
-            .padding(horizontal = 9.dp, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        if (highlighted) {
-            Box(
-                modifier = Modifier
-                    .size(5.dp)
-                    .clip(CircleShape)
-                    .background(accentColor)
-            )
-        }
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = textColor
-        )
-    }
+    LiquidGlassBadge(
+        text = text,
+        tint = if (highlighted) accentColor else Color.Unspecified,
+        showDot = highlighted,
+    )
 }
 
 @Composable
@@ -518,22 +463,5 @@ private fun PlatformCapabilityPill(
     text: String,
     isDark: Boolean
 ) {
-    val chipShape = remember { BottomBarSquircleShape(CornerSize(9.dp), smoothing = 0.6f) }
-    val chipTint = if (isDark) {
-        Color.White.copy(alpha = 0.08f)
-    } else {
-        Color(0xFF0F172A).copy(alpha = 0.06f)
-    }
-    Box(
-        modifier = Modifier
-            .clip(chipShape)
-            .liquidGlassSurface(shape = chipShape, tint = chipTint, highlightAlpha = 0.85f)
-            .padding(horizontal = 8.dp, vertical = 3.dp)
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
+    LiquidGlassBadge(text = text)
 }

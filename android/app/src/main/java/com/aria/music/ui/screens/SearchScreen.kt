@@ -51,9 +51,10 @@ import com.aria.music.ui.liquidglass.LiquidGlassProgressBar
 import com.aria.music.ui.liquidglass.LiquidGlassSearchBar
 import com.aria.music.ui.liquidglass.LocalLiquidContentPadding
 import com.aria.music.ui.liquidglass.layerBackdropSource
-import com.aria.music.ui.liquidglass.liquidGlassSurface
 import com.aria.music.ui.liquidglass.rememberLayerBackdrop
-import com.aria.music.ui.theme.LocalAriaDarkTheme
+import com.glassdesign.components.GlassCard
+import com.glassdesign.theme.GlassTheme
+import com.glassdesign.tokens.GlassGeneratedTokens
 
 private val SEARCH_SOURCES = listOf(
     "all" to "全平台",
@@ -70,15 +71,14 @@ fun SearchScreen(state: AriaUiState, vm: AriaViewModel) {
     val density = LocalDensity.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val backdrop = rememberLayerBackdrop()
-    val isDark = LocalAriaDarkTheme.current
+    val colors = GlassTheme.colors
 
     var topChromeHeightPx by remember { mutableIntStateOf(0) }
     val topClearance = if (topChromeHeightPx > 0) {
         with(density) { topChromeHeightPx.toDp() }
     } else {
-        statusBarTop + 172.dp
+        statusBarTop + 160.dp
     }
-    val emptyCardShape = remember { BottomBarSquircleShape(CornerSize(24.dp), smoothing = 0.6f) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Box(
@@ -100,8 +100,8 @@ fun SearchScreen(state: AriaUiState, vm: AriaViewModel) {
                         LiquidGlassProgressBar(modifier = Modifier.widthIn(max = 220.dp))
                         Text(
                             text = "正在检索曲库...",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            fontSize = GlassGeneratedTokens.Typography.fs13,
+                            color = colors.textSecondary
                         )
                     }
                 }
@@ -112,38 +112,32 @@ fun SearchScreen(state: AriaUiState, vm: AriaViewModel) {
                         .padding(top = topClearance, bottom = bottomPad, start = 24.dp, end = 24.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .shadow(
-                                elevation = 10.dp,
-                                shape = emptyCardShape,
-                                clip = false,
-                                ambientColor = Color.Black.copy(alpha = if (isDark) 0.24f else 0.10f),
-                                spotColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.14f)
-                            )
-                            .clip(emptyCardShape)
-                            .liquidGlassSurface(shape = emptyCardShape)
-                            .padding(horizontal = 24.dp, vertical = 26.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    GlassCard(
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 28.dp)
                     ) {
-                        LiquidGlassBadgeIcon(
-                            icon = Icons.Rounded.Search,
-                            tint = MaterialTheme.colorScheme.primary,
-                            size = 44.dp
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "输入关键词后点击搜索",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "支持跨平台搜索歌曲、歌手与专辑",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            LiquidGlassBadgeIcon(
+                                icon = Icons.Rounded.Search,
+                                tint = colors.accent,
+                                size = 44.dp
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "输入关键词后点击搜索",
+                                fontSize = GlassGeneratedTokens.Typography.fs15,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textPrimary
+                            )
+                            Text(
+                                text = "支持跨平台搜索歌曲、歌手与专辑",
+                                fontSize = GlassGeneratedTokens.Typography.fs12,
+                                color = colors.textSecondary
+                            )
+                        }
                     }
                 }
 

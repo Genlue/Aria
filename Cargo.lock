@@ -110,7 +110,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "aria"
-version = "1.7.2"
+version = "1.7.3"
 dependencies = [
  "aria-core",
  "base64 0.22.1",
@@ -135,7 +135,7 @@ dependencies = [
 
 [[package]]
 name = "aria-core"
-version = "1.7.2"
+version = "1.7.3"
 dependencies = [
  "base64 0.22.1",
  "dirs 6.0.0",
@@ -153,7 +153,7 @@ dependencies = [
 
 [[package]]
 name = "aria-ui"
-version = "1.7.2"
+version = "1.7.3"
 dependencies = [
  "glass-design",
  "js-sys",
@@ -168,7 +168,7 @@ dependencies = [
 
 [[package]]
 name = "aria-uniffi"
-version = "1.7.2"
+version = "1.7.3"
 dependencies = [
  "aria-core",
  "reqwest 0.12.28",
@@ -1683,14 +1683,20 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps 9.0.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
+name = "glass-core"
+version = "0.15.0"
+source = "git+https://github.com/Genlue/GlassDesign?tag=v0.15.7#7ab210073a75d33dd204028b8d3d23a68894e949"
+
+[[package]]
 name = "glass-design"
-version = "0.13.0"
-source = "git+https://github.com/Genlue/GlassDesign?tag=v0.13.0#55ddcec2be86ee4dd6ddfb5586f8d1dfd72e45e2"
+version = "0.15.0"
+source = "git+https://github.com/Genlue/GlassDesign?tag=v0.15.7#7ab210073a75d33dd204028b8d3d23a68894e949"
 dependencies = [
+ "glass-core",
  "js-sys",
  "leptos",
  "wasm-bindgen",
@@ -3541,7 +3547,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5807,7 +5813,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

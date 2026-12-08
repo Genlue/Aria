@@ -56,7 +56,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -77,9 +76,11 @@ import androidx.compose.ui.unit.sp
 import com.glassdesign.glass.BottomBarSquircleShape
 import com.glassdesign.glass.CrystalBlurEffectCache
 import com.glassdesign.glass.GlassBackdropStage
-import com.glassdesign.glass.NativeBackdropBlur
 import com.glassdesign.glass.LocalCrystalBackdrop
+import com.glassdesign.glass.NativeBackdropBlur
 import com.glassdesign.glass.SurfaceKind
+import com.glassdesign.glass.crystalBackdropSource
+import com.glassdesign.glass.rememberCrystalLayerBackdrop
 import com.glassdesign.glass.glassCapsuleShape
 import com.glassdesign.glass.glassShape
 import com.glassdesign.glass.glassSurface
@@ -302,33 +303,28 @@ private fun RowLabelBlock(
 }
 
 /**
- * True frosted top veil (`GlassTopVeil` / CSS `.c-topveil`): real RenderEffect Gaussian blur
- * (22dp radius with proper offscreen sampling padding so both text and images blur smoothly
- * without edge clipping) overlaid with a soft vertical atmospheric tint that fades cleanly
- * into the scrolling canvas.
+ * Uniform frosted top bar (`GlassTopVeil` / CSS `.c-topveil`): true padded Gaussian blur
+ * (`20.dp` radius with proper sample-edge padding so typography blurs smoothly without sharp
+ * core + halo artifacts), neutral tint slightly grayer than background in light mode (`#F8F9FB`)
+ * and slightly lighter than background in dark mode (`#222226`), and a 0.5dp bottom hairline.
  */
 @Composable
 fun GlassTopVeil(
     modifier: Modifier = Modifier,
     height: Dp = GlassTheme.optics.topVeilHeight,
 ) {
-    if (height != Dp.Unspecified && height <= 0.dp) return
+    if (height <= 0.dp) return
     val colors = GlassTheme.colors
     val tier = GlassTheme.resolvedTier
     val crystalBackdrop = LocalCrystalBackdrop.current
-    val base = if (colors.isDark) Color(0xFF18181C) else Color(0xFFF6F7FA)
+    val base = if (colors.isDark) Color(0xFF222226) else Color(0xFFF8F9FB)
     val canBlur = crystalBackdrop != null &&
         tier != ResolvedGlassTier.SolidFallback &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val topAlpha = if (canBlur) {
-        if (colors.isDark) 0.72f else 0.78f
+    val tintAlpha = if (canBlur) {
+        if (colors.isDark) 0.64f else 0.62f
     } else {
-        0.95f
-    }
-    val midAlpha = if (canBlur) {
-        if (colors.isDark) 0.46f else 0.54f
-    } else {
-        0.86f
+        0.94f
     }
     val veilLayer = if (canBlur) rememberGraphicsLayer() else null
     val blurCache = remember(canBlur) {
@@ -342,12 +338,16 @@ fun GlassTopVeil(
         androidx.compose.runtime.mutableStateOf<LayoutCoordinates?>(null)
     }
     val density = LocalDensity.current
-    val blurPx = with(density) { 22.dp.toPx() }
+    // Half-resolution Gaussian blur (8dp at 0.5x = 16dp visual equivalence at 1/4 pixel fillrate)
+    val blurScale = 0.5f
+    val fullBlurPx = with(density) { 16.dp.toPx() }
+    val scaledBlurPx = fullBlurPx * blurScale
+    val hairlineColor = colors.lineSoft
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .then(if (height != Dp.Unspecified) Modifier.height(height) else Modifier)
+            .height(height)
             .onGloballyPositioned { coords ->
                 if (coords.isAttached) selfCoords = coords
             }
@@ -357,20 +357,19 @@ fun GlassTopVeil(
                     val dstCoords = selfCoords
                     if (dstCoords != null && dstCoords.isAttached) {
                         val samplePadPx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            NativeBackdropBlur.padding(blurPx, 0f)
+                            NativeBackdropBlur.padding(fullBlurPx, 0f)
                         } else {
                             0f
                         }
-                        val paddedSize = IntSize(
-                            width = (size.width + samplePadPx * 2f).roundToInt().coerceAtLeast(1),
-                            height = (size.height + samplePadPx * 2f).roundToInt().coerceAtLeast(1),
-                        )
+                        val downW = ((size.width + samplePadPx * 2f) * blurScale).roundToInt().coerceAtLeast(1)
+                        val downH = ((size.height + samplePadPx * 2f) * blurScale).roundToInt().coerceAtLeast(1)
                         val drawDensity = this
                         val backdropRef = crystalBackdrop
-                        veilLayer.record(paddedSize) {
+                        veilLayer.record(IntSize(downW, downH)) {
                             val prev = drawContext.density
                             drawContext.density = drawDensity
                             try {
+                                drawContext.transform.scale(blurScale, blurScale, Offset.Zero)
                                 with(backdropRef) {
                                     drawSourceAt(dstCoords, samplePadPx)
                                 }
@@ -380,25 +379,25 @@ fun GlassTopVeil(
                         }
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                             veilLayer.renderEffect = blurCache.obtain(
-                                blurPx = blurPx,
-                                saturation = 1.35f,
+                                blurPx = scaledBlurPx,
+                                saturation = 1.22f,
                             )
                         }
                         clipRect {
                             translate(-samplePadPx, -samplePadPx) {
+                                drawContext.transform.scale(1f / blurScale, 1f / blurScale, Offset.Zero)
                                 drawLayer(veilLayer)
                             }
                         }
                     }
                 }
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0.0f to base.copy(alpha = topAlpha),
-                        0.72f to base.copy(alpha = midAlpha),
-                        1.0f to base.copy(alpha = 0.0f),
-                        startY = 0f,
-                        endY = size.height,
-                    ),
+                drawRect(color = base.copy(alpha = tintAlpha))
+                val lineH = 0.5.dp.toPx()
+                drawLine(
+                    color = hairlineColor,
+                    start = Offset(0f, size.height - lineH * 0.5f),
+                    end = Offset(size.width, size.height - lineH * 0.5f),
+                    strokeWidth = lineH,
                 )
             },
     )
@@ -407,7 +406,7 @@ fun GlassTopVeil(
 /**
  * Floating Liquid Glass crystal capsule (`SurfaceKind.Capsule` / CSS `.c-capsule`):
  * houses leading circular buttons or grouped topbar controls with real AGSL refraction,
- * gravity-rotated 5-stop specular bevel, chromatic rim highlights, and touch luminescence.
+ * specular bevel, subtle chromatic rim highlights, and clean touch feedback.
  */
 @Composable
 fun GlassFloatingCapsule(
@@ -428,7 +427,9 @@ fun GlassFloatingCapsule(
         remember { BottomBarSquircleShape(CornerSize(50), smoothing = 0.6f) }
     }
     val tint = if (crystalBackdrop != null) {
-        colors.glassRgb.copy(alpha = if (isDark) 0.16f else 0.20f)
+        // Subtle contrast veil so floating topbar capsules separate crisply from GlassTopVeil:
+        // gently cool-gray in light mode, gently lifted/lighter in dark mode.
+        if (isDark) Color(0xFF3E424E).copy(alpha = 0.36f) else Color(0xFFE3E6EE).copy(alpha = 0.44f)
     } else {
         colors.surfaceControlSolid.copy(alpha = 0.90f)
     }
@@ -436,16 +437,16 @@ fun GlassFloatingCapsule(
         Modifier.liquidGlass(
             backdrop = crystalBackdrop,
             shape = shape,
-            blurRadius = 2.dp,
-            refractionHeight = maxOf(14f, optics.band.toFloat()).dp,
-            refractionAmount = maxOf(16f, optics.amount.toFloat()).dp,
+            blurRadius = 4.dp,
+            refractionHeight = maxOf(12f, optics.band.toFloat()).dp,
+            refractionAmount = maxOf(12f, optics.amount.toFloat()).dp,
             tint = tint,
-            vibrancySaturation = 1.75f,
-            highlightAlpha = if (isDark) 1.0f else 1.05f,
+            vibrancySaturation = 1.35f,
+            highlightAlpha = if (isDark) 0.92f else 1.0f,
             drawShadow = false,
-            depthEffect = 0.32f,
-            chromaticAberration = optics.dispersion.toFloat().coerceIn(0.28f, 0.50f),
-            innerGlowAlpha = 1f,
+            depthEffect = 0.24f,
+            chromaticAberration = optics.dispersion.toFloat().coerceIn(0.18f, 0.34f),
+            innerGlowAlpha = 0.90f,
         )
     } else {
         Modifier.liquidGlassSurface(
@@ -802,18 +803,30 @@ fun rememberGlassWidthSizeClass(): WindowWidthSizeClass {
     }
 }
 
+enum class GlassTabletNavStyle {
+    /** Floating vertical Liquid Glass dock pinned to the left edge (Windows-style). */
+    FloatingLeft,
+    /** Floating horizontal Liquid Glass dock pinned to the bottom-left corner. */
+    FloatingBottomLeft,
+    /** Classic persistent collapsible sidebar rail. */
+    Sidebar,
+}
+
 /**
  * Adaptive edge-to-edge GlassDesign application shell:
  * - Compact screens (phones): floating top glass [toolbar], edge-to-edge scrolling [content],
  *   and floating bottom glass [GlassNavDock] (via [bottomDock]).
- * - Medium / Expanded screens (tablets & foldables): persistent side [navigationRail] (or optional
- *   floating dock) beside the scrolling canvas + top glass [toolbar].
+ * - Medium / Expanded screens (tablets & foldables): supports floating Windows-style Liquid Glass
+ *   dock on the left ([GlassTabletNavStyle.FloatingLeft]) or bottom-left
+ *   ([GlassTabletNavStyle.FloatingBottomLeft]), or classic collapsible [navigationRail]
+ *   ([GlassTabletNavStyle.Sidebar]).
  */
 @Composable
 fun GlassAppShell(
     modifier: Modifier = Modifier,
     widthSizeClass: WindowWidthSizeClass = rememberGlassWidthSizeClass(),
     showSideNav: Boolean = widthSizeClass != WindowWidthSizeClass.Compact,
+    tabletNavStyle: GlassTabletNavStyle = GlassTabletNavStyle.FloatingLeft,
     sideNavExpanded: Boolean = true,
     sideNavWidth: Dp = GlassGeneratedTokens.Metrics.navWidth,
     toolbar: @Composable () -> Unit,
@@ -822,22 +835,28 @@ fun GlassAppShell(
     overlayHost: @Composable BoxScope.() -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
+    val usePersistentSidebar = showSideNav && tabletNavStyle == GlassTabletNavStyle.Sidebar
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val topInsetPadding = statusTop + GlassGeneratedTokens.Metrics.toolbarHeight + 16.dp
-    val bottomInsetPadding = if (showSideNav) {
-        navBottom + 24.dp
+    val bottomInsetPadding = when {
+        !showSideNav -> navBottom + 136.dp
+        tabletNavStyle == GlassTabletNavStyle.FloatingBottomLeft -> navBottom + 96.dp
+        else -> navBottom + 24.dp
+    }
+    val startInsetPadding = if (showSideNav && tabletNavStyle == GlassTabletNavStyle.FloatingLeft) {
+        GlassGeneratedTokens.Spacing.s7 + 72.dp
     } else {
-        navBottom + 88.dp
+        GlassGeneratedTokens.Spacing.s7
     }
     val contentPadding = PaddingValues(
         top = topInsetPadding,
         bottom = bottomInsetPadding,
-        start = GlassGeneratedTokens.Spacing.s7,
+        start = startInsetPadding,
         end = GlassGeneratedTokens.Spacing.s7,
     )
     val detailStartOffset by animateDpAsState(
-        targetValue = if (showSideNav && sideNavExpanded) sideNavWidth else 0.dp,
+        targetValue = if (usePersistentSidebar && sideNavExpanded) sideNavWidth else 0.dp,
         animationSpec = tween(GlassGeneratedTokens.Motion.DUR_2_MS),
         label = "detailStartOffset",
     )
@@ -846,7 +865,7 @@ fun GlassAppShell(
         modifier = modifier,
         backgroundContent = {
             Row(modifier = Modifier.fillMaxSize()) {
-                if (showSideNav) {
+                if (usePersistentSidebar) {
                     AnimatedVisibility(
                         visible = sideNavExpanded,
                         enter = expandHorizontally(tween(GlassGeneratedTokens.Motion.DUR_2_MS)) + fadeIn(),
@@ -864,19 +883,28 @@ fun GlassAppShell(
             }
         },
         overlayContent = {
+            val topVeilBackdrop = rememberCrystalLayerBackdrop()
+            val recordTopVeil = GlassTheme.resolvedTier != ResolvedGlassTier.SolidFallback &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(start = detailStartOffset),
             ) {
                 GlassTopVeil(
-                    modifier = Modifier.align(Alignment.TopCenter),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .crystalBackdropSource(topVeilBackdrop, enabled = recordTopVeil),
                     height = statusTop + GlassGeneratedTokens.Metrics.toolbarHeight + 8.dp,
                 )
-                Box(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
-                    toolbar()
+                CompositionLocalProvider(
+                    LocalCrystalBackdrop provides if (recordTopVeil) topVeilBackdrop else LocalCrystalBackdrop.current,
+                ) {
+                    Box(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+                        toolbar()
+                    }
                 }
-                if (!showSideNav) {
+                if (!usePersistentSidebar) {
                     bottomDock()
                 }
                 overlayHost()

@@ -97,10 +97,19 @@ import com.aria.music.ui.liquidglass.LiquidGlassSwitch
 import com.aria.music.ui.liquidglass.LiquidGlassTextField
 import com.aria.music.ui.liquidglass.LocalLiquidContentPadding
 import com.aria.music.ui.liquidglass.interactiveHighlight
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.aria.music.ui.liquidglass.layerBackdropSource
 import com.aria.music.ui.liquidglass.liquidGlassSurface
 import com.aria.music.ui.liquidglass.rememberInteractiveHighlightState
 import com.aria.music.ui.liquidglass.rememberLayerBackdrop
+import com.glassdesign.components.GlassCollapsibleSearchBar
+import com.glassdesign.components.GlassDivider
+import com.glassdesign.components.rememberGlassCollapsibleCapsuleState
+import com.glassdesign.glass.glassShape
+import com.glassdesign.theme.GlassTheme
+import com.glassdesign.tokens.GlassGeneratedTokens
 import com.aria.music.ui.theme.LocalAriaDarkTheme
 import com.aria.music.ui.theme.accentColorLabel
 import com.aria.music.ui.theme.normalizeAccentKey
@@ -220,14 +229,16 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
     }
 
     val density = LocalDensity.current
+    val colors = GlassTheme.colors
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val settingsBackdrop = rememberLayerBackdrop()
+    val searchCapsuleState = rememberGlassCollapsibleCapsuleState(initialExpanded = false)
     val pagerState = rememberPagerState(initialPage = selectedCategory.coerceIn(0, 4)) { SettingsCategory.entries.size }
     var topChromeHeightPx by remember { mutableIntStateOf(0) }
     val topClearance = if (topChromeHeightPx > 0) {
         with(density) { topChromeHeightPx.toDp() }
     } else {
-        statusBarTop + 132.dp
+        statusBarTop + (if (wideScreen) 64.dp else 112.dp)
     }
 
     Box(modifier = Modifier.fillMaxSize().imePadding()) {
@@ -327,20 +338,21 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .nestedScroll(searchCapsuleState.nestedScrollConnection)
                     .layerBackdropSource(settingsBackdrop)
             ) {
                 if (queryLower.isNotEmpty()) {
-                    val searchRowShape = remember { BottomBarSquircleShape(CornerSize(18.dp), smoothing = 0.6f) }
+                    val searchRowShape = glassShape(GlassGeneratedTokens.Radii.md)
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topClearance + 4.dp, bottom = bottomPad + 20.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topClearance + 4.dp, bottom = bottomPad + 72.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         item {
                             Text(
                                 text = if (matchedEntries.isEmpty()) "未找到匹配的设置项" else "找到 ${matchedEntries.size} 项设置",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = GlassGeneratedTokens.Typography.fs12,
+                                color = colors.textSecondary,
                                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                             )
                         }
@@ -350,12 +362,17 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(searchRowShape)
-                                    .liquidGlassSurface(shape = searchRowShape)
+                                    .background(colors.surfaceCard, searchRowShape)
+                                    .border(0.5.dp, colors.lineSoft, searchRowShape)
                                     .interactiveHighlight(state = rowHighlight, shape = searchRowShape, enableJelly = false)
-                                    .clickable {
-                                        selectedCategory = entry.category.ordinal
-                                        settingsQuery = ""
-                                    }
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {
+                                            selectedCategory = entry.category.ordinal
+                                            settingsQuery = ""
+                                        }
+                                    )
                                     .padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -368,19 +385,20 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
                                         text = entry.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontSize = GlassGeneratedTokens.Typography.fs14,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.textPrimary
                                     )
                                     Text(
                                         text = "${entry.category.label} · ${entry.subtitle}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        fontSize = GlassGeneratedTokens.Typography.fs12,
+                                        color = colors.textSecondary
                                     )
                                 }
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    tint = colors.textTertiary
                                 )
                             }
                         }
@@ -394,9 +412,11 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                             modifier = Modifier
                                 .width(228.dp)
                                 .fillMaxSize()
+                                .background(colors.surfaceSunken)
                                 .verticalScroll(rememberScrollState())
-                                .padding(start = 16.dp, end = 8.dp, top = topClearance + 4.dp, bottom = bottomPad + 16.dp)
+                                .padding(start = 12.dp, end = 12.dp, top = topClearance + 4.dp, bottom = bottomPad + 20.dp)
                         )
+                        GlassDivider(vertical = true)
                         Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                             Box(Modifier.widthIn(max = 760.dp).fillMaxSize()) { content(selected, topClearance + 4.dp) }
                         }
@@ -417,41 +437,32 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
             }
         }
 
-        // Unified top glass header containing title + glass search bar + glass category pills
+        // Streamlined top veil header (title + category pills on compact; search floats as collapsible glass orb)
         LiquidGlassFloatingTopBar(
             title = "设置",
             backdrop = settingsBackdrop,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .onGloballyPositioned { topChromeHeightPx = it.size.height },
-            bottomContent = if (settings != null) {
+            bottomContent = if (settings != null && settingsQuery.trim().isEmpty() && !wideScreen) {
                 {
-                    LiquidGlassSearchBar(
-                        query = settingsQuery,
-                        onQueryChange = { settingsQuery = it },
-                        placeholder = "搜索设置项",
-                        backdrop = settingsBackdrop,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                    if (settingsQuery.trim().isEmpty() && !wideScreen) {
-                        val selected = SettingsCategory.entries.getOrElse(selectedCategory) { SettingsCategory.AUDIO }
-                        LazyRow(
-                            state = tabRowState,
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            itemsIndexed(SettingsCategory.entries) { idx, category ->
-                                LiquidGlassChip(
-                                    selected = category == selected,
-                                    onClick = {
-                                        selectedCategory = idx
-                                        scope.launch { pagerState.animateScrollToPage(idx) }
-                                    },
-                                    leadingIcon = category.icon,
-                                    label = category.label,
-                                    backdrop = settingsBackdrop
-                                )
-                            }
+                    val selected = SettingsCategory.entries.getOrElse(selectedCategory) { SettingsCategory.AUDIO }
+                    LazyRow(
+                        state = tabRowState,
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        itemsIndexed(SettingsCategory.entries) { idx, category ->
+                            LiquidGlassChip(
+                                selected = category == selected,
+                                onClick = {
+                                    selectedCategory = idx
+                                    scope.launch { pagerState.animateScrollToPage(idx) }
+                                },
+                                leadingIcon = category.icon,
+                                label = category.label,
+                                backdrop = settingsBackdrop
+                            )
                         }
                     }
                 }
@@ -459,6 +470,21 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                 null
             }
         )
+
+        if (settings != null) {
+            GlassCollapsibleSearchBar(
+                query = settingsQuery,
+                onQueryChange = { settingsQuery = it },
+                state = searchCapsuleState,
+                placeholder = "搜索设置项…",
+                collapsedAlignment = Alignment.CenterEnd,
+                backdrop = settingsBackdrop,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = bottomPad + 12.dp)
+            )
+        }
     }
 }
 

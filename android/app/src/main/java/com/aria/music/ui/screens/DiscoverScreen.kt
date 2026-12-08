@@ -77,6 +77,12 @@ import com.aria.music.ui.liquidglass.liquidGlassSurface
 import com.aria.music.ui.liquidglass.rememberInteractiveHighlightState
 import com.aria.music.ui.liquidglass.rememberLayerBackdrop
 import com.aria.music.ui.theme.LocalAriaDarkTheme
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import com.glassdesign.components.GlassCard
+import com.glassdesign.glass.glassShape
+import com.glassdesign.theme.GlassTheme
+import com.glassdesign.tokens.GlassGeneratedTokens
 import uniffi.aria_uniffi.FfiPlaylistDetail
 
 private val DISCOVER_PLATFORMS = listOf(
@@ -444,43 +450,31 @@ private fun DiscoverPlaylistCard(
     onClick: () -> Unit,
     onQuickPlay: (() -> Unit)?
 ) {
-    val cardShape = remember { BottomBarSquircleShape(CornerSize(20.dp), smoothing = 0.6f) }
-    val artworkShape = remember { BottomBarSquircleShape(CornerSize(14.dp), smoothing = 0.6f) }
+    val colors = GlassTheme.colors
+    val cardShape = glassShape(GlassGeneratedTokens.Radii.lg)
+    val artworkRadius = GlassGeneratedTokens.Radii.sm
     val highlightState = rememberInteractiveHighlightState()
 
     Column(
         modifier = Modifier
-            .width(148.dp)
+            .width(150.dp)
             .interactiveHighlight(
                 state = highlightState,
                 shape = cardShape,
-                enableJelly = true
-            )
-            .shadow(
-                elevation = 8.dp,
-                shape = cardShape,
-                clip = false,
-                ambientColor = Color.Black.copy(alpha = if (isDark) 0.28f else 0.10f),
-                spotColor = Color.Black.copy(alpha = if (isDark) 0.34f else 0.15f)
+                enableJelly = false
             )
             .clip(cardShape)
-            .liquidGlassSurface(shape = cardShape)
-            .clickable(onClick = onClick)
-            .padding(9.dp)
+            .background(colors.surfaceCard, cardShape)
+            .border(0.5.dp, colors.lineSoft, cardShape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(10.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(130.dp)
-                .shadow(
-                    elevation = 10.dp,
-                    shape = artworkShape,
-                    clip = false,
-                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.36f else 0.18f),
-                    spotColor = Color.Black.copy(alpha = if (isDark) 0.44f else 0.24f)
-                )
-                .clip(artworkShape)
-        ) {
-            CoverArtwork(url = coverUrl, size = 130.dp, cornerRadius = 14.dp)
+        Box(modifier = Modifier.size(130.dp)) {
+            CoverArtwork(url = coverUrl, size = 130.dp, cornerRadius = artworkRadius)
             if (onQuickPlay != null) {
                 Box(
                     modifier = Modifier
@@ -500,17 +494,19 @@ private fun DiscoverPlaylistCard(
         Spacer(Modifier.height(8.dp))
         Text(
             text = title,
-            style = MaterialTheme.typography.bodySmall,
+            fontSize = GlassGeneratedTokens.Typography.fs13,
             fontWeight = FontWeight.SemiBold,
+            color = colors.textPrimary,
             minLines = if (subtitle == null) 2 else 1,
             maxLines = if (subtitle == null) 2 else 1,
             overflow = TextOverflow.Ellipsis
         )
         if (subtitle != null) {
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = GlassGeneratedTokens.Typography.fs11,
+                color = colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -524,11 +520,7 @@ private fun DiscoverPlaylistHeroCard(
     isDark: Boolean,
     onPlayAll: () -> Unit
 ) {
-    val context = LocalContext.current
-    val primary = MaterialTheme.colorScheme.primary
-    val heroShape = remember { BottomBarSquircleShape(CornerSize(26.dp), smoothing = 0.6f) }
-    val artworkShape = remember { BottomBarSquircleShape(CornerSize(24.dp), smoothing = 0.6f) }
-
+    val colors = GlassTheme.colors
     val coverUrl = opened.summary.coverUrl
     val creator = opened.summary.creator.takeIf { it.isNotBlank() }
     val metaText = if (creator != null) {
@@ -537,142 +529,50 @@ private fun DiscoverPlaylistHeroCard(
         "${opened.tracks.size} 首歌曲"
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .shadow(
-                elevation = 14.dp,
-                shape = heroShape,
-                clip = false,
-                ambientColor = primary.copy(alpha = if (isDark) 0.24f else 0.14f),
-                spotColor = Color.Black.copy(alpha = if (isDark) 0.36f else 0.16f)
-            )
-            .clip(heroShape)
-            .liquidGlassSurface(shape = heroShape)
+    GlassCard(
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
     ) {
-        if (!coverUrl.isNullOrBlank()) {
-            val ambientRequest = remember(coverUrl) {
-                ImageRequest.Builder(context)
-                    .data(coverUrl)
-                    .size(120)
-                    .allowRgb565(true)
-                    .crossfade(false)
-                    .build()
-            }
-            AsyncImage(
-                model = ambientRequest,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .matchParentSize()
-                    .graphicsLayer {
-                        alpha = if (isDark) 0.26f else 0.18f
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            renderEffect = RenderEffect
-                                .createBlurEffect(56f, 56f, Shader.TileMode.CLAMP)
-                                .asComposeRenderEffect()
-                        }
-                    }
-            )
-        }
-
-        // Soft cover-tinted radial & vertical atmospheric wash inside hero glass
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            primary.copy(alpha = if (isDark) 0.22f else 0.14f),
-                            Color.Transparent
-                        )
-                    )
-                )
-        )
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.45f else 0.52f)
-                        )
-                    )
-                )
-        )
-
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(120.dp)
-                    .shadow(
-                        elevation = 18.dp,
-                        shape = artworkShape,
-                        clip = false,
-                        ambientColor = primary.copy(alpha = if (isDark) 0.38f else 0.22f),
-                        spotColor = Color.Black.copy(alpha = if (isDark) 0.48f else 0.26f)
-                    )
-                    .clip(artworkShape)
-            ) {
-                CoverArtwork(
-                    url = coverUrl,
-                    size = 120.dp,
-                    cornerRadius = 24.dp
-                )
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            Text(
-                text = opened.summary.name,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurface
+            CoverArtwork(
+                url = coverUrl,
+                size = 116.dp,
+                cornerRadius = GlassGeneratedTokens.Radii.md
             )
-
-            Spacer(Modifier.height(8.dp))
-
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .liquidGlassSurface(
-                        shape = CircleShape,
-                        tint = if (isDark) Color.White.copy(alpha = 0.11f) else Color.White.copy(alpha = 0.74f),
-                        highlightAlpha = 1.05f
-                    )
-                    .padding(horizontal = 13.dp, vertical = 5.dp)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
+                    text = opened.summary.name,
+                    fontSize = GlassGeneratedTokens.Typography.fs20,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    color = colors.textPrimary
+                )
+                Text(
                     text = metaText,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = GlassGeneratedTokens.Typography.fs12,
+                    color = colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-
-            Spacer(Modifier.height(16.dp))
-
             LiquidGlassButton(
                 onClick = onPlayAll,
                 enabled = opened.tracks.isNotEmpty(),
                 accent = true,
-                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 11.dp)
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp)
             ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("播放全部", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("播放全部", fontSize = GlassGeneratedTokens.Typography.fs14, fontWeight = FontWeight.SemiBold)
             }
         }
     }
