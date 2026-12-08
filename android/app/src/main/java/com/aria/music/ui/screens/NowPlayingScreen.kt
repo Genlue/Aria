@@ -1060,7 +1060,7 @@ fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
                                 refractionAmount = 16.dp,
                                 chromaticAberration = 0.30f
                             )
-                            val playPressState = remember(scope) { LiquidInteractiveState(scope) }
+                            val playPressState = rememberInteractiveHighlightState()
                             Box(
                                 modifier = Modifier
                                     .size(72.dp)

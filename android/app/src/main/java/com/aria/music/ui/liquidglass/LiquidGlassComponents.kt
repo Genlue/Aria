@@ -161,7 +161,8 @@ fun <T> LiquidGlassSegmentedControl(
         }
     }
     val selectedIdx = items.indexOfFirst { it.first == selected }.coerceAtLeast(0)
-    CompositionLocalProvider(LocalCrystalBackdrop provides (backdrop ?: LocalCrystalBackdrop.current)) {
+    val resolvedLayerBackdrop = (backdrop as? LayerBackdrop) ?: LocalCrystalBackdrop.current
+    CompositionLocalProvider(LocalCrystalBackdrop provides resolvedLayerBackdrop) {
         GlassSegmented(
             options = options,
             value = selectedIdx.toString(),
