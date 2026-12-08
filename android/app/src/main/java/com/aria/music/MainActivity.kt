@@ -20,10 +20,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -149,7 +152,12 @@ class MainActivity : ComponentActivity() {
                 val useFloatingLeftDock = wideScreen && screenWidth < 1200
                 val usePersistentSidebar = screenWidth >= 1200
                 val shellNavWidth = if (usePersistentSidebar) GlassGeneratedTokens.Metrics.navWidth else if (useFloatingLeftDock) 80.dp else 0.dp
-                val bottomOverlayClearance = if (state.currentTrack != null) (if (wideScreen) 92.dp else 166.dp) else (if (wideScreen) 18.dp else 94.dp)
+                val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                val bottomOverlayClearance = navBarBottom + if (state.currentTrack != null) {
+                    if (wideScreen) 96.dp else 174.dp
+                } else {
+                    if (wideScreen) 24.dp else 98.dp
+                }
                 val dockItems = remember {
                     listOf(
                         DockItem("discover", "发现", GlassGeneratedTokens.IconKey.COMPASS),
@@ -163,7 +171,10 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(
                     LocalLiquidBackdrop provides rootBackdrop,
                     LocalCrystalBackdrop provides rootBackdrop,
-                    LocalLiquidContentPadding provides PaddingValues(bottom = bottomOverlayClearance)
+                    LocalLiquidContentPadding provides PaddingValues(
+                        start = if (useFloatingLeftDock) shellNavWidth else 0.dp,
+                        bottom = bottomOverlayClearance
+                    )
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         // Layer 1: Underlying restrained neutral canvas + edge-to-edge scrolling content
@@ -238,7 +249,6 @@ class MainActivity : ComponentActivity() {
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxHeight()
-                                        .then(if (useFloatingLeftDock) Modifier.padding(start = shellNavWidth) else Modifier)
                                 ) {
                                     CompositionLocalProvider(LocalLiquidBackdrop provides null, LocalCrystalBackdrop provides null) {
                                         when (state.activeTab) {
@@ -330,7 +340,6 @@ class MainActivity : ComponentActivity() {
                             hostState = snackbarHostState,
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
-                                .navigationBarsPadding()
                                 .then(if (wideScreen) Modifier.padding(start = shellNavWidth) else Modifier)
                                 .padding(horizontal = 24.dp)
                                 .padding(bottom = bottomOverlayClearance + 8.dp)

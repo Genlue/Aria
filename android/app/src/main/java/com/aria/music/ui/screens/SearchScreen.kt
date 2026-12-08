@@ -46,13 +46,15 @@ import com.aria.music.ui.liquidglass.BottomBarSquircleShape
 import com.aria.music.ui.liquidglass.LiquidGlassBadgeIcon
 import com.aria.music.ui.liquidglass.LiquidGlassButton
 import com.aria.music.ui.liquidglass.LiquidGlassChip
+import androidx.compose.ui.unit.LayoutDirection
 import com.aria.music.ui.liquidglass.LiquidGlassFloatingTopBar
+import com.aria.music.ui.liquidglass.LiquidGlassPageStage
 import com.aria.music.ui.liquidglass.LiquidGlassProgressBar
 import com.aria.music.ui.liquidglass.LiquidGlassSearchBar
 import com.aria.music.ui.liquidglass.LocalLiquidContentPadding
-import com.aria.music.ui.liquidglass.layerBackdropSource
 import com.aria.music.ui.liquidglass.rememberLayerBackdrop
 import com.glassdesign.components.GlassCard
+import com.glassdesign.glass.LocalCrystalBackdrop
 import com.glassdesign.theme.GlassTheme
 import com.glassdesign.tokens.GlassGeneratedTokens
 
@@ -67,7 +69,9 @@ private val SEARCH_SOURCES = listOf(
 @Composable
 fun SearchScreen(state: AriaUiState, vm: AriaViewModel) {
     val keyboard = LocalSoftwareKeyboardController.current
-    val bottomPad = LocalLiquidContentPadding.current.calculateBottomPadding()
+    val contentInsets = LocalLiquidContentPadding.current
+    val startPad = contentInsets.calculateLeftPadding(LayoutDirection.Ltr)
+    val bottomPad = contentInsets.calculateBottomPadding()
     val density = LocalDensity.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val backdrop = rememberLayerBackdrop()
@@ -81,11 +85,7 @@ fun SearchScreen(state: AriaUiState, vm: AriaViewModel) {
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .layerBackdropSource(backdrop)
-        ) {
+        LiquidGlassPageStage(backdrop = backdrop) {
             when {
                 state.isSearching -> Box(
                     modifier = Modifier
@@ -144,7 +144,7 @@ fun SearchScreen(state: AriaUiState, vm: AriaViewModel) {
                 else -> Box(modifier = Modifier.fillMaxSize()) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = topClearance + 4.dp, bottom = bottomPad + 16.dp)
+                    contentPadding = PaddingValues(start = startPad, top = topClearance + 4.dp, bottom = bottomPad + 16.dp)
                 ) {
                 val currentKey = state.currentTrack?.trackKey()
                 itemsIndexed(
@@ -180,11 +180,11 @@ fun SearchScreen(state: AriaUiState, vm: AriaViewModel) {
                 .align(Alignment.TopCenter)
                 .onGloballyPositioned { topChromeHeightPx = it.size.height },
             bottomContent = {
+                val topVeilBackdrop = LocalCrystalBackdrop.current
                 LiquidGlassSearchBar(
                     query = state.searchQuery,
                     onQueryChange = { vm.updateSearchQuery(it) },
                     placeholder = "搜索歌曲、歌手或专辑",
-                    backdrop = backdrop,
                     onSearch = {
                         keyboard?.hide()
                         vm.search()
@@ -215,7 +215,7 @@ fun SearchScreen(state: AriaUiState, vm: AriaViewModel) {
                             selected = state.searchSource == code,
                             onClick = { vm.updateSearchSource(code) },
                             label = label,
-                            backdrop = backdrop
+                            backdrop = topVeilBackdrop
                         )
                     }
                 }

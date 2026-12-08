@@ -68,11 +68,12 @@ import com.aria.music.ui.liquidglass.LiquidGlassButton
 import com.aria.music.ui.liquidglass.LiquidGlassChip
 import com.aria.music.ui.liquidglass.LiquidGlassFloatingTopBar
 import com.aria.music.ui.liquidglass.LiquidGlassIconButton
+import androidx.compose.ui.unit.LayoutDirection
+import com.aria.music.ui.liquidglass.LiquidGlassPageStage
 import com.aria.music.ui.liquidglass.LiquidGlassProgressBar
 import com.aria.music.ui.liquidglass.LiquidGlassSegmentedControl
 import com.aria.music.ui.liquidglass.LocalLiquidContentPadding
 import com.aria.music.ui.liquidglass.interactiveHighlight
-import com.aria.music.ui.liquidglass.layerBackdropSource
 import com.aria.music.ui.liquidglass.liquidGlassSurface
 import com.aria.music.ui.liquidglass.rememberInteractiveHighlightState
 import com.aria.music.ui.liquidglass.rememberLayerBackdrop
@@ -95,7 +96,9 @@ private val DISCOVER_PLATFORMS = listOf(
 @Composable
 fun DiscoverScreen(state: AriaUiState, vm: AriaViewModel) {
     val currentKey = state.currentTrack?.trackKey()
-    val bottomPad = LocalLiquidContentPadding.current.calculateBottomPadding()
+    val contentInsets = LocalLiquidContentPadding.current
+    val startPad = contentInsets.calculateLeftPadding(LayoutDirection.Ltr)
+    val bottomPad = contentInsets.calculateBottomPadding()
     val density = LocalDensity.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val backdrop = rememberLayerBackdrop()
@@ -116,13 +119,12 @@ fun DiscoverScreen(state: AriaUiState, vm: AriaViewModel) {
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
-            LazyColumn(
-                state = detailListState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .layerBackdropSource(backdrop),
-                contentPadding = PaddingValues(top = detailTopClearance + 4.dp, bottom = bottomPad + 16.dp)
-            ) {
+            LiquidGlassPageStage(backdrop = backdrop) {
+                LazyColumn(
+                    state = detailListState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = startPad, top = detailTopClearance + 4.dp, bottom = bottomPad + 16.dp)
+                ) {
                 item(key = "playlist_hero", contentType = "playlist_hero") {
                     DiscoverPlaylistHeroCard(
                         opened = opened,
@@ -153,6 +155,7 @@ fun DiscoverScreen(state: AriaUiState, vm: AriaViewModel) {
                         onDownload = remember(track) { { vm.downloadTrack(track) } }
                     )
                 }
+                }
             }
 
             LiquidGlassFloatingTopBar(
@@ -177,13 +180,12 @@ fun DiscoverScreen(state: AriaUiState, vm: AriaViewModel) {
     val emptyCardShape = remember { BottomBarSquircleShape(CornerSize(22.dp), smoothing = 0.6f) }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        LazyColumn(
-            state = mainListState,
-            modifier = Modifier
-                .fillMaxSize()
-                .layerBackdropSource(backdrop),
-            contentPadding = PaddingValues(top = mainTopClearance + 4.dp, bottom = bottomPad + 16.dp)
-        ) {
+        LiquidGlassPageStage(backdrop = backdrop) {
+            LazyColumn(
+                state = mainListState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = startPad, top = mainTopClearance + 4.dp, bottom = bottomPad + 16.dp)
+            ) {
             if (state.isLoadingDiscover) {
                 item(key = "discover_loading", contentType = "loading") {
                     LiquidGlassProgressBar(
@@ -419,6 +421,7 @@ fun DiscoverScreen(state: AriaUiState, vm: AriaViewModel) {
                     onDownload = remember(track) { { vm.downloadTrack(track) } }
                 )
             }
+            }
         }
 
         LiquidGlassFloatingTopBar(
@@ -432,7 +435,6 @@ fun DiscoverScreen(state: AriaUiState, vm: AriaViewModel) {
                     items = DISCOVER_PLATFORMS,
                     selected = state.discoverSource,
                     onSelect = { vm.loadDiscoverData(it) },
-                    backdrop = backdrop,
                     height = 38.dp,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )

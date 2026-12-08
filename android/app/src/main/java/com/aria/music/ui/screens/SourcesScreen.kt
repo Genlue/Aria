@@ -62,10 +62,11 @@ import com.aria.music.ui.liquidglass.LiquidGlassDivider
 import com.aria.music.ui.liquidglass.LiquidGlassFloatingTopBar
 import com.aria.music.ui.liquidglass.LiquidGlassIconButton
 import com.aria.music.ui.liquidglass.LiquidGlassSection
+import androidx.compose.ui.unit.LayoutDirection
+import com.aria.music.ui.liquidglass.LiquidGlassPageStage
 import com.aria.music.ui.liquidglass.LiquidGlassSwitch
 import com.aria.music.ui.liquidglass.LiquidGlassTextField
 import com.aria.music.ui.liquidglass.LocalLiquidContentPadding
-import com.aria.music.ui.liquidglass.layerBackdropSource
 import com.aria.music.ui.liquidglass.rememberLayerBackdrop
 import com.aria.music.ui.theme.LocalAriaDarkTheme
 import com.glassdesign.tokens.GlassGeneratedTokens
@@ -75,7 +76,9 @@ import com.glassdesign.tokens.GlassGeneratedTokens
 fun SourcesScreen(state: AriaUiState, vm: AriaViewModel) {
     val context = LocalContext.current
     val isDark = LocalAriaDarkTheme.current
-    val bottomPad = LocalLiquidContentPadding.current.calculateBottomPadding()
+    val contentInsets = LocalLiquidContentPadding.current
+    val startPad = contentInsets.calculateLeftPadding(LayoutDirection.Ltr)
+    val bottomPad = contentInsets.calculateBottomPadding()
     val density = LocalDensity.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val backdrop = rememberLayerBackdrop()
@@ -103,16 +106,15 @@ fun SourcesScreen(state: AriaUiState, vm: AriaViewModel) {
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .layerBackdropSource(backdrop),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = topClearance + 4.dp,
-                bottom = bottomPad + 16.dp
-            ),
+        LiquidGlassPageStage(backdrop = backdrop) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = startPad + 16.dp,
+                    end = 16.dp,
+                    top = topClearance + 4.dp,
+                    bottom = bottomPad + 16.dp
+                ),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (activeIds.isNotEmpty()) {
@@ -410,6 +412,7 @@ fun SourcesScreen(state: AriaUiState, vm: AriaViewModel) {
                         )
                     }
                 }
+            }
             }
         }
 

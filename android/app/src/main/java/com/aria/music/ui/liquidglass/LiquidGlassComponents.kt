@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -126,6 +127,31 @@ fun LiquidGlassAmbientBackground(
     )
 }
 
+/**
+ * Edge-to-edge page backdrop stage: renders [GlassWallpaperBackground] underneath the page's
+ * scrollable content inside [layerBackdropSource] so [GlassTopVeil] and floating capsules
+ * always sample real canvas + scrolling content instead of transparent black.
+ */
+@Composable
+fun LiquidGlassPageStage(
+    backdrop: LayerBackdrop,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .layerBackdropSource(backdrop),
+    ) {
+        GlassWallpaperBackground(
+            colors = GlassTheme.colors,
+            showAmbientOrbs = true,
+            modifier = Modifier.fillMaxSize(),
+        )
+        content()
+    }
+}
+
 @Composable
 fun LiquidGlassBottomTabs(
     tabs: List<LiquidTabItem>,
@@ -159,7 +185,7 @@ fun <T> LiquidGlassSegmentedControl(
     selected: T,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
-    backdrop: LiquidBackdrop? = LocalLiquidBackdrop.current,
+    backdrop: LiquidBackdrop? = LocalCrystalBackdrop.current ?: LocalLiquidBackdrop.current,
     height: Dp = 38.dp,
 ) {
     if (items.isEmpty()) return
@@ -235,32 +261,31 @@ fun LiquidGlassFloatingTopBar(
     subtitle: String? = null,
     onBack: (() -> Unit)? = null,
     backdrop: LayerBackdrop? = LocalLiquidBackdrop.current,
-    trailing: @Composable RowScope.() -> Unit = {},
+    wrapTrailingInCapsule: Boolean = false,
+    trailing: (@Composable RowScope.() -> Unit)? = null,
     bottomContent: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val colors = GlassTheme.colors
     val density = LocalDensity.current
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val startClearance = LocalLiquidContentPadding.current.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr)
     val resolvedBackdrop = backdrop ?: LocalCrystalBackdrop.current
     val topVeilBackdrop = rememberLayerBackdrop()
-    val recordTopVeil = GlassTheme.resolvedTier != ResolvedGlassTier.SolidFallback &&
+    val recordTopVeil = resolvedBackdrop != null &&
+        GlassTheme.resolvedTier != ResolvedGlassTier.SolidFallback &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     var measuredHeightPx by remember { mutableIntStateOf(0) }
     val veilHeight = if (measuredHeightPx > 0) {
         with(density) { measuredHeightPx.toDp() }
     } else {
-        statusTop + GlassGeneratedTokens.Metrics.toolbarHeight + 8.dp
+        statusTop + GlassGeneratedTokens.Metrics.toolbarHeight + 10.dp
     }
 
     CompositionLocalProvider(
         LocalLiquidBackdrop provides resolvedBackdrop,
         LocalCrystalBackdrop provides resolvedBackdrop,
     ) {
-        Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .onSizeChanged { measuredHeightPx = it.height },
-        ) {
+        Box(modifier = modifier.fillMaxWidth()) {
             GlassTopVeil(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -274,13 +299,15 @@ fun LiquidGlassFloatingTopBar(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onSizeChanged { measuredHeightPx = it.height }
                         .statusBarsPadding()
+                        .padding(start = startClearance)
                         .padding(bottom = if (bottomContent != null) 10.dp else 6.dp),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(GlassGeneratedTokens.Metrics.toolbarHeight)
+                            .height(GlassGeneratedTokens.Metrics.toolbarHeight + 4.dp)
                             .padding(horizontal = GlassGeneratedTokens.Spacing.s7),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s4),
@@ -331,11 +358,17 @@ fun LiquidGlassFloatingTopBar(
                                 )
                             }
                         }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s3),
-                            content = trailing,
-                        )
+                        if (trailing != null) {
+                            if (wrapTrailingInCapsule) {
+                                GlassFloatingCapsule(circle = false, content = trailing)
+                            } else {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s3),
+                                    content = trailing,
+                                )
+                            }
+                        }
                     }
                     if (bottomContent != null) {
                         Column(
@@ -681,7 +714,7 @@ fun LiquidGlassSearchBar(
     placeholder: String,
     modifier: Modifier = Modifier,
     onSearch: () -> Unit = {},
-    backdrop: LiquidBackdrop? = LocalLiquidBackdrop.current ?: LocalCrystalBackdrop.current,
+    backdrop: LiquidBackdrop? = LocalCrystalBackdrop.current ?: LocalLiquidBackdrop.current,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val colors = GlassTheme.colors

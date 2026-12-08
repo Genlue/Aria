@@ -87,7 +87,9 @@ import com.aria.music.ui.liquidglass.LiquidGlassButton
 import com.aria.music.ui.liquidglass.LiquidGlassChip
 import com.aria.music.ui.liquidglass.LiquidGlassDialog
 import com.aria.music.ui.liquidglass.LiquidGlassDivider
+import androidx.compose.ui.unit.LayoutDirection
 import com.aria.music.ui.liquidglass.LiquidGlassFloatingTopBar
+import com.aria.music.ui.liquidglass.LiquidGlassPageStage
 import com.aria.music.ui.liquidglass.LiquidGlassProgressBar
 import com.aria.music.ui.liquidglass.LiquidGlassSearchBar
 import com.aria.music.ui.liquidglass.LiquidGlassSection
@@ -100,13 +102,13 @@ import com.aria.music.ui.liquidglass.interactiveHighlight
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import com.aria.music.ui.liquidglass.layerBackdropSource
 import com.aria.music.ui.liquidglass.liquidGlassSurface
 import com.aria.music.ui.liquidglass.rememberInteractiveHighlightState
 import com.aria.music.ui.liquidglass.rememberLayerBackdrop
 import com.glassdesign.components.GlassCollapsibleSearchBar
 import com.glassdesign.components.GlassDivider
 import com.glassdesign.components.rememberGlassCollapsibleCapsuleState
+import com.glassdesign.glass.LocalCrystalBackdrop
 import com.glassdesign.glass.glassShape
 import com.glassdesign.theme.GlassTheme
 import com.glassdesign.tokens.GlassGeneratedTokens
@@ -166,7 +168,9 @@ private val BACKGROUND_EFFECTS = listOf("fluid" to "流体", "aurora" to "极光
 fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
     val context = LocalContext.current
     val settings = state.settings
-    val bottomPad = LocalLiquidContentPadding.current.calculateBottomPadding()
+    val contentInsets = LocalLiquidContentPadding.current
+    val startPad = contentInsets.calculateLeftPadding(LayoutDirection.Ltr)
+    val bottomPad = contentInsets.calculateBottomPadding()
     val wideScreen = LocalConfiguration.current.screenWidthDp >= 1000
     var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.AUDIO.ordinal) }
     var settingsQuery by rememberSaveable { mutableStateOf("") }
@@ -335,12 +339,11 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .nestedScroll(searchCapsuleState.nestedScrollConnection)
-                    .layerBackdropSource(settingsBackdrop)
+            LiquidGlassPageStage(
+                backdrop = settingsBackdrop,
+                modifier = Modifier.nestedScroll(searchCapsuleState.nestedScrollConnection)
             ) {
+                Box(modifier = Modifier.fillMaxSize().padding(start = startPad)) {
                 if (queryLower.isNotEmpty()) {
                     val searchRowShape = glassShape(GlassGeneratedTokens.Radii.md)
                     LazyColumn(
@@ -435,6 +438,7 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                     }
                 }
             }
+            }
         }
 
         // Streamlined top veil header (title + category pills on compact; search floats as collapsible glass orb)
@@ -446,6 +450,7 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                 .onGloballyPositioned { topChromeHeightPx = it.size.height },
             bottomContent = if (settings != null && settingsQuery.trim().isEmpty() && !wideScreen) {
                 {
+                    val topVeilBackdrop = LocalCrystalBackdrop.current
                     val selected = SettingsCategory.entries.getOrElse(selectedCategory) { SettingsCategory.AUDIO }
                     LazyRow(
                         state = tabRowState,
@@ -461,7 +466,7 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                                 },
                                 leadingIcon = category.icon,
                                 label = category.label,
-                                backdrop = settingsBackdrop
+                                backdrop = topVeilBackdrop
                             )
                         }
                     }
@@ -482,7 +487,7 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(horizontal = 16.dp)
-                    .padding(bottom = bottomPad + 12.dp)
+                    .padding(bottom = bottomPad + 10.dp)
             )
         }
     }

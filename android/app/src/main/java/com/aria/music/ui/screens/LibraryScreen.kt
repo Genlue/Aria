@@ -54,8 +54,10 @@ import com.aria.music.ui.liquidglass.BottomBarSquircleShape
 import com.aria.music.ui.liquidglass.LiquidGlassBottomSheet
 import com.aria.music.ui.liquidglass.LiquidGlassButton
 import com.aria.music.ui.liquidglass.LiquidGlassDivider
+import androidx.compose.ui.unit.LayoutDirection
 import com.aria.music.ui.liquidglass.LiquidGlassFloatingTopBar
 import com.aria.music.ui.liquidglass.LiquidGlassIconButton
+import com.aria.music.ui.liquidglass.LiquidGlassPageStage
 import com.aria.music.ui.liquidglass.LiquidGlassProgressBar
 import com.aria.music.ui.liquidglass.LiquidGlassSearchBar
 import com.aria.music.ui.liquidglass.LiquidGlassSection
@@ -68,7 +70,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import com.aria.music.ui.liquidglass.layerBackdropSource
 import com.aria.music.ui.liquidglass.rememberInteractiveHighlightState
 import com.aria.music.ui.liquidglass.rememberLayerBackdrop
 import com.glassdesign.components.GlassCard
@@ -133,7 +134,9 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
     var playlistQuery by remember { mutableStateOf("") }
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
-    val bottomPad = LocalLiquidContentPadding.current.calculateBottomPadding()
+    val contentInsets = LocalLiquidContentPadding.current
+    val startPad = contentInsets.calculateLeftPadding(LayoutDirection.Ltr)
+    val bottomPad = contentInsets.calculateBottomPadding()
     val density = LocalDensity.current
 
     // Keep opened playlist synced with latest state
@@ -153,12 +156,11 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
             104.dp
         }
         Box(modifier = Modifier.fillMaxSize()) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .layerBackdropSource(detailBackdrop),
-                contentPadding = PaddingValues(top = detailTopPad, bottom = bottomPad + 16.dp)
-            ) {
+            LiquidGlassPageStage(backdrop = detailBackdrop) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = startPad, top = detailTopPad, bottom = bottomPad + 16.dp)
+                ) {
                 item(key = "playlist_hero") {
                     GlassCard(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -269,6 +271,7 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
                         )
                     }
                 }
+                }
             }
 
             CompositionLocalProvider(LocalLiquidBackdrop provides detailBackdrop) {
@@ -363,12 +366,11 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
     val playlistCardShape = glassShape(GlassGeneratedTokens.Radii.lg)
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(searchCapsuleState.nestedScrollConnection)
-                .layerBackdropSource(libraryBackdrop)
+        LiquidGlassPageStage(
+            backdrop = libraryBackdrop,
+            modifier = Modifier.nestedScroll(searchCapsuleState.nestedScrollConnection)
         ) {
+            Box(modifier = Modifier.fillMaxSize().padding(start = startPad)) {
             when (selectedSubTab) {
                 0 -> {
                     if (filteredFavorites.isEmpty()) {
@@ -829,6 +831,7 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
                     }
                 }
             }
+            }
         }
 
         LiquidGlassFloatingTopBar(
@@ -864,7 +867,6 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
                     items = subTabItems,
                     selected = selectedSubTab,
                     onSelect = { vm.setLibrarySubTab(it) },
-                    backdrop = libraryBackdrop,
                     height = 36.dp,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
@@ -881,7 +883,7 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(horizontal = 16.dp)
-                .padding(bottom = bottomPad + 12.dp)
+                .padding(bottom = bottomPad + 10.dp)
         )
     }
 
