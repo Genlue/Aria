@@ -228,76 +228,92 @@ fun LiquidGlassFloatingTopBar(
     onBack: (() -> Unit)? = null,
     backdrop: LayerBackdrop? = LocalLiquidBackdrop.current,
     trailing: @Composable RowScope.() -> Unit = {},
+    bottomContent: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val colors = GlassTheme.colors
-    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val veilHeight = statusTop + GlassGeneratedTokens.Metrics.toolbarHeight + 10.dp
+    val resolvedBackdrop = backdrop ?: LocalCrystalBackdrop.current
 
-    CompositionLocalProvider(LocalCrystalBackdrop provides (backdrop ?: LocalCrystalBackdrop.current)) {
+    CompositionLocalProvider(
+        LocalLiquidBackdrop provides resolvedBackdrop,
+        LocalCrystalBackdrop provides resolvedBackdrop,
+    ) {
         Box(modifier = modifier.fillMaxWidth()) {
             GlassTopVeil(
-                modifier = Modifier.align(Alignment.TopCenter),
-                height = veilHeight,
+                modifier = Modifier.matchParentSize(),
+                height = Dp.Unspecified,
             )
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .height(GlassGeneratedTokens.Metrics.toolbarHeight + 8.dp)
-                    .padding(horizontal = GlassGeneratedTokens.Spacing.s6),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s4),
+                    .padding(bottom = if (bottomContent != null) 8.dp else 4.dp),
             ) {
-                if (onBack != null) {
-                    GlassFloatingCapsule(circle = true) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(CircleShape)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    role = Role.Button,
-                                    onClick = onBack,
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ArrowBackIosNew,
-                                contentDescription = "返回",
-                                tint = colors.textGlass1,
-                                modifier = Modifier.size(16.dp),
-                            )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .padding(horizontal = GlassGeneratedTokens.Spacing.s6),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s4),
+                ) {
+                    if (onBack != null) {
+                        GlassFloatingCapsule(circle = true) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        role = Role.Button,
+                                        onClick = onBack,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ArrowBackIosNew,
+                                    contentDescription = "返回",
+                                    tint = colors.textGlass1,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
                         }
                     }
-                }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Text(
-                        text = title,
-                        color = colors.textGlass1,
-                        fontSize = GlassGeneratedTokens.Typography.fs17,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (!subtitle.isNullOrBlank()) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
                         Text(
-                            text = subtitle,
-                            color = colors.textGlass3,
-                            fontSize = GlassGeneratedTokens.Typography.fs11,
+                            text = title,
+                            color = colors.textGlass1,
+                            fontSize = GlassGeneratedTokens.Typography.fs17,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (!subtitle.isNullOrBlank()) {
+                            Text(
+                                text = subtitle,
+                                color = colors.textGlass3,
+                                fontSize = GlassGeneratedTokens.Typography.fs11,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s3),
+                        content = trailing,
+                    )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s3),
-                    content = trailing,
-                )
+                if (bottomContent != null) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        content = bottomContent,
+                    )
+                }
             }
         }
     }
@@ -465,12 +481,42 @@ fun LiquidGlassChip(
     modifier: Modifier = Modifier,
     leadingIcon: ImageVector? = null,
     selectedTint: Color = MaterialTheme.colorScheme.primary,
+    backdrop: LiquidBackdrop? = null,
 ) {
     val colors = GlassTheme.colors
     val shape = remember { BottomBarSquircleShape(CornerSize(50), smoothing = 0.6f) }
     val pressState = rememberInteractiveHighlightState()
-    val bg = if (selected) selectedTint.copy(alpha = if (colors.isDark) 0.24f else 0.14f) else colors.surfaceControl
     val fg = if (selected) selectedTint else colors.textPrimary
+    val surfaceModifier = if (backdrop != null) {
+        val glassTint = if (selected) {
+            selectedTint.copy(alpha = if (colors.isDark) 0.28f else 0.18f)
+        } else {
+            colors.glassRgb.copy(alpha = if (colors.isDark) 0.18f else 0.26f)
+        }
+        Modifier.liquidGlass(
+            backdrop = backdrop,
+            shape = shape,
+            blurRadius = 3.dp,
+            refractionHeight = 14.dp,
+            refractionAmount = 14.dp,
+            tint = glassTint,
+            vibrancySaturation = 1.75f,
+            highlightAlpha = if (selected) 1.18f else 1.0f,
+            drawShadow = true,
+            depthEffect = 0.30f,
+            chromaticAberration = 0.28f,
+            innerGlowAlpha = 1f,
+        )
+    } else {
+        val bg = if (selected) selectedTint.copy(alpha = if (colors.isDark) 0.24f else 0.14f) else colors.surfaceControl
+        Modifier
+            .clip(shape)
+            .liquidGlassSurface(
+                shape = shape,
+                tint = bg,
+                highlightAlpha = if (selected) 1.22f else 0.90f,
+            )
+    }
 
     Row(
         modifier = modifier
@@ -480,12 +526,7 @@ fun LiquidGlassChip(
                 shape = shape,
                 highlightColor = if (selected) selectedTint else Color.Unspecified,
             )
-            .clip(shape)
-            .liquidGlassSurface(
-                shape = shape,
-                tint = bg,
-                highlightAlpha = if (selected) 1.22f else 0.90f,
-            )
+            .then(surfaceModifier)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -563,18 +604,41 @@ fun LiquidGlassSearchBar(
     placeholder: String,
     modifier: Modifier = Modifier,
     onSearch: () -> Unit = {},
+    backdrop: LiquidBackdrop? = LocalLiquidBackdrop.current ?: LocalCrystalBackdrop.current,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val colors = GlassTheme.colors
     val shape = glassCapsuleShape()
+    val barSurfaceModifier = if (backdrop != null) {
+        Modifier.liquidGlass(
+            backdrop = backdrop,
+            shape = shape,
+            blurRadius = 4.dp,
+            refractionHeight = 16.dp,
+            refractionAmount = 16.dp,
+            tint = colors.glassRgb.copy(alpha = if (colors.isDark) 0.16f else 0.26f),
+            vibrancySaturation = 1.75f,
+            highlightAlpha = if (colors.isDark) 1.0f else 1.06f,
+            drawShadow = true,
+            depthEffect = 0.30f,
+            chromaticAberration = 0.28f,
+            innerGlowAlpha = 1f,
+        )
+    } else {
+        Modifier
+            .clip(shape)
+            .liquidGlassSurface(
+                shape = shape,
+                tint = colors.surfaceWell,
+                highlightAlpha = 0.90f,
+            )
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 46.dp)
-            .clip(shape)
-            .background(colors.surfaceWell, shape)
-            .border(0.8.dp, colors.line, shape)
-            .padding(horizontal = GlassGeneratedTokens.Spacing.s6, vertical = GlassGeneratedTokens.Spacing.s3),
+            .defaultMinSize(minHeight = 42.dp)
+            .then(barSurfaceModifier)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s3),
     ) {

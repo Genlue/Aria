@@ -81,72 +81,73 @@ fun SearchScreen(state: AriaUiState, vm: AriaViewModel) {
     val emptyCardShape = remember { BottomBarSquircleShape(CornerSize(24.dp), smoothing = 0.6f) }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        when {
-            state.isSearching -> Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = topClearance, bottom = bottomPad, start = 32.dp, end = 32.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    LiquidGlassProgressBar(modifier = Modifier.widthIn(max = 220.dp))
-                    Text(
-                        text = "正在检索曲库...",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            state.searchResults.isEmpty() -> Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = topClearance, bottom = bottomPad, start = 24.dp, end = 24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .layerBackdropSource(backdrop)
+        ) {
+            when {
+                state.isSearching -> Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .shadow(
-                            elevation = 10.dp,
-                            shape = emptyCardShape,
-                            clip = false,
-                            ambientColor = Color.Black.copy(alpha = if (isDark) 0.24f else 0.10f),
-                            spotColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.14f)
-                        )
-                        .clip(emptyCardShape)
-                        .liquidGlassSurface(shape = emptyCardShape)
-                        .padding(horizontal = 24.dp, vertical = 26.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .fillMaxSize()
+                        .padding(top = topClearance, bottom = bottomPad, start = 32.dp, end = 32.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    LiquidGlassBadgeIcon(
-                        icon = Icons.Rounded.Search,
-                        tint = MaterialTheme.colorScheme.primary,
-                        size = 44.dp
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "输入关键词后点击搜索",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "支持跨平台搜索歌曲、歌手与专辑",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        LiquidGlassProgressBar(modifier = Modifier.widthIn(max = 220.dp))
+                        Text(
+                            text = "正在检索曲库...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
-            }
 
-            else -> Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .layerBackdropSource(backdrop)
-            ) {
+                state.searchResults.isEmpty() -> Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = topClearance, bottom = bottomPad, start = 24.dp, end = 24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .shadow(
+                                elevation = 10.dp,
+                                shape = emptyCardShape,
+                                clip = false,
+                                ambientColor = Color.Black.copy(alpha = if (isDark) 0.24f else 0.10f),
+                                spotColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.14f)
+                            )
+                            .clip(emptyCardShape)
+                            .liquidGlassSurface(shape = emptyCardShape)
+                            .padding(horizontal = 24.dp, vertical = 26.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LiquidGlassBadgeIcon(
+                            icon = Icons.Rounded.Search,
+                            tint = MaterialTheme.colorScheme.primary,
+                            size = 44.dp
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "输入关键词后点击搜索",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "支持跨平台搜索歌曲、歌手与专辑",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                else -> Box(modifier = Modifier.fillMaxSize()) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(top = topClearance + 4.dp, bottom = bottomPad + 16.dp)
@@ -175,69 +176,56 @@ fun SearchScreen(state: AriaUiState, vm: AriaViewModel) {
                 }
             }
             }
+            }
         }
 
-        Column(
+        LiquidGlassFloatingTopBar(
+            title = "搜索",
+            backdrop = backdrop,
             modifier = Modifier
-                .fillMaxWidth()
                 .align(Alignment.TopCenter)
-                .onGloballyPositioned { topChromeHeightPx = it.size.height }
-        ) {
-            LiquidGlassFloatingTopBar(
-                title = "搜索",
-                backdrop = backdrop
-            )
-
-            LiquidGlassSearchBar(
-                query = state.searchQuery,
-                onQueryChange = { vm.updateSearchQuery(it) },
-                placeholder = "搜索歌曲、歌手或专辑",
-                onSearch = {
-                    keyboard?.hide()
-                    vm.search()
-                },
-                trailing = {
-                    if (state.searchQuery.isNotBlank()) {
-                        LiquidGlassButton(
-                            onClick = {
-                                keyboard?.hide()
-                                vm.search()
-                            },
-                            accent = true,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            modifier = Modifier.height(34.dp)
-                        ) {
-                            Text("检索")
+                .onGloballyPositioned { topChromeHeightPx = it.size.height },
+            bottomContent = {
+                LiquidGlassSearchBar(
+                    query = state.searchQuery,
+                    onQueryChange = { vm.updateSearchQuery(it) },
+                    placeholder = "搜索歌曲、歌手或专辑",
+                    backdrop = backdrop,
+                    onSearch = {
+                        keyboard?.hide()
+                        vm.search()
+                    },
+                    trailing = {
+                        if (state.searchQuery.isNotBlank()) {
+                            LiquidGlassButton(
+                                onClick = {
+                                    keyboard?.hide()
+                                    vm.search()
+                                },
+                                accent = true,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Text("检索")
+                            }
                         }
+                    },
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(SEARCH_SOURCES, key = { it.first }) { (code, label) ->
+                        LiquidGlassChip(
+                            selected = state.searchSource == code,
+                            onClick = { vm.updateSearchSource(code) },
+                            label = label,
+                            backdrop = backdrop
+                        )
                     }
-                },
-                modifier = Modifier
-                    .padding(horizontal = 16.dp)
-                    .shadow(
-                        elevation = 8.dp,
-                        shape = CircleShape,
-                        clip = false,
-                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.24f else 0.10f),
-                        spotColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.14f)
-                    )
-            )
-
-            Spacer(Modifier.height(10.dp))
-
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(SEARCH_SOURCES, key = { it.first }) { (code, label) ->
-                    LiquidGlassChip(
-                        selected = state.searchSource == code,
-                        onClick = { vm.updateSearchSource(code) },
-                        label = label
-                    )
                 }
             }
-
-            Spacer(Modifier.height(6.dp))
-        }
+        )
     }
 }

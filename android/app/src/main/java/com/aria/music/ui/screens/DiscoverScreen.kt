@@ -178,22 +178,11 @@ fun DiscoverScreen(state: AriaUiState, vm: AriaViewModel) {
                 .layerBackdropSource(backdrop),
             contentPadding = PaddingValues(top = mainTopClearance + 4.dp, bottom = bottomPad + 16.dp)
         ) {
-            item(key = "discover_platforms", contentType = "platforms") {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    LiquidGlassSegmentedControl(
-                        items = DISCOVER_PLATFORMS,
-                        selected = state.discoverSource,
-                        onSelect = { vm.loadDiscoverData(it) },
-                        backdrop = null,
-                        height = 40.dp,
-                        modifier = Modifier.padding(horizontal = 16.dp)
+            if (state.isLoadingDiscover) {
+                item(key = "discover_loading", contentType = "loading") {
+                    LiquidGlassProgressBar(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                     )
-                    if (state.isLoadingDiscover) {
-                        Spacer(Modifier.height(10.dp))
-                        LiquidGlassProgressBar(
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-                    }
                 }
             }
 
@@ -431,7 +420,17 @@ fun DiscoverScreen(state: AriaUiState, vm: AriaViewModel) {
             backdrop = backdrop,
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .onGloballyPositioned { mainTopBarHeightPx = it.size.height }
+                .onGloballyPositioned { mainTopBarHeightPx = it.size.height },
+            bottomContent = {
+                LiquidGlassSegmentedControl(
+                    items = DISCOVER_PLATFORMS,
+                    selected = state.discoverSource,
+                    onSelect = { vm.loadDiscoverData(it) },
+                    backdrop = backdrop,
+                    height = 38.dp,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
         )
     }
 }

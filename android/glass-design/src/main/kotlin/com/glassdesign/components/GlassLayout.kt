@@ -56,9 +56,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -75,6 +77,7 @@ import androidx.compose.ui.unit.sp
 import com.glassdesign.glass.BottomBarSquircleShape
 import com.glassdesign.glass.CrystalBlurEffectCache
 import com.glassdesign.glass.GlassBackdropStage
+import com.glassdesign.glass.NativeBackdropBlur
 import com.glassdesign.glass.LocalCrystalBackdrop
 import com.glassdesign.glass.SurfaceKind
 import com.glassdesign.glass.glassCapsuleShape
@@ -299,27 +302,33 @@ private fun RowLabelBlock(
 }
 
 /**
- * Uniform frosted top bar (`GlassTopVeil` / CSS `.c-topveil`): single-layer uniform blur with a
- * neutral tint slightly grayer than background in light mode (`#F8F9FB`) and slightly lighter than
- * background in dark mode (`#222226`), finished with a crisp 0.5dp bottom hairline.
+ * True frosted top veil (`GlassTopVeil` / CSS `.c-topveil`): real RenderEffect Gaussian blur
+ * (22dp radius with proper offscreen sampling padding so both text and images blur smoothly
+ * without edge clipping) overlaid with a soft vertical atmospheric tint that fades cleanly
+ * into the scrolling canvas.
  */
 @Composable
 fun GlassTopVeil(
     modifier: Modifier = Modifier,
     height: Dp = GlassTheme.optics.topVeilHeight,
 ) {
-    if (height <= 0.dp) return
+    if (height != Dp.Unspecified && height <= 0.dp) return
     val colors = GlassTheme.colors
     val tier = GlassTheme.resolvedTier
     val crystalBackdrop = LocalCrystalBackdrop.current
-    val base = if (colors.isDark) Color(0xFF222226) else Color(0xFFF8F9FB)
+    val base = if (colors.isDark) Color(0xFF18181C) else Color(0xFFF6F7FA)
     val canBlur = crystalBackdrop != null &&
         tier != ResolvedGlassTier.SolidFallback &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val tintAlpha = if (canBlur) {
-        if (colors.isDark) 0.72f else 0.74f
+    val topAlpha = if (canBlur) {
+        if (colors.isDark) 0.72f else 0.78f
     } else {
-        0.94f
+        0.95f
+    }
+    val midAlpha = if (canBlur) {
+        if (colors.isDark) 0.46f else 0.54f
+    } else {
+        0.86f
     }
     val veilLayer = if (canBlur) rememberGraphicsLayer() else null
     val blurCache = remember(canBlur) {
@@ -333,13 +342,12 @@ fun GlassTopVeil(
         androidx.compose.runtime.mutableStateOf<LayoutCoordinates?>(null)
     }
     val density = LocalDensity.current
-    val blurPx = with(density) { 10.dp.toPx() }
-    val hairlineColor = colors.lineSoft
+    val blurPx = with(density) { 22.dp.toPx() }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(height)
+            .then(if (height != Dp.Unspecified) Modifier.height(height) else Modifier)
             .onGloballyPositioned { coords ->
                 if (coords.isAttached) selfCoords = coords
             }
@@ -348,18 +356,23 @@ fun GlassTopVeil(
                 if (canBlur && veilLayer != null && blurCache != null) {
                     val dstCoords = selfCoords
                     if (dstCoords != null && dstCoords.isAttached) {
-                        val intSize = IntSize(
-                            width = size.width.roundToInt().coerceAtLeast(1),
-                            height = size.height.roundToInt().coerceAtLeast(1),
+                        val samplePadPx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            NativeBackdropBlur.padding(blurPx, 0f)
+                        } else {
+                            0f
+                        }
+                        val paddedSize = IntSize(
+                            width = (size.width + samplePadPx * 2f).roundToInt().coerceAtLeast(1),
+                            height = (size.height + samplePadPx * 2f).roundToInt().coerceAtLeast(1),
                         )
                         val drawDensity = this
                         val backdropRef = crystalBackdrop
-                        veilLayer.record(intSize) {
+                        veilLayer.record(paddedSize) {
                             val prev = drawContext.density
                             drawContext.density = drawDensity
                             try {
                                 with(backdropRef) {
-                                    drawSourceAt(dstCoords, 0f)
+                                    drawSourceAt(dstCoords, samplePadPx)
                                 }
                             } finally {
                                 drawContext.density = prev
@@ -368,21 +381,24 @@ fun GlassTopVeil(
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                             veilLayer.renderEffect = blurCache.obtain(
                                 blurPx = blurPx,
-                                saturation = 1.45f,
+                                saturation = 1.35f,
                             )
                         }
                         clipRect {
-                            drawLayer(veilLayer)
+                            translate(-samplePadPx, -samplePadPx) {
+                                drawLayer(veilLayer)
+                            }
                         }
                     }
                 }
-                drawRect(color = base.copy(alpha = tintAlpha))
-                val lineH = 0.5.dp.toPx()
-                drawLine(
-                    color = hairlineColor,
-                    start = Offset(0f, size.height - lineH * 0.5f),
-                    end = Offset(size.width, size.height - lineH * 0.5f),
-                    strokeWidth = lineH,
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to base.copy(alpha = topAlpha),
+                        0.72f to base.copy(alpha = midAlpha),
+                        1.0f to base.copy(alpha = 0.0f),
+                        startY = 0f,
+                        endY = size.height,
+                    ),
                 )
             },
     )

@@ -417,47 +417,48 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
             }
         }
 
-        // Floating iOS 27 top glass header + search bar + category chips
-        Column(
+        // Unified top glass header containing title + glass search bar + glass category pills
+        LiquidGlassFloatingTopBar(
+            title = "设置",
+            backdrop = settingsBackdrop,
             modifier = Modifier
-                .fillMaxWidth()
                 .align(Alignment.TopCenter)
-                .onGloballyPositioned { topChromeHeightPx = it.size.height }
-        ) {
-            LiquidGlassFloatingTopBar(
-                title = "设置",
-                subtitle = "音频、存储、外观、备份与关于",
-                backdrop = settingsBackdrop
-            )
-            if (settings != null) {
-                LiquidGlassSearchBar(
-                    query = settingsQuery,
-                    onQueryChange = { settingsQuery = it },
-                    placeholder = "搜索设置项",
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
-                )
-                if (settingsQuery.trim().isEmpty() && !wideScreen) {
-                    val selected = SettingsCategory.entries.getOrElse(selectedCategory) { SettingsCategory.AUDIO }
-                    LazyRow(
-                        state = tabRowState,
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        itemsIndexed(SettingsCategory.entries) { idx, category ->
-                            LiquidGlassChip(
-                                selected = category == selected,
-                                onClick = {
-                                    selectedCategory = idx
-                                    scope.launch { pagerState.animateScrollToPage(idx) }
-                                },
-                                leadingIcon = category.icon,
-                                label = category.label
-                            )
+                .onGloballyPositioned { topChromeHeightPx = it.size.height },
+            bottomContent = if (settings != null) {
+                {
+                    LiquidGlassSearchBar(
+                        query = settingsQuery,
+                        onQueryChange = { settingsQuery = it },
+                        placeholder = "搜索设置项",
+                        backdrop = settingsBackdrop,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    if (settingsQuery.trim().isEmpty() && !wideScreen) {
+                        val selected = SettingsCategory.entries.getOrElse(selectedCategory) { SettingsCategory.AUDIO }
+                        LazyRow(
+                            state = tabRowState,
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            itemsIndexed(SettingsCategory.entries) { idx, category ->
+                                LiquidGlassChip(
+                                    selected = category == selected,
+                                    onClick = {
+                                        selectedCategory = idx
+                                        scope.launch { pagerState.animateScrollToPage(idx) }
+                                    },
+                                    leadingIcon = category.icon,
+                                    label = category.label,
+                                    backdrop = settingsBackdrop
+                                )
+                            }
                         }
                     }
                 }
+            } else {
+                null
             }
-        }
+        )
     }
 }
 

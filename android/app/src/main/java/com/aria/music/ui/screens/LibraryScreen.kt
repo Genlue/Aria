@@ -215,6 +215,7 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
                         query = playlistQuery,
                         onQueryChange = { playlistQuery = it },
                         placeholder = "搜索歌单内歌曲、歌手或专辑",
+                        backdrop = null,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                     )
                 }
@@ -818,49 +819,42 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
             }
         }
 
-        CompositionLocalProvider(LocalLiquidBackdrop provides libraryBackdrop) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .onSizeChanged { headerHeightPx = it.height }
-            ) {
-                LiquidGlassFloatingTopBar(
-                    title = "音乐库",
-                    backdrop = libraryBackdrop,
-                    trailing = {
-                        if (selectedSubTab == 1) {
-                            LiquidGlassButton(
-                                onClick = { showNewPlaylistDialog = true },
-                                accent = true,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("新建歌单")
-                            }
-                        } else if (selectedSubTab == 3) {
-                            LiquidGlassButton(
-                                onClick = { vm.scanLocalAudio() },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
-                            ) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("扫描本地")
-                            }
-                        }
+        LiquidGlassFloatingTopBar(
+            title = "音乐库",
+            backdrop = libraryBackdrop,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .onSizeChanged { headerHeightPx = it.height },
+            trailing = {
+                if (selectedSubTab == 1) {
+                    LiquidGlassButton(
+                        onClick = { showNewPlaylistDialog = true },
+                        accent = true,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("新建歌单")
                     }
-                )
-
+                } else if (selectedSubTab == 3) {
+                    LiquidGlassButton(
+                        onClick = { vm.scanLocalAudio() },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("扫描本地")
+                    }
+                }
+            },
+            bottomContent = {
                 LiquidGlassSearchBar(
                     query = libraryQuery,
                     onQueryChange = { libraryQuery = it },
                     placeholder = "在音乐库中搜索歌名、歌手、专辑或歌单",
+                    backdrop = libraryBackdrop,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
-
-                Spacer(Modifier.height(8.dp))
-
                 LiquidGlassSegmentedControl(
                     items = subTabItems,
                     selected = selectedSubTab,
@@ -869,10 +863,8 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
                     height = 38.dp,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
-
-                Spacer(Modifier.height(4.dp))
             }
-        }
+        )
     }
 
     if (showNewPlaylistDialog) {
