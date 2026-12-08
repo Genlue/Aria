@@ -32,7 +32,7 @@ val hasReleaseSigning = releaseStoreFile != null
 
 android {
     namespace = "com.aria.music"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.aria.music"
@@ -97,6 +97,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":glass-design"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

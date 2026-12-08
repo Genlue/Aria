@@ -4,7 +4,7 @@ version = "1.6.10"
 edition = "2021"
 
 [dependencies]
-glass-design = { git = "https://github.com/Genlue/GlassDesign", tag = "v0.13.0" }
+glass-design = { git = "https://github.com/Genlue/GlassDesign", tag = "v0.15.4" }
 leptos = { version = "0.8", features = ["csr"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"

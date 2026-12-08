@@ -1,7 +1,10 @@
+import GlassCore
+import GlassDesign
 import SwiftUI
 
 struct MainWindowView: View {
     @Environment(AriaAppState.self) private var state
+    @Environment(\.glassTheme) private var theme
     @State private var editingSidebarPlaylist: UserPlaylist? = nil
     @State private var deletingSidebarPlaylist: UserPlaylist? = nil
 
@@ -24,6 +27,8 @@ struct MainWindowView: View {
                     ZStack(alignment: .bottom) {
                         detailContent
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(theme.colors.surfaceWindow)
+                            .glassScrollEdgeStyle(.soft, for: .top)
                             .safeAreaInset(edge: .bottom, spacing: 0) {
                                 Color.clear
                                     .frame(height: 92)
@@ -31,8 +36,8 @@ struct MainWindowView: View {
                             }
 
                         PlayerBarView()
-                            .padding(.horizontal, 20)
-                            .padding(.bottom, 14)
+                            .padding(.horizontal, GlassSpacing.s8)
+                            .padding(.bottom, GlassSpacing.s6)
                     }
                     .navigationTitle(state.selectedPage.title)
                     .toolbar {
@@ -65,15 +70,11 @@ struct MainWindowView: View {
                 VStack {
                     Spacer()
                     Text(toast)
-                        .font(.callout.weight(.medium))
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 10)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-                        )
-                        .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
+                        .font(GlassTypography.bodyMedium)
+                        .foregroundStyle(theme.colors.textPrimary)
+                        .padding(.horizontal, GlassSpacing.s7)
+                        .padding(.vertical, GlassSpacing.s5)
+                        .glassSurface(.toast, in: Capsule())
                         .padding(.bottom, 108)
                 }
                 .allowsHitTesting(false)
@@ -245,29 +246,12 @@ struct MainWindowView: View {
         Button {
             state.navigateTo(.settings)
         } label: {
-            #if compiler(>=6.2)
-            if #available(macOS 26.0, *) {
-                content.glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            } else {
-                content
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-                    )
-            }
-            #else
             content
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-                )
-            #endif
+                .glassSurface(.capsule, cornerRadius: theme.radii.sm, interactive: true)
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, GlassSpacing.s6)
+        .padding(.vertical, GlassSpacing.s4)
     }
 
     private func sidebarRow(_ page: AppSidebarPage) -> some View {
@@ -589,45 +573,9 @@ struct PlayerBarView: View {
     }
 }
 
-private struct FloatingLiquidGlassModifier<S: InsettableShape>: ViewModifier {
-    let shape: S
-
-    func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            content
-                .glassEffect(.regular.interactive(), in: shape)
-                .shadow(color: .black.opacity(0.20), radius: 18, x: 0, y: 8)
-        } else {
-            legacyGlass(content)
-        }
-        #else
-        legacyGlass(content)
-        #endif
-    }
-
-    private func legacyGlass(_ content: Content) -> some View {
-        content
-            .background(.ultraThinMaterial, in: shape)
-            .overlay(
-                shape
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [.white.opacity(0.32), .white.opacity(0.08)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 1
-                    )
-                    .allowsHitTesting(false)
-            )
-            .shadow(color: .black.opacity(0.22), radius: 18, x: 0, y: 8)
-    }
-}
-
 private extension View {
     func floatingLiquidGlass<S: InsettableShape>(in shape: S) -> some View {
-        modifier(FloatingLiquidGlassModifier(shape: shape))
+        glassSurface(.dock, in: shape, interactive: true)
     }
 }
 

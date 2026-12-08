@@ -1,4 +1,6 @@
 import AppKit
+import GlassCore
+import GlassDesign
 import SwiftUI
 
 @MainActor
@@ -45,7 +47,6 @@ final class AriaMacAppDelegate: NSObject, NSApplicationDelegate {
             let hasModifiers = !event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
             let shouldConsume = MainActor.assumeIsolated {
                 guard let self, let state = self.appState else { return false }
-                // Never intercept typing inside text fields/editors
                 if NSApp.keyWindow?.firstResponder is NSTextView {
                     return false
                 }
@@ -85,22 +86,26 @@ final class AriaMacAppDelegate: NSObject, NSApplicationDelegate {
 struct AriaMacApp: App {
     @NSApplicationDelegateAdaptor(AriaMacAppDelegate.self) private var appDelegate
     @State private var appState = AriaAppState()
+    @State private var glassTheme = GlassTheme(themeMode: .system, locale: .zhCn)
 
     var body: some Scene {
         Window("Aria", id: "main") {
             MainWindowView()
                 .environment(appState)
-                .tint(appState.accentSwiftColor)
-                .accentColor(appState.accentSwiftColor)
-                .preferredColorScheme(colorScheme)
+                .glassThemeRoot(theme: glassTheme)
                 .frame(minWidth: 960, minHeight: 640)
                 .onAppear {
                     NSApp.setActivationPolicy(.regular)
                     appDelegate.appState = appState
+                    syncGlassTheme()
                     applyAppearance()
                 }
                 .onChange(of: appState.settings.themeMode) { _, _ in
+                    syncGlassTheme()
                     applyAppearance()
+                }
+                .onChange(of: appState.settings.accentColor) { _, _ in
+                    syncGlassTheme()
                 }
         }
         .windowToolbarStyle(.unified)
@@ -153,11 +158,10 @@ struct AriaMacApp: App {
         Settings {
             SettingsView()
                 .environment(appState)
-                .tint(appState.accentSwiftColor)
-                .accentColor(appState.accentSwiftColor)
-                .preferredColorScheme(colorScheme)
+                .glassThemeRoot(theme: glassTheme)
                 .frame(minWidth: 620, minHeight: 540)
                 .onAppear {
+                    syncGlassTheme()
                     applyAppearance()
                 }
         }
@@ -174,14 +178,38 @@ struct AriaMacApp: App {
         ) {
             MenuBarExtraView()
                 .environment(appState)
-                .tint(appState.accentSwiftColor)
-                .accentColor(appState.accentSwiftColor)
-                .preferredColorScheme(colorScheme)
+                .glassThemeRoot(theme: glassTheme)
         } label: {
             MenuBarLabelView()
                 .environment(appState)
         }
         .menuBarExtraStyle(.window)
+    }
+
+    private func syncGlassTheme() {
+        switch appState.settings.themeMode.lowercased() {
+        case "light": glassTheme.themeMode = .light
+        case "dark": glassTheme.themeMode = .dark
+        default: glassTheme.themeMode = .system
+        }
+        glassTheme.setAccentHex(Self.accentHex(for: appState.settings.accentColor))
+    }
+
+    private static func accentHex(for key: String) -> String {
+        switch key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "blue": return "#0a84ff"
+        case "pink", "rose": return "#ff2d55"
+        case "red": return "#ff453a"
+        case "orange", "amber": return "#ff9f0a"
+        case "yellow": return "#ffd60a"
+        case "green": return "#30d158"
+        case "teal", "cyan": return "#32ade6"
+        case "purple": return "#bf5af2"
+        case "graphite": return "#8e8e93"
+        case "indigo": return "#5e5ce6"
+        default:
+            return key.hasPrefix("#") ? key : "#5e5ce6"
+        }
     }
 
     private func applyAppearance() {
@@ -197,14 +225,6 @@ struct AriaMacApp: App {
         NSApp.appearance = target
         for window in NSApp.windows {
             window.appearance = target
-        }
-    }
-
-    private var colorScheme: ColorScheme? {
-        switch appState.settings.themeMode.lowercased() {
-        case "light": return .light
-        case "dark": return .dark
-        default: return nil
         }
     }
 }

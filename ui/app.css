@@ -4,8 +4,8 @@
   --aria-playerbar-h: 84px;
 }
 
-/* Liquid Glass backdrop (#wallpaper) and accent-tinted frosted sidebar (.l-app > .l-nav)
-   are provided natively by GlassDesign v0.12.0 tokens.css, 17-materials.css, and effects.css. */
+/* Liquid Glass backdrop (#wallpaper), uniform top veil (.c-topveil with --topveil-rgb/--topveil-a),
+   and restrained frosted sidebar (.l-app > .l-nav) are provided natively by GlassDesign v0.15.4. */
 
 .l-main {
   background: color-mix(in srgb, var(--surface-content) 92%, transparent);
@@ -156,7 +156,7 @@
   content: "";
   position: absolute;
   inset: 0;
-  background: radial-gradient(80% 100% at 15% 20%, var(--accent-soft), transparent 70%);
+  background: radial-gradient(75% 95% at 15% 20%, color-mix(in srgb, var(--accent) 4%, transparent), transparent 68%);
   pointer-events: none;
 }
 
@@ -2622,7 +2622,7 @@
   margin-inline-start: var(--s-3);
 }
 
-/* ---- 玻璃效果档位与连续圆角双轨制（同步 GlassDesign v0.12.0） ---- */
+/* ---- 玻璃效果档位与连续圆角双轨制（同步 GlassDesign v0.15.4） ---- */
 /* 库内组件（含 .l-nav、StickyBar、ExpandCard）的降级由 GlassDesign effects.css 处理；
    这里补齐 Aria 自有的沉浸舞台材质降级，并同步 superellipse(1.15) 连续圆角。 */
 @supports (corner-shape: superellipse(1.15)) {
@@ -2776,7 +2776,7 @@ html[data-window-controls="windows"] .aria-shell {
 .aria-wincontrols-spacer {
   flex: none;
   width: var(--wincontrols-w, 112px);
-  height: var(--capsule-h, 34px);
+  height: var(--capsule-h, 40px);
   pointer-events: none;
 }
 

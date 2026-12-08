@@ -75,6 +75,7 @@ import com.aria.music.ui.liquidglass.LiquidGlassAmbientBackground
 import com.aria.music.ui.liquidglass.LiquidGlassBottomTabs
 import com.aria.music.ui.liquidglass.LiquidTabItem
 import com.aria.music.ui.liquidglass.LocalLiquidBackdrop
+import com.glassdesign.glass.LocalCrystalBackdrop
 import com.aria.music.ui.liquidglass.LocalLiquidContentPadding
 import com.aria.music.ui.liquidglass.interactiveHighlight
 import com.aria.music.ui.liquidglass.layerBackdropSource
@@ -150,6 +151,7 @@ class MainActivity : ComponentActivity() {
 
                 CompositionLocalProvider(
                     LocalLiquidBackdrop provides rootBackdrop,
+                    LocalCrystalBackdrop provides rootBackdrop,
                     LocalLiquidContentPadding provides PaddingValues(bottom = bottomOverlayClearance)
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -165,7 +167,7 @@ class MainActivity : ComponentActivity() {
                             )
 
                             Box(modifier = Modifier.fillMaxSize().then(if (wideScreen) Modifier.padding(start = shellNavWidth) else Modifier)) {
-                                CompositionLocalProvider(LocalLiquidBackdrop provides null) {
+                                CompositionLocalProvider(LocalLiquidBackdrop provides null, LocalCrystalBackdrop provides null) {
                                     when (state.activeTab) {
                                         MainTab.DISCOVER -> DiscoverScreen(state, vm)
                                         MainTab.SEARCH -> SearchScreen(state, vm)

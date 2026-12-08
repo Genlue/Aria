@@ -1,28 +1,24 @@
 package com.aria.music.ui.theme
 
-import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import com.glassdesign.theme.GlassEffectsTier
+import com.glassdesign.theme.GlassLocale
+import com.glassdesign.theme.GlassTheme
+import com.glassdesign.theme.ThemeMode
 
 val LocalAriaDarkTheme = compositionLocalOf { true }
 
 fun normalizeAccentKey(raw: String): String = when (raw.trim().lowercase()) {
     "blue", "#0a84ff" -> "blue"
-    "pink", "rose", "#ff2d55" -> "pink"
+    "pink", "rose", "#ff2d55", "#ff375f" -> "pink"
     "orange", "amber", "#ff9f0a" -> "orange"
     "green", "#30d158" -> "green"
     "teal", "cyan", "#32ade6" -> "teal"
-    "purple", "#af52de" -> "purple"
+    "purple", "#af52de", "#bf5af2" -> "purple"
     "indigo", "#5e5ce6" -> "indigo"
     else -> "indigo"
 }
@@ -37,76 +33,49 @@ fun accentColorLabel(raw: String): String = when (normalizeAccentKey(raw)) {
     else -> "靛紫"
 }
 
+fun resolveAccentHex(raw: String): String = when (normalizeAccentKey(raw)) {
+    "blue" -> "#0a84ff"
+    "pink" -> "#ff375f"
+    "orange" -> "#ff9f0a"
+    "green" -> "#30d158"
+    "teal" -> "#32ade6"
+    "purple" -> "#bf5af2"
+    else -> "#5e5ce6"
+}
+
 fun resolveAccentColor(raw: String): Color = when (normalizeAccentKey(raw)) {
     "blue" -> Color(0xFF0A84FF)
-    "pink" -> Color(0xFFFF2D55)
+    "pink" -> Color(0xFFFF375F)
     "orange" -> Color(0xFFFF9F0A)
     "green" -> Color(0xFF30D158)
     "teal" -> Color(0xFF32ADE6)
-    "purple" -> Color(0xFFAF52DE)
-    else -> Color(0xFF5E5CE6) // Indigo
+    "purple" -> Color(0xFFBF5AF2)
+    else -> Color(0xFF5E5CE6)
 }
 
 @Composable
 fun AriaTheme(
     themeMode: String = "dark",
     accentColorKey: String = "indigo",
-    content: @Composable () -> Unit
+    effectsTier: GlassEffectsTier = GlassEffectsTier.Auto,
+    content: @Composable () -> Unit,
 ) {
-    val darkTheme = when (themeMode.lowercase()) {
-        "light" -> false
-        "dark" -> true
-        else -> isSystemInDarkTheme()
+    val resolvedMode = when (themeMode.trim().lowercase()) {
+        "light" -> ThemeMode.Light
+        "dark" -> ThemeMode.Dark
+        else -> ThemeMode.System
     }
-    val accent = resolveAccentColor(accentColorKey)
-    val context = LocalContext.current
+    val accentHex = resolveAccentHex(accentColorKey)
 
-    val colorScheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && themeMode.lowercase() == "system") {
-        val dyn = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        dyn.copy(
-            primary = accent,
-            primaryContainer = accent.copy(alpha = if (darkTheme) 0.24f else 0.14f)
-        )
-    } else if (darkTheme) {
-        darkColorScheme(
-            primary = accent,
-            onPrimary = Color.White,
-            primaryContainer = accent.copy(alpha = 0.24f),
-            onPrimaryContainer = Color.White,
-            secondary = Color(0xFFA8AEC6),
-            background = Color(0xFF070910),
-            surface = Color(0xFF0E121B),
-            surfaceVariant = Color(0xFF181D2B),
-            onBackground = Color(0xFFF6F8FD),
-            onSurface = Color(0xFFF6F8FD),
-            onSurfaceVariant = Color(0xFFA6ACC4),
-            outline = Color.White.copy(alpha = 0.16f),
-            outlineVariant = Color.White.copy(alpha = 0.08f)
-        )
-    } else {
-        lightColorScheme(
-            primary = accent,
-            onPrimary = Color.White,
-            primaryContainer = accent.copy(alpha = 0.15f),
-            onPrimaryContainer = accent,
-            secondary = Color(0xFF5A6178),
-            background = Color(0xFFEFF3FB),
-            surface = Color(0xFFFFFFFF),
-            surfaceVariant = Color(0xFFE5EBF7),
-            onBackground = Color(0xFF0D111D),
-            onSurface = Color(0xFF0D111D),
-            onSurfaceVariant = Color(0xFF586079),
-            outline = Color(0xFF0F172A).copy(alpha = 0.13f),
-            outlineVariant = Color(0xFF0F172A).copy(alpha = 0.06f)
-        )
-    }
-
-    MaterialTheme(
-        colorScheme = colorScheme
+    GlassTheme(
+        themeMode = resolvedMode,
+        accentHex = accentHex,
+        effectsTier = effectsTier,
+        locale = GlassLocale.ZhCn,
     ) {
         CompositionLocalProvider(
-            LocalAriaDarkTheme provides darkTheme,
-            LocalContentColor provides colorScheme.onBackground
+            LocalAriaDarkTheme provides GlassTheme.isDark,
+            LocalContentColor provides GlassTheme.colors.textPrimary,
         ) {
             content()
         }

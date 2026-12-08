@@ -14,3 +14,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = "AriaAndroid"
 include(":app")
+include(":glass-core-ffi")
+include(":glass-design")
