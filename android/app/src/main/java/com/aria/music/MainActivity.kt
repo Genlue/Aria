@@ -193,7 +193,7 @@ class MainActivity : ComponentActivity() {
                                             Text(
                                                 text = "Aria",
                                                 color = GlassTheme.colors.textPrimary,
-                                                fontSize = GlassGeneratedTokens.Typography.fs20,
+                                                fontSize = GlassGeneratedTokens.Typography.fs22,
                                                 fontWeight = FontWeight.Bold,
                                             )
                                         }

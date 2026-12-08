@@ -315,7 +315,7 @@ fun LiquidGlassFloatingTopBar(
                             Text(
                                 text = title,
                                 color = colors.textGlass1,
-                                fontSize = if (onBack != null) GlassGeneratedTokens.Typography.fs17 else GlassGeneratedTokens.Typography.fs20,
+                                fontSize = if (onBack != null) GlassGeneratedTokens.Typography.fs17 else GlassGeneratedTokens.Typography.fs22,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = (-0.3).sp,
                                 maxLines = 1,

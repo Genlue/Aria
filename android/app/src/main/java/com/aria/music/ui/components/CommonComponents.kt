@@ -231,7 +231,7 @@ fun TrackListItem(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = track.name,
-                    fontSize = GlassGeneratedTokens.Typography.fs14,
+                    fontSize = GlassGeneratedTokens.Typography.fs15,
                     fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
                     color = if (isCurrent) colors.accent else colors.textPrimary,
                     maxLines = 1,
@@ -523,7 +523,7 @@ fun MiniPlayerBar(
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
                         text = track.name,
-                        fontSize = GlassGeneratedTokens.Typography.fs14,
+                        fontSize = GlassGeneratedTokens.Typography.fs15,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.textGlass1,
                         maxLines = 1,

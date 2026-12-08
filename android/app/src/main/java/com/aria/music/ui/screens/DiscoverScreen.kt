@@ -549,7 +549,7 @@ private fun DiscoverPlaylistHeroCard(
             ) {
                 Text(
                     text = opened.summary.name,
-                    fontSize = GlassGeneratedTokens.Typography.fs20,
+                    fontSize = GlassGeneratedTokens.Typography.fs22,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center,
                     maxLines = 2,
@@ -572,7 +572,7 @@ private fun DiscoverPlaylistHeroCard(
             ) {
                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("播放全部", fontSize = GlassGeneratedTokens.Typography.fs14, fontWeight = FontWeight.SemiBold)
+                Text("播放全部", fontSize = GlassGeneratedTokens.Typography.fs15, fontWeight = FontWeight.SemiBold)
             }
         }
     }

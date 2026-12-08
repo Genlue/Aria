@@ -385,7 +385,7 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
                                         text = entry.title,
-                                        fontSize = GlassGeneratedTokens.Typography.fs14,
+                                        fontSize = GlassGeneratedTokens.Typography.fs15,
                                         fontWeight = FontWeight.SemiBold,
                                         color = colors.textPrimary
                                     )
