@@ -456,26 +456,52 @@ private fun DrawScope.drawAmbientEffect(
 
 private fun Modifier.detectSwipeDown(
     thresholdPx: Float,
-    onSwipeDown: () -> Unit
-): Modifier = pointerInput(thresholdPx) {
+    onSwipeDown: () -> Unit,
+    onDragStart: (() -> Unit)? = null,
+    onDragDelta: ((Float) -> Unit)? = null,
+    onDragEnd: ((velocityPxPerSec: Float) -> Unit)? = null
+): Modifier = pointerInput(thresholdPx, onDragDelta != null) {
     var totalDragY = 0f
     var triggered = false
+    var dragEngaged = false
+    val velocityTracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
     detectVerticalDragGestures(
         onDragStart = {
             totalDragY = 0f
             triggered = false
+            dragEngaged = false
+            velocityTracker.resetTracking()
         },
         onDragEnd = {
+            if (dragEngaged) {
+                val vy = velocityTracker.calculateVelocity().y
+                onDragEnd?.invoke(vy)
+            }
             totalDragY = 0f
             triggered = false
+            dragEngaged = false
         },
         onDragCancel = {
+            if (dragEngaged) {
+                onDragEnd?.invoke(0f)
+            }
             totalDragY = 0f
             triggered = false
+            dragEngaged = false
         }
-    ) { _, dragAmount ->
+    ) { change, dragAmount ->
         totalDragY += dragAmount
-        if (!triggered && totalDragY >= thresholdPx) {
+        if (onDragDelta != null) {
+            if (!dragEngaged && totalDragY > 6f) {
+                dragEngaged = true
+                onDragStart?.invoke()
+            }
+            if (dragEngaged) {
+                change.consume()
+                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                onDragDelta(dragAmount)
+            }
+        } else if (!triggered && totalDragY >= thresholdPx) {
             triggered = true
             onSwipeDown()
         }
@@ -483,7 +509,15 @@ private fun Modifier.detectSwipeDown(
 }
 
 @Composable
-fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
+fun NowPlayingScreen(
+    state: AriaUiState,
+    vm: AriaViewModel,
+    onDragStart: (() -> Unit)? = null,
+    onDragDelta: ((Float) -> Unit)? = null,
+    onDragEnd: ((velocityPxPerSec: Float) -> Unit)? = null,
+    contentRevealAlpha: () -> Float = { 1f },
+    contentRevealProgress: () -> Float = { 1f }
+) {
     val track = state.currentTrack ?: return
     val pagerState = rememberPagerState(pageCount = { 2 })
     val lyricListState = rememberLazyListState()
@@ -495,6 +529,9 @@ fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
     var blurredCover by remember { mutableStateOf<Bitmap?>(null) }
     var showLyricStyleSheet by remember { mutableStateOf(false) }
     val currentOnCollapse by rememberUpdatedState { vm.setNowPlayingExpanded(false) }
+    val currentOnDragStart by rememberUpdatedState(onDragStart)
+    val currentOnDragDelta by rememberUpdatedState(onDragDelta)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
     val swipeCollapseThresholdPx = with(LocalDensity.current) { 36.dp.toPx() }
     val npBackdrop = rememberLayerBackdrop()
 
@@ -526,6 +563,14 @@ fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
         onBackground = Color(0xFFF6F8FD),
         surface = Color(0xFF0E121B),
         background = Color(0xFF0A0B10)
+    )
+
+    val swipeDownModifier = Modifier.detectSwipeDown(
+        thresholdPx = swipeCollapseThresholdPx,
+        onSwipeDown = { currentOnCollapse() },
+        onDragStart = if (onDragDelta != null) ({ currentOnDragStart?.invoke() }) else null,
+        onDragDelta = if (onDragDelta != null) ({ delta -> currentOnDragDelta?.invoke(delta) }) else null,
+        onDragEnd = if (onDragDelta != null) ({ vy -> currentOnDragEnd?.invoke(vy) }) else null
     )
 
     // Force dark glass polarity & crisp white tokens on the dark ambient stage
@@ -579,6 +624,15 @@ fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .graphicsLayer {
+                            val p = contentRevealProgress()
+                            val pClamped = p.coerceIn(0f, 1.08f)
+                            alpha = contentRevealAlpha()
+                            val scale = 0.94f + 0.06f * pClamped
+                            scaleX = scale
+                            scaleY = scale
+                            translationY = (1f - pClamped) * 28.dp.toPx()
+                        }
                         .statusBarsPadding()
                         .navigationBarsPadding()
                 ) {
@@ -586,7 +640,7 @@ fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .detectSwipeDown(swipeCollapseThresholdPx) { currentOnCollapse() }
+                            .then(swipeDownModifier)
                             .padding(top = 8.dp, bottom = 2.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -607,7 +661,7 @@ fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .detectSwipeDown(swipeCollapseThresholdPx) { currentOnCollapse() }
+                            .then(swipeDownModifier)
                             .padding(horizontal = 16.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -776,7 +830,7 @@ fun NowPlayingScreen(state: AriaUiState, vm: AriaViewModel) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .detectSwipeDown(swipeCollapseThresholdPx) { currentOnCollapse() }
+                                    .then(swipeDownModifier)
                                     .padding(horizontal = 28.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center

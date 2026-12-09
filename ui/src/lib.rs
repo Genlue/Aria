@@ -185,9 +185,16 @@ fn App() -> impl IntoView {
         // 已触发上拉拖拽，吃掉松手后可能冒泡的 click（避免取消回弹后又被 trackbtn 打开）
         suppress_dock_click.set_value(true);
         let vh = dock_vh();
+        let travel = (vh * 0.72).max(320.0);
         let up = (tr.start_y - tr.last_y).max(0.0);
         let threshold = (vh * 0.16).min(110.0);
         let recent = (js_sys::Date::now() - tr.last_t) < 110.0;
+        let vel_p = if recent {
+            (tr.velocity_up * 1000.0 / travel).clamp(-6.0, 6.0)
+        } else {
+            0.0
+        };
+        state.now_playing_drag_vel.set(vel_p);
         let flick = recent && tr.velocity_up > 0.45 && up > 16.0;
 
         if up >= threshold || flick {
@@ -240,8 +247,15 @@ fn App() -> impl IntoView {
         tr.last_y = y;
         dock_drag.set_value(Some(tr));
 
-        let vh = dock_vh();
-        let next_p = (up.max(0.0) / vh).clamp(0.0, 1.0);
+        let travel = (dock_vh() * 0.72).max(320.0);
+        let raw = up / travel;
+        let next_p = if raw > 1.0 {
+            1.0 + ((raw - 1.0) * 0.14).min(0.08)
+        } else if raw < 0.0 {
+            (raw * 0.14).max(-0.08)
+        } else {
+            raw
+        };
         state.now_playing_drag_p.set(Some(next_p));
     };
 

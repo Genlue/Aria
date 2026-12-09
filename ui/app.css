@@ -254,11 +254,39 @@
 
 /* ==========================================================================
    Immersive Now Playing — Apple Music × GlassDesign (Liquid Glass)
-   双状态底部抽屉：仅完全展开（--np-p: 1）与完全收起（--np-p: 0），支持跟手拖拉与过渡动画
+   B 的非线性 + A 的弹跳融合弹簧（RK4 实时驱动）：从底部悬浮播放栏抽拉变形覆盖全屏
    ========================================================================== */
+
+.aria-shell .l-main,
+.aria-shell .l-nav {
+  transform-origin: center center;
+  transform: scale(calc(1 - 0.032 * var(--aria-np-morph, 0)));
+  will-change: transform;
+}
+
+.aria-shell .aria-player-dock {
+  opacity: var(--aria-np-dock-fade, 1);
+  transform-origin: center bottom;
+  transform: scale(
+    calc(1 + var(--aria-np-dock-bounce, 0) * 0.45),
+    calc(1 + var(--aria-np-dock-bounce, 0) * 0.90)
+  );
+  will-change: opacity, transform;
+}
 
 .aria-np-drawer {
   --np-p: 0;
+  --np-p-clamped: 0;
+  --np-inset-top: 82%;
+  --np-inset-right: 12%;
+  --np-inset-bottom: 18px;
+  --np-inset-left: 12%;
+  --np-radius: 26px;
+  --np-shell-alpha: 0;
+  --np-content-alpha: 0;
+  --np-content-y: 24px;
+  --np-content-scale: 0.95;
+  --np-overshoot-scale: 1;
   position: absolute;
   inset: 0;
   z-index: 60;
@@ -278,18 +306,13 @@
 .aria-np-scrim {
   position: absolute;
   inset: 0;
-  background: rgb(6 7 12 / 0.52);
-  opacity: var(--np-p);
+  background: rgb(6 7 12 / 0.50);
+  opacity: var(--np-p-clamped, 0);
   pointer-events: none;
-  transition: opacity 380ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .aria-np-drawer[data-open="1"] .aria-np-scrim {
   pointer-events: auto;
-}
-
-.aria-np-drawer[data-dragging="1"] .aria-np-scrim {
-  transition: none;
 }
 
 .aria-now-playing {
@@ -332,37 +355,39 @@
   overflow: hidden;
   isolation: isolate;
   pointer-events: none;
-  border-radius: 22px 22px 0 0;
-  box-shadow:
-    0 -16px 48px rgb(0 0 0 / 0.48),
-    inset 0 1px 0 rgb(255 255 255 / 0.16);
-  transform: translate3d(0, calc((1 - var(--np-p, 0)) * 100%), 0);
-  will-change: transform;
-  transition:
-    transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-radius 360ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 360ms var(--ease-out);
+  opacity: var(--np-shell-alpha, 0);
+  clip-path: inset(
+    var(--np-inset-top) var(--np-inset-right) var(--np-inset-bottom) var(--np-inset-left)
+    round var(--np-radius)
+  );
+  transform: scale(var(--np-overshoot-scale, 1));
+  transform-origin: center center;
+  will-change: clip-path, transform, opacity;
 }
 
 .aria-np-drawer[data-state="open"] .aria-now-playing {
-  border-radius: 0;
-  box-shadow: none;
   pointer-events: auto;
 }
 
 .aria-np-drawer[data-state="closing"] .aria-now-playing {
   pointer-events: none;
-  transition:
-    transform 340ms cubic-bezier(0.32, 0.72, 0, 1),
-    border-radius 220ms var(--ease-out),
-    box-shadow 220ms var(--ease-out);
 }
 
 .aria-np-drawer[data-dragging="1"] .aria-now-playing {
   pointer-events: auto;
-  transition: none;
   user-select: none;
   -webkit-user-select: none;
+}
+
+.aria-now-playing .aria-np-stage {
+  opacity: var(--np-content-alpha, 1);
+  transform: translate3d(0, var(--np-content-y, 0px), 0) scale(var(--np-content-scale, 1));
+  will-change: transform, opacity;
+}
+
+/* 注意：不给 .aria-np-topbar 设 opacity < 1 以保留子胶囊的 backdrop-filter，仅做轻微位移 */
+.aria-now-playing .aria-np-topbar {
+  transform: translate3d(0, calc(var(--np-content-y, 0px) * 0.55), 0);
 }
 
 /* ---- 多层动态封面流体弥散背景（Flow Mode + 5 种动效 + 强度/速度可调） ---- */

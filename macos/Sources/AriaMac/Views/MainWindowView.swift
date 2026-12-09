@@ -8,6 +8,16 @@ struct MainWindowView: View {
     @State private var editingSidebarPlaylist: UserPlaylist? = nil
     @State private var deletingSidebarPlaylist: UserPlaylist? = nil
 
+    // B 的非线性 + A 的弹跳融合弹簧（.spring(response: 0.355, dampingFraction: 0.85)）
+    @State private var morphProgress: CGFloat = 0
+    @State private var showNowPlayingLayer = false
+    @State private var isDraggingMorph = false
+    @State private var dragBaseProgress: CGFloat = 0
+    @State private var playerBarFrame: CGRect = .zero
+    @State private var collapseCleanupTask: Task<Void, Never>? = nil
+
+    private let morphSpring = Animation.spring(response: 0.355, dampingFraction: 0.85)
+
     private enum SidebarSelection: Hashable {
         case page(AppSidebarPage)
         case playlist(String)
@@ -16,11 +26,8 @@ struct MainWindowView: View {
     var body: some View {
         @Bindable var bindable = state
 
-        ZStack {
-            if state.nowPlayingOpen {
-                NowPlayingView()
-                    .transition(.opacity)
-            } else {
+        GeometryReader { rootGeo in
+            ZStack {
                 NavigationSplitView {
                     sidebar
                 } detail: {
@@ -35,28 +42,46 @@ struct MainWindowView: View {
                                     .allowsHitTesting(false)
                             }
 
-                        PlayerBarView()
-                            .padding(.horizontal, GlassSpacing.s8)
-                            .padding(.bottom, GlassSpacing.s6)
+                        PlayerBarView(
+                            morphProgress: morphProgress,
+                            onDragChanged: { dy in
+                                handleMorphDragChanged(deltaY: dy, startFromOpen: false, rootHeight: rootGeo.size.height)
+                            },
+                            onDragEnded: { dy, predictedDy in
+                                handleMorphDragEnded(deltaY: dy, predictedDeltaY: predictedDy, startFromOpen: false, rootHeight: rootGeo.size.height)
+                            }
+                        )
+                        .background(
+                            GeometryReader { barGeo in
+                                Color.clear.preference(
+                                    key: PlayerBarFramePreferenceKey.self,
+                                    value: barGeo.frame(in: .named("ariaRootSpace"))
+                                )
+                            }
+                        )
+                        .padding(.horizontal, GlassSpacing.s8)
+                        .padding(.bottom, GlassSpacing.s6)
                     }
-                    .navigationTitle(state.selectedPage.title)
+                    .navigationTitle(state.nowPlayingOpen ? "" : state.selectedPage.title)
                     .toolbar {
-                        ToolbarItemGroup(placement: .navigation) {
-                            Button {
-                                state.goBack()
-                            } label: {
-                                Image(systemName: "chevron.left")
-                            }
-                            .disabled(!state.canGoBack)
-                            .help("后退")
+                        if !state.nowPlayingOpen {
+                            ToolbarItemGroup(placement: .navigation) {
+                                Button {
+                                    state.goBack()
+                                } label: {
+                                    Image(systemName: "chevron.left")
+                                }
+                                .disabled(!state.canGoBack)
+                                .help("后退")
 
-                            Button {
-                                state.goForward()
-                            } label: {
-                                Image(systemName: "chevron.right")
+                                Button {
+                                    state.goForward()
+                                } label: {
+                                    Image(systemName: "chevron.right")
+                                }
+                                .disabled(!state.canGoForward)
+                                .help("前进")
                             }
-                            .disabled(!state.canGoForward)
-                            .help("前进")
                         }
                     }
                 }
@@ -64,25 +89,62 @@ struct MainWindowView: View {
                 .onSubmit(of: .search) {
                     state.performSearch()
                 }
-            }
+                .allowsHitTesting(!state.nowPlayingOpen && !isDraggingMorph)
+                .modifier(ImmersiveBackgroundDepthModifier(progress: morphProgress))
 
-            if let toast = state.toastMessage {
-                VStack {
-                    Spacer()
-                    Text(toast)
-                        .font(GlassTypography.bodyMedium)
-                        .foregroundStyle(theme.colors.textPrimary)
-                        .padding(.horizontal, GlassSpacing.s7)
-                        .padding(.vertical, GlassSpacing.s5)
-                        .glassSurface(.toast, in: Capsule())
-                        .padding(.bottom, 108)
+                if showNowPlayingLayer {
+                    NowPlayingView(
+                        onMorphDragChanged: { dy in
+                            handleMorphDragChanged(deltaY: dy, startFromOpen: true, rootHeight: rootGeo.size.height)
+                        },
+                        onMorphDragEnded: { dy, predictedDy in
+                            handleMorphDragEnded(deltaY: dy, predictedDeltaY: predictedDy, startFromOpen: true, rootHeight: rootGeo.size.height)
+                        }
+                    )
+                    .modifier(
+                        ImmersiveMorphOverlayModifier(
+                            progress: morphProgress,
+                            sourceFrame: playerBarFrame,
+                            rootSize: rootGeo.size
+                        )
+                    )
+                    .allowsHitTesting(state.nowPlayingOpen || isDraggingMorph)
+                    .zIndex(10)
                 }
-                .allowsHitTesting(false)
-                .transition(.opacity.combined(with: .move(edge: .bottom)))
-                .zIndex(20)
+
+                if let toast = state.toastMessage {
+                    VStack {
+                        Spacer()
+                        Text(toast)
+                            .font(GlassTypography.bodyMedium)
+                            .foregroundStyle(theme.colors.textPrimary)
+                            .padding(.horizontal, GlassSpacing.s7)
+                            .padding(.vertical, GlassSpacing.s5)
+                            .glassSurface(.toast, in: Capsule())
+                            .padding(.bottom, 108)
+                    }
+                    .allowsHitTesting(false)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .zIndex(20)
+                }
+            }
+            .coordinateSpace(name: "ariaRootSpace")
+            .onPreferenceChange(PlayerBarFramePreferenceKey.self) { frame in
+                if frame.width > 40 && frame.height > 20 {
+                    playerBarFrame = frame
+                }
             }
         }
-        .animation(.spring(response: 0.34, dampingFraction: 0.88), value: state.nowPlayingOpen)
+        .onAppear {
+            if state.nowPlayingOpen {
+                showNowPlayingLayer = true
+                morphProgress = 1
+            }
+        }
+        .onChange(of: state.nowPlayingOpen) { _, open in
+            guard !isDraggingMorph else { return }
+            animateMorph(to: open)
+        }
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: state.toastMessage)
         .sheet(item: $bindable.playlistPickerTrack) { track in
             PlaylistPickerSheet(track: track)
@@ -116,6 +178,63 @@ struct MainWindowView: View {
         } message: {
             Text("确定要永久删除歌单「\(deletingSidebarPlaylist?.name ?? "")」吗？此操作不可撤销。")
         }
+    }
+
+    private func animateMorph(to open: Bool) {
+        collapseCleanupTask?.cancel()
+        collapseCleanupTask = nil
+        if open {
+            showNowPlayingLayer = true
+            withAnimation(morphSpring) {
+                morphProgress = 1
+            }
+        } else {
+            withAnimation(morphSpring) {
+                morphProgress = 0
+            }
+            collapseCleanupTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 520_000_000)
+                if !Task.isCancelled && !state.nowPlayingOpen && !isDraggingMorph {
+                    showNowPlayingLayer = false
+                }
+            }
+        }
+    }
+
+    private func handleMorphDragChanged(deltaY: CGFloat, startFromOpen: Bool, rootHeight: CGFloat) {
+        guard state.currentTrack != nil else { return }
+        if !isDraggingMorph {
+            collapseCleanupTask?.cancel()
+            collapseCleanupTask = nil
+            isDraggingMorph = true
+            showNowPlayingLayer = true
+            dragBaseProgress = startFromOpen ? 1 : 0
+        }
+        let travel = max(360, rootHeight * 0.68)
+        let raw = dragBaseProgress - deltaY / travel
+        let next: CGFloat
+        if raw > 1 {
+            next = 1 + min(0.08, (raw - 1) * 0.14)
+        } else if raw < 0 {
+            next = max(-0.08, raw * 0.14)
+        } else {
+            next = raw
+        }
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            morphProgress = next
+        }
+    }
+
+    private func handleMorphDragEnded(deltaY: CGFloat, predictedDeltaY: CGFloat, startFromOpen: Bool, rootHeight: CGFloat) {
+        guard isDraggingMorph else { return }
+        let travel = max(360, rootHeight * 0.68)
+        let predictedProgress = dragBaseProgress - predictedDeltaY / travel
+        let shouldOpen = predictedProgress > 0.42 || (morphProgress > 0.36 && (predictedDeltaY - deltaY) <= 40)
+        isDraggingMorph = false
+        state.nowPlayingOpen = shouldOpen
+        animateMorph(to: shouldOpen)
     }
 
     private var quickPlaylists: [UserPlaylist] {
@@ -312,6 +431,9 @@ struct MainWindowView: View {
 
 struct PlayerBarView: View {
     @Environment(AriaAppState.self) private var state
+    var morphProgress: CGFloat = 0
+    var onDragChanged: ((CGFloat) -> Void)? = nil
+    var onDragEnded: ((CGFloat, CGFloat) -> Void)? = nil
     @State private var isScrubbing = false
     @State private var scrubMs: Double = 0
     @State private var isHoveringCover = false
@@ -564,6 +686,7 @@ struct PlayerBarView: View {
         .frame(maxWidth: 980)
         .contentShape(barShape)
         .floatingLiquidGlass(in: barShape)
+        .modifier(PlayerBarMorphFadeModifier(progress: morphProgress))
         .offset(y: dragOffsetY)
         .onAppear {
             scrubMs = Double(state.currentMs)
@@ -578,33 +701,147 @@ struct PlayerBarView: View {
 
     private func openNowPlaying() {
         guard state.currentTrack != nil else { return }
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+        withAnimation(.spring(response: 0.355, dampingFraction: 0.85)) {
             state.nowPlayingOpen = true
         }
     }
 
     private var expandDragGesture: some Gesture {
-        DragGesture(minimumDistance: 12)
+        DragGesture(minimumDistance: 10)
             .onChanged { value in
                 guard state.currentTrack != nil else { return }
                 let dy = value.translation.height
-                if dy < 0 && abs(dy) > abs(value.translation.width) {
+                if let onDragChanged {
+                    if dy < 0 && abs(dy) > abs(value.translation.width) * 1.1 {
+                        onDragChanged(dy)
+                    }
+                } else if dy < 0 && abs(dy) > abs(value.translation.width) {
                     dragOffsetY = max(-18, dy * 0.25)
                 }
             }
             .onEnded { value in
                 let dy = value.translation.height
                 let predictedDy = value.predictedEndTranslation.height
-                let shouldOpen = state.currentTrack != nil
-                    && (dy < -24 || predictedDy < -60)
-                    && abs(dy) > abs(value.translation.width)
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                    dragOffsetY = 0
-                }
-                if shouldOpen {
-                    openNowPlaying()
+                if let onDragEnded {
+                    onDragEnded(dy, predictedDy)
+                } else {
+                    let shouldOpen = state.currentTrack != nil
+                        && (dy < -24 || predictedDy < -60)
+                        && abs(dy) > abs(value.translation.width)
+                    withAnimation(.spring(response: 0.355, dampingFraction: 0.85)) {
+                        dragOffsetY = 0
+                    }
+                    if shouldOpen {
+                        openNowPlaying()
+                    }
                 }
             }
+    }
+}
+
+// MARK: - Immersive Spring-Morph Modifiers (B 的非线性 + A 的弹跳)
+
+private struct PlayerBarFramePreferenceKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next.width > 0 && next.height > 0 {
+            value = next
+        }
+    }
+}
+
+private func macMorphSmoothstep(_ edge0: CGFloat, _ edge1: CGFloat, _ x: CGFloat) -> CGFloat {
+    let t = min(1, max(0, (x - edge0) / (edge1 - edge0)))
+    return t * t * (3 - 2 * t)
+}
+
+private struct ImmersiveBackgroundDepthModifier: ViewModifier, Animatable {
+    var progress: CGFloat
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let pClamp = min(1, max(0, progress))
+        content
+            .scaleEffect(1.0 - 0.035 * pClamp)
+            .clipShape(RoundedRectangle(cornerRadius: 16 * pClamp, style: .continuous))
+            .overlay {
+                if pClamp > 0.002 {
+                    Color.black
+                        .opacity(0.42 * pClamp)
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+}
+
+private struct PlayerBarMorphFadeModifier: ViewModifier, Animatable {
+    var progress: CGFloat
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let fade = macMorphSmoothstep(0.0, 0.22, progress)
+        let underBounce = min(0, progress)
+        content
+            .opacity(1.0 - fade)
+            .scaleEffect(x: 1.0 + underBounce * 0.45, y: 1.0 + underBounce * 0.90)
+    }
+}
+
+private struct MorphClipShape: Shape {
+    var progress: CGFloat
+    var sourceRect: CGRect
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let p = min(1, max(0, progress))
+        let fallbackW = min(980, max(320, rect.width - 96))
+        let fallbackH: CGFloat = 68
+        let fallbackRect = CGRect(
+            x: (rect.width - fallbackW) * 0.5,
+            y: max(0, rect.height - fallbackH - 24),
+            width: fallbackW,
+            height: fallbackH
+        )
+        let src = (sourceRect.width > 40 && sourceRect.height > 20) ? sourceRect : fallbackRect
+        let curX = src.minX * (1 - p)
+        let curY = src.minY * (1 - p)
+        let curW = src.width + (rect.width - src.width) * p
+        let curH = src.height + (rect.height - src.height) * p
+        let radius = 24 * (1 - p)
+        return Path(roundedRect: CGRect(x: curX, y: curY, width: curW, height: curH), cornerRadius: radius, style: .continuous)
+    }
+}
+
+private struct ImmersiveMorphOverlayModifier: ViewModifier, Animatable {
+    var progress: CGFloat
+    var sourceFrame: CGRect
+    var rootSize: CGSize
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let pClamp = min(1, max(0, progress))
+        let overshoot = max(0, progress - 1)
+        let shellAlpha = macMorphSmoothstep(0.0, 0.14, progress)
+        content
+            .scaleEffect(0.95 + 0.05 * min(1.08, max(0, progress)) + overshoot * 0.30)
+            .offset(y: (1 - min(1.08, max(0, progress))) * 24)
+            .clipShape(MorphClipShape(progress: pClamp, sourceRect: sourceFrame))
+            .opacity(shellAlpha)
     }
 }
 

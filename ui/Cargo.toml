@@ -15,6 +15,7 @@ web-sys = { version = "0.3", features = [
     "DomRect",
     "Element",
     "HtmlElement",
+    "CssStyleDeclaration",
     "HtmlInputElement",
     "HtmlTextAreaElement",
     "Event",

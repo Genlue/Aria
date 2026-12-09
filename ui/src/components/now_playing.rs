@@ -1,3 +1,6 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use glass_design::prelude::*;
 use leptos::html;
 use leptos::prelude::*;
@@ -33,8 +36,9 @@ fn normalize_bg_effect(raw: &str) -> &'static str {
     }
 }
 
-/// 抽屉收起动画持续时长（ms），略大于 CSS 的 340ms 退场过渡，确保完全落定后再隐藏。
-const DRAWER_EXIT_MS: i32 = 380;
+/// B+A 融合液态弹簧参数（与 Android / macOS 严格一致：mass=1, stiffness=315, ζ=0.85）。
+const SPRING_STIFFNESS: f64 = 315.0;
+const SPRING_DAMPING: f64 = 30.17;
 /// 甩动收起速度阈值（px/ms）：快速下滑即使位移未达阈值也直接收起。
 const DRAWER_FLICK_PX_MS: f64 = 0.45;
 
@@ -48,6 +52,155 @@ struct DragTrack {
     velocity_y: f64,
     engaged: bool,
     from_grabber: bool,
+}
+
+#[derive(Clone, Copy)]
+struct MorphRect {
+    top: f64,
+    right: f64,
+    bottom: f64,
+    left: f64,
+    radius: f64,
+}
+
+impl Default for MorphRect {
+    fn default() -> Self {
+        Self {
+            top: 560.0,
+            right: 120.0,
+            bottom: 18.0,
+            left: 120.0,
+            radius: 28.0,
+        }
+    }
+}
+
+struct MorphSpring {
+    p: f64,
+    v: f64,
+    target: f64,
+    dragging: bool,
+    running: bool,
+    last_ts: f64,
+    raf_id: Option<i32>,
+    rect: MorphRect,
+    raf_cb: Option<Closure<dyn FnMut(f64)>>,
+}
+
+impl MorphSpring {
+    fn new() -> Self {
+        Self {
+            p: 0.0,
+            v: 0.0,
+            target: 0.0,
+            dragging: false,
+            running: false,
+            last_ts: 0.0,
+            raf_id: None,
+            rect: MorphRect::default(),
+            raf_cb: None,
+        }
+    }
+}
+
+fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn rk4_spring_step(p: f64, v: f64, target: f64, dt: f64) -> (f64, f64) {
+    let accel = |pos: f64, vel: f64| -> f64 {
+        -SPRING_STIFFNESS * (pos - target) - SPRING_DAMPING * vel
+    };
+    let k1p = v;
+    let k1v = accel(p, v);
+    let k2p = v + 0.5 * dt * k1v;
+    let k2v = accel(p + 0.5 * dt * k1p, v + 0.5 * dt * k1v);
+    let k3p = v + 0.5 * dt * k2v;
+    let k3v = accel(p + 0.5 * dt * k2p, v + 0.5 * dt * k2v);
+    let k4p = v + dt * k3v;
+    let k4v = accel(p + dt * k3p, v + dt * k3v);
+    let next_p = p + (dt / 6.0) * (k1p + 2.0 * k2p + 2.0 * k3p + k4p);
+    let next_v = v + (dt / 6.0) * (k1v + 2.0 * k2v + 2.0 * k3v + k4v);
+    (next_p, next_v)
+}
+
+fn measure_source_rect(drawer_el: &web_sys::HtmlElement) -> MorphRect {
+    let dr = drawer_el.get_bounding_client_rect();
+    let dw = dr.width().max(320.0);
+    let dh = dr.height().max(320.0);
+
+    let bar_rect = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| {
+            d.query_selector(".aria-player-dock .c-playerbar")
+                .ok()
+                .flatten()
+                .or_else(|| d.query_selector(".aria-player-dock").ok().flatten())
+        })
+        .map(|el| el.get_bounding_client_rect());
+
+    if let Some(br) = bar_rect {
+        if br.width() > 24.0 && br.height() > 24.0 {
+            return MorphRect {
+                top: (br.top() - dr.top()).max(0.0),
+                right: (dr.right() - br.right()).max(0.0),
+                bottom: (dr.bottom() - br.bottom()).max(0.0),
+                left: (br.left() - dr.left()).max(0.0),
+                radius: (br.height() * 0.5).clamp(20.0, 34.0),
+            };
+        }
+    }
+
+    MorphRect {
+        top: (dh - 84.0).max(0.0),
+        right: dw * 0.14,
+        bottom: 18.0,
+        left: dw * 0.14,
+        radius: 28.0,
+    }
+}
+
+fn apply_morph_vars(drawer_el: &web_sys::HtmlElement, p: f64, rect: MorphRect) {
+    let pc = p.clamp(0.0, 1.0);
+    let inv = 1.0 - pc;
+    let top = rect.top * inv;
+    let right = rect.right * inv;
+    let bottom = rect.bottom * inv;
+    let left = rect.left * inv;
+    let radius = rect.radius * inv;
+    let shell_alpha = smoothstep(0.0, 0.14, pc);
+    let content_t = smoothstep(0.18, 0.74, pc);
+    let content_y = 26.0 * (1.0 - content_t);
+    let content_scale = 0.955 + 0.045 * content_t;
+    let overshoot_scale = 1.0 + (p - 1.0).max(0.0) * 0.16;
+
+    let style = drawer_el.style();
+    let _ = style.set_property("--np-p", &format!("{p:.4}"));
+    let _ = style.set_property("--np-p-clamped", &format!("{pc:.4}"));
+    let _ = style.set_property("--np-inset-top", &format!("{top:.2}px"));
+    let _ = style.set_property("--np-inset-right", &format!("{right:.2}px"));
+    let _ = style.set_property("--np-inset-bottom", &format!("{bottom:.2}px"));
+    let _ = style.set_property("--np-inset-left", &format!("{left:.2}px"));
+    let _ = style.set_property("--np-radius", &format!("{radius:.2}px"));
+    let _ = style.set_property("--np-shell-alpha", &format!("{shell_alpha:.4}"));
+    let _ = style.set_property("--np-content-alpha", &format!("{content_t:.4}"));
+    let _ = style.set_property("--np-content-y", &format!("{content_y:.2}px"));
+    let _ = style.set_property("--np-content-scale", &format!("{content_scale:.4}"));
+    let _ = style.set_property("--np-overshoot-scale", &format!("{overshoot_scale:.4}"));
+
+    if let Some(shell_el) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.query_selector(".aria-shell").ok().flatten())
+        .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
+    {
+        let dock_fade = 1.0 - smoothstep(0.0, 0.22, pc);
+        let dock_bounce = (-p).clamp(0.0, 0.08);
+        let s = shell_el.style();
+        let _ = s.set_property("--aria-np-morph", &format!("{pc:.4}"));
+        let _ = s.set_property("--aria-np-dock-fade", &format!("{dock_fade:.4}"));
+        let _ = s.set_property("--aria-np-dock-bounce", &format!("{dock_bounce:.4}"));
+    }
 }
 
 fn viewport_height() -> f64 {
@@ -77,6 +230,7 @@ fn is_interactive_target(ev: &web_sys::PointerEvent) -> bool {
 pub fn NowPlayingView() -> impl IntoView {
     let state = PlayerState::use_state();
 
+    let drawer_ref = NodeRef::<html::Div>::new();
     let section_ref = NodeRef::<html::Section>::new();
     let grabber_ref = NodeRef::<html::Button>::new();
     let cover_wrap_ref = NodeRef::<html::Div>::new();
@@ -121,22 +275,15 @@ pub fn NowPlayingView() -> impl IntoView {
         scrubbing_ms.set(None);
     });
 
-    // 抽屉双状态机（完全展开 / 完全收起 + 退场过渡期 + 跟手拖拽态）
+    // 抽屉双状态机（完全展开 / 完全收起 + 物理弹簧形变态 + 跟手拖拽态）
     let closing = RwSignal::new(false);
-    let close_seq = RwSignal::new(0u32);
-    let prev_active = RwSignal::new(false);
     let drag_track = StoredValue::new_local(None::<DragTrack>);
+    let spring_store = StoredValue::new_local(Rc::new(RefCell::new(MorphSpring::new())));
 
     let is_open = Signal::derive(move || state.now_playing_open.get());
     let drag_p = Signal::derive(move || state.now_playing_drag_p.get());
     let is_dragging = Signal::derive(move || drag_p.get().is_some());
     let is_visible = Signal::derive(move || is_open.get() || is_dragging.get() || closing.get());
-    let drawer_progress = Signal::derive(move || {
-        drag_p
-            .get()
-            .unwrap_or_else(|| if is_open.get() { 1.0 } else { 0.0 })
-            .clamp(0.0, 1.0)
-    });
     let drawer_state = Signal::derive(move || {
         if is_dragging.get() {
             "dragging"
@@ -149,31 +296,170 @@ pub fn NowPlayingView() -> impl IntoView {
         }
     });
 
+    // RK4 弹簧驱动器：将 now_playing_open / now_playing_drag_p 映射为底部胶囊到全屏的连续形变
     Effect::new(move |_| {
-        let active = is_open.get() || is_dragging.get();
-        let was_active = prev_active.get_untracked();
-        prev_active.set(active);
+        let open = is_open.get();
+        let dp = drag_p.get();
+        let Some(drawer_el) = drawer_ref.get() else {
+            return;
+        };
+        let spring_for_effect = spring_store.with_value(Rc::clone);
 
-        if active {
-            close_seq.update(|n| *n = n.wrapping_add(1));
+        if let Some(p_val) = dp {
+            let mut sp = spring_for_effect.borrow_mut();
+            if let Some(id) = sp.raf_id.take() {
+                if let Some(win) = web_sys::window() {
+                    let _ = win.cancel_animation_frame(id);
+                }
+            }
+            sp.running = false;
+            if !sp.dragging {
+                sp.rect = measure_source_rect(&drawer_el);
+                sp.dragging = true;
+            }
+            sp.p = p_val;
+            sp.v = 0.0;
+            let rect = sp.rect;
+            drop(sp);
             closing.set(false);
-        } else if was_active {
+            apply_morph_vars(&drawer_el, p_val, rect);
+            return;
+        }
+
+        let target = if open { 1.0 } else { 0.0 };
+        let release_vel = state.now_playing_drag_vel.get_untracked();
+        if release_vel.abs() > 1e-6 {
+            state.now_playing_drag_vel.set(0.0);
+        }
+
+        let needs_anim = {
+            let mut sp = spring_for_effect.borrow_mut();
+            let was_dragging = sp.dragging;
+            sp.dragging = false;
+            sp.target = target;
+            if release_vel.abs() > 1e-6 {
+                sp.v = release_vel;
+            }
+            if !was_dragging {
+                sp.rect = measure_source_rect(&drawer_el);
+            }
+            let diff = (sp.p - target).abs();
+            let moving = diff >= 0.0008 || sp.v.abs() >= 0.004;
+            if !moving {
+                if let Some(id) = sp.raf_id.take() {
+                    if let Some(win) = web_sys::window() {
+                        let _ = win.cancel_animation_frame(id);
+                    }
+                }
+                sp.p = target;
+                sp.v = 0.0;
+                sp.running = false;
+                let rect = sp.rect;
+                drop(sp);
+                closing.set(false);
+                apply_morph_vars(&drawer_el, target, rect);
+                false
+            } else {
+                true
+            }
+        };
+
+        if !needs_anim {
+            return;
+        }
+
+        if open {
+            closing.set(false);
+        } else {
             drag_track.set_value(None);
             closing.set(true);
-            let token = close_seq.get_untracked().wrapping_add(1);
-            close_seq.set(token);
+        }
+
+        let already_running = spring_for_effect.borrow().running;
+        if already_running {
+            return;
+        }
+
+        let spring_raf = Rc::clone(&spring_for_effect);
+        let cb = Closure::<dyn FnMut(f64)>::new(move |ts: f64| {
+            let Some(el) = drawer_ref.get_untracked() else {
+                let mut sp = spring_raf.borrow_mut();
+                sp.running = false;
+                sp.raf_id = None;
+                return;
+            };
+
+            let (p_now, rect, settled, target_now) = {
+                let mut sp = spring_raf.borrow_mut();
+                if sp.dragging || !sp.running {
+                    return;
+                }
+                let dt = if sp.last_ts > 0.0 {
+                    ((ts - sp.last_ts) / 1000.0).clamp(0.001, 0.032)
+                } else {
+                    1.0 / 60.0
+                };
+                sp.last_ts = ts;
+
+                let h = dt * 0.5;
+                let (p1, v1) = rk4_spring_step(sp.p, sp.v, sp.target, h);
+                let (p2, v2) = rk4_spring_step(p1, v1, sp.target, h);
+                sp.p = p2;
+                sp.v = v2;
+
+                let settled = (sp.p - sp.target).abs() < 0.0008 && sp.v.abs() < 0.004;
+                if settled {
+                    sp.p = sp.target;
+                    sp.v = 0.0;
+                    sp.running = false;
+                    sp.raf_id = None;
+                }
+                (sp.p, sp.rect, settled, sp.target)
+            };
+
+            apply_morph_vars(&el, p_now, rect);
+
+            if settled {
+                if target_now == 0.0 {
+                    let _ = closing.try_set(false);
+                }
+                return;
+            }
+
             if let Some(win) = web_sys::window() {
-                let cb = Closure::once_into_js(move || {
-                    if close_seq.try_get_untracked() == Some(token) {
-                        let _ = closing.try_set(false);
+                let mut sp = spring_raf.borrow_mut();
+                if let Some(ref f) = sp.raf_cb {
+                    if let Ok(id) = win.request_animation_frame(f.as_ref().unchecked_ref()) {
+                        sp.raf_id = Some(id);
                     }
-                });
-                let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(
-                    cb.as_ref().unchecked_ref(),
-                    DRAWER_EXIT_MS,
-                );
+                }
+            }
+        });
+
+        if let Some(win) = web_sys::window() {
+            let mut sp = spring_for_effect.borrow_mut();
+            sp.running = true;
+            sp.last_ts = 0.0;
+            if let Ok(id) = win.request_animation_frame(cb.as_ref().unchecked_ref()) {
+                sp.raf_id = Some(id);
+                sp.raf_cb = Some(cb);
+            } else {
+                sp.running = false;
             }
         }
+    });
+
+    on_cleanup(move || {
+        spring_store.with_value(|rc| {
+            let mut sp = rc.borrow_mut();
+            if let Some(id) = sp.raf_id.take() {
+                if let Some(win) = web_sys::window() {
+                    let _ = win.cancel_animation_frame(id);
+                }
+            }
+            sp.running = false;
+            sp.raf_cb = None;
+        });
     });
 
     let active_idx_prop = MaybeProp::derive(move || state.active_lyric_idx.get());
@@ -351,9 +637,16 @@ pub fn NowPlayingView() -> impl IntoView {
         }
 
         let vh = viewport_height();
+        let travel = (vh * 0.72).max(320.0);
         let dy = (tr.last_y - tr.start_y).max(0.0);
-        let threshold = (vh * 0.18).min(120.0);
+        let threshold = (vh * 0.16).min(115.0);
         let recent = (js_sys::Date::now() - tr.last_t) < 110.0;
+        let vel_p = if recent {
+            (-tr.velocity_y * 1000.0 / travel).clamp(-6.0, 6.0)
+        } else {
+            0.0
+        };
+        state.now_playing_drag_vel.set(vel_p);
         let flick = recent && tr.velocity_y > DRAWER_FLICK_PX_MS && dy > 16.0;
 
         if dy >= threshold || flick {
@@ -406,8 +699,15 @@ pub fn NowPlayingView() -> impl IntoView {
         tr.last_y = y;
         drag_track.set_value(Some(tr));
 
-        let vh = viewport_height();
-        let next_p = (1.0 - dy.max(0.0) / vh).clamp(0.0, 1.0);
+        let travel = (viewport_height() * 0.72).max(320.0);
+        let raw = 1.0 - dy / travel;
+        let next_p = if raw > 1.0 {
+            1.0 + ((raw - 1.0) * 0.14).min(0.08)
+        } else if raw < 0.0 {
+            (raw * 0.14).max(-0.08)
+        } else {
+            raw
+        };
         state.now_playing_drag_p.set(Some(next_p));
     };
 
@@ -495,12 +795,12 @@ pub fn NowPlayingView() -> impl IntoView {
     view! {
         <div
             class="aria-np-drawer"
+            node_ref=drawer_ref
             data-open=move || if is_open.get() { "1" } else { "0" }
             data-dragging=move || is_dragging.get().then_some("1")
             data-state=move || drawer_state.get()
             aria-hidden=move || (!is_open.get() && !is_dragging.get()).then_some("true")
             inert=move || !is_open.get() && !is_dragging.get()
-            style=move || format!("--np-p:{:.4}", drawer_progress.get())
         >
             <div
                 class="aria-np-scrim"

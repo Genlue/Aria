@@ -16,6 +16,8 @@ private let bgEffectOptions: [BgEffectOption] = [
 
 struct NowPlayingView: View {
     @Environment(AriaAppState.self) private var state
+    var onMorphDragChanged: ((CGFloat) -> Void)? = nil
+    var onMorphDragEnded: ((CGFloat, CGFloat) -> Void)? = nil
 
     @State private var baseVinylAngle: Double = 0
     @State private var vinylPlayStartDate: Date? = nil
@@ -264,25 +266,35 @@ struct NowPlayingView: View {
     }
 
     private var dismissDragGesture: some Gesture {
-        DragGesture(minimumDistance: 16)
+        DragGesture(minimumDistance: 12)
             .onChanged { value in
                 let dy = value.translation.height
-                if dy > 0 && dy > abs(value.translation.width) * 1.15 {
-                    dismissDragY = dy
-                } else if dismissDragY > 0 {
-                    dismissDragY = max(0, dy)
+                if let onMorphDragChanged {
+                    if dy > 0 && dy > abs(value.translation.width) * 1.1 {
+                        onMorphDragChanged(dy)
+                    }
+                } else {
+                    if dy > 0 && dy > abs(value.translation.width) * 1.15 {
+                        dismissDragY = dy
+                    } else if dismissDragY > 0 {
+                        dismissDragY = max(0, dy)
+                    }
                 }
             }
             .onEnded { value in
                 let dy = value.translation.height
                 let predictedDy = value.predictedEndTranslation.height
-                let shouldDismiss = (dy > 80 || predictedDy > 150) && dy > abs(value.translation.width) * 1.15
-                if shouldDismiss {
-                    state.nowPlayingOpen = false
-                    dismissDragY = 0
+                if let onMorphDragEnded {
+                    onMorphDragEnded(dy, predictedDy)
                 } else {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                    let shouldDismiss = (dy > 80 || predictedDy > 150) && dy > abs(value.translation.width) * 1.15
+                    if shouldDismiss {
+                        state.nowPlayingOpen = false
                         dismissDragY = 0
+                    } else {
+                        withAnimation(.spring(response: 0.355, dampingFraction: 0.85)) {
+                            dismissDragY = 0
+                        }
                     }
                 }
             }

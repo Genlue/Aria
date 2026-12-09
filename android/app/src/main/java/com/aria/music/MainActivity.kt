@@ -9,11 +9,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,22 +40,41 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aria.music.ui.AriaViewModel
@@ -176,11 +193,77 @@ class MainActivity : ComponentActivity() {
                         bottom = bottomOverlayClearance
                     )
                 ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
+                    // B 的非线性 + A 的弹跳融合弹簧（stiffness = 315, dampingRatio = 0.85）
+                    val morphSpring = remember { spring<Float>(dampingRatio = 0.85f, stiffness = 315f) }
+                    val expandAnim = remember { Animatable(if (state.nowPlayingExpanded) 1f else 0f) }
+                    val morphScope = rememberCoroutineScope()
+                    var isDraggingMorph by remember { mutableStateOf(false) }
+                    var rootSize by remember { mutableStateOf(IntSize.Zero) }
+                    var miniBarRect by remember { mutableStateOf<Rect?>(null) }
+                    val density = LocalDensity.current
+
+                    LaunchedEffect(state.nowPlayingExpanded) {
+                        if (!isDraggingMorph) {
+                            val target = if (state.nowPlayingExpanded) 1f else 0f
+                            expandAnim.animateTo(targetValue = target, animationSpec = morphSpring)
+                        }
+                    }
+
+                    val morphTravelPx = (rootSize.height.toFloat() * 0.72f).coerceAtLeast(with(density) { 420.dp.toPx() })
+                    val handleMorphDragStart: () -> Unit = {
+                        isDraggingMorph = true
+                        morphScope.launch { expandAnim.stop() }
+                    }
+                    val handleMorphDragDelta: (Float) -> Unit = { deltaY ->
+                        morphScope.launch {
+                            val rawDeltaP = -deltaY / morphTravelPx
+                            val cur = expandAnim.value
+                            val next = when {
+                                cur + rawDeltaP > 1f -> 1f + ((cur + rawDeltaP - 1f) * 0.14f).coerceAtMost(0.08f)
+                                cur + rawDeltaP < 0f -> ((cur + rawDeltaP) * 0.14f).coerceAtLeast(-0.08f)
+                                else -> cur + rawDeltaP
+                            }
+                            expandAnim.snapTo(next)
+                        }
+                    }
+                    val handleMorphDragEnd: (Float) -> Unit = { velocityYPxPerSec ->
+                        val velP = (-velocityYPxPerSec / morphTravelPx).coerceIn(-6f, 6f)
+                        val cur = expandAnim.value
+                        val shouldExpand = when {
+                            velP > 0.65f -> true
+                            velP < -0.65f -> false
+                            else -> cur > 0.34f
+                        }
+                        isDraggingMorph = false
+                        vm.setNowPlayingExpanded(shouldExpand)
+                        morphScope.launch {
+                            expandAnim.animateTo(
+                                targetValue = if (shouldExpand) 1f else 0f,
+                                initialVelocity = velP,
+                                animationSpec = morphSpring
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onSizeChanged { rootSize = it }
+                    ) {
                         // Layer 1: Underlying restrained neutral canvas + edge-to-edge scrolling content
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .graphicsLayer {
+                                    val pClamp = expandAnim.value.coerceIn(0f, 1f)
+                                    val bgScale = 1f - 0.065f * pClamp
+                                    scaleX = bgScale
+                                    scaleY = bgScale
+                                    if (pClamp > 0.002f) {
+                                        clip = true
+                                        shape = RoundedCornerShape((24f * pClamp).dp)
+                                    }
+                                }
                                 .layerBackdropSource(rootBackdrop)
                         ) {
                             LiquidGlassAmbientBackground(
@@ -289,17 +372,34 @@ class MainActivity : ComponentActivity() {
                                     .padding(horizontal = 20.dp, vertical = 10.dp)
                             ) {
                                 state.currentTrack?.let { track ->
-                                    MiniPlayerBar(
-                                        track = track,
-                                        isPlaying = state.isPlaying,
-                                        isLoading = state.isLoadingStream,
-                                        progressFlow = vm.progress,
-                                        backdrop = rootBackdrop,
-                                        onClick = { vm.setNowPlayingExpanded(true) },
-                                        onTogglePlay = { vm.togglePlay() },
-                                        onNext = { vm.playNext() },
-                                        onOpenQueue = { vm.setShowQueueSheet(true) }
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .onGloballyPositioned { coords -> miniBarRect = coords.boundsInRoot() }
+                                            .graphicsLayer {
+                                                val p = expandAnim.value
+                                                val fade = morphSmoothstep(0f, 0.22f, p)
+                                                alpha = 1f - fade
+                                                val bounce = p.coerceAtMost(0f)
+                                                scaleX = 1f + bounce * 0.45f
+                                                scaleY = 1f + bounce * 0.90f
+                                            }
+                                    ) {
+                                        MiniPlayerBar(
+                                            track = track,
+                                            isPlaying = state.isPlaying,
+                                            isLoading = state.isLoadingStream,
+                                            progressFlow = vm.progress,
+                                            backdrop = rootBackdrop,
+                                            onClick = { vm.setNowPlayingExpanded(true) },
+                                            onTogglePlay = { vm.togglePlay() },
+                                            onNext = { vm.playNext() },
+                                            onOpenQueue = { vm.setShowQueueSheet(true) },
+                                            onDragStart = handleMorphDragStart,
+                                            onDragDelta = handleMorphDragDelta,
+                                            onDragEnd = handleMorphDragEnd
+                                        )
+                                    }
                                 }
                             }
                         } else {
@@ -314,24 +414,51 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 val track = state.currentTrack
                                 if (track != null) {
-                                    MiniPlayerBar(
-                                        track = track,
-                                        isPlaying = state.isPlaying,
-                                        isLoading = state.isLoadingStream,
-                                        progressFlow = vm.progress,
-                                        backdrop = rootBackdrop,
-                                        onClick = { vm.setNowPlayingExpanded(true) },
-                                        onTogglePlay = { vm.togglePlay() },
-                                        onNext = { vm.playNext() },
-                                        onOpenQueue = { vm.setShowQueueSheet(true) }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .onGloballyPositioned { coords -> miniBarRect = coords.boundsInRoot() }
+                                            .graphicsLayer {
+                                                val p = expandAnim.value
+                                                val fade = morphSmoothstep(0f, 0.22f, p)
+                                                alpha = 1f - fade
+                                                val bounce = p.coerceAtMost(0f)
+                                                scaleX = 1f + bounce * 0.45f
+                                                scaleY = 1f + bounce * 0.90f
+                                            }
+                                    ) {
+                                        MiniPlayerBar(
+                                            track = track,
+                                            isPlaying = state.isPlaying,
+                                            isLoading = state.isLoadingStream,
+                                            progressFlow = vm.progress,
+                                            backdrop = rootBackdrop,
+                                            onClick = { vm.setNowPlayingExpanded(true) },
+                                            onTogglePlay = { vm.togglePlay() },
+                                            onNext = { vm.playNext() },
+                                            onOpenQueue = { vm.setShowQueueSheet(true) },
+                                            onDragStart = handleMorphDragStart,
+                                            onDragDelta = handleMorphDragDelta,
+                                            onDragEnd = handleMorphDragEnd
+                                        )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .graphicsLayer {
+                                            val dockFade = morphSmoothstep(0f, 0.35f, expandAnim.value)
+                                            alpha = 1f - dockFade
+                                            translationY = 48.dp.toPx() * dockFade
+                                        }
+                                ) {
+                                    LiquidGlassBottomTabs(
+                                        tabs = LIQUID_TABS,
+                                        selectedIndex = state.activeTab.ordinal,
+                                        onSelect = { idx -> MainTab.entries.getOrNull(idx)?.let { vm.selectTab(it) } },
+                                        backdrop = rootBackdrop
                                     )
                                 }
-                                LiquidGlassBottomTabs(
-                                    tabs = LIQUID_TABS,
-                                    selectedIndex = state.activeTab.ordinal,
-                                    onSelect = { idx -> MainTab.entries.getOrNull(idx)?.let { vm.selectTab(it) } },
-                                    backdrop = rootBackdrop
-                                )
                             }
                         }
 
@@ -364,13 +491,77 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
-                        // Layer 4: Full-screen Immersive NowPlaying Overlay
-                        AnimatedVisibility(
-                            visible = state.nowPlayingExpanded,
-                            enter = slideInVertically { it } + fadeIn(),
-                            exit = slideOutVertically { it } + fadeOut()
-                        ) {
-                            NowPlayingScreen(state, vm)
+                        // Depth scrim behind morphing immersive player
+                        val showMorphOverlay = state.nowPlayingExpanded || isDraggingMorph || expandAnim.value > 0.003f
+                        if (showMorphOverlay) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        alpha = 0.46f * expandAnim.value.coerceIn(0f, 1f)
+                                    }
+                                    .background(Color.Black)
+                            )
+
+                            // Layer 4: Spring-Morph Immersive NowPlaying Overlay originating from MiniPlayerBar
+                            val morphShape = remember(miniBarRect) {
+                                object : Shape {
+                                    override fun createOutline(
+                                        size: Size,
+                                        layoutDirection: LayoutDirection,
+                                        density: Density
+                                    ): Outline {
+                                        val pClamp = expandAnim.value.coerceIn(0f, 1f)
+                                        val fallbackW = (size.width - with(density) { 28.dp.toPx() }).coerceAtLeast(120f)
+                                        val fallbackH = with(density) { 68.dp.toPx() }
+                                        val fallbackTop = (size.height - with(density) { 156.dp.toPx() }).coerceAtLeast(0f)
+                                        val src = miniBarRect ?: Rect(
+                                            left = (size.width - fallbackW) * 0.5f,
+                                            top = fallbackTop,
+                                            right = (size.width + fallbackW) * 0.5f,
+                                            bottom = fallbackTop + fallbackH
+                                        )
+                                        val l = src.left * (1f - pClamp)
+                                        val t = src.top * (1f - pClamp)
+                                        val r = src.right + (size.width - src.right) * pClamp
+                                        val b = src.bottom + (size.height - src.bottom) * pClamp
+                                        val rad = with(density) { (26f * (1f - pClamp)).dp.toPx() }
+                                        return Outline.Rounded(
+                                            RoundRect(
+                                                left = l,
+                                                top = t,
+                                                right = r,
+                                                bottom = b,
+                                                cornerRadius = CornerRadius(rad, rad)
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        val p = expandAnim.value
+                                        alpha = morphSmoothstep(0f, 0.14f, p)
+                                        val overshoot = (p - 1f).coerceAtLeast(0f)
+                                        val osScale = 1f + overshoot * 0.35f
+                                        scaleX = osScale
+                                        scaleY = osScale
+                                        clip = p < 0.998f
+                                        shape = morphShape
+                                    }
+                            ) {
+                                NowPlayingScreen(
+                                    state = state,
+                                    vm = vm,
+                                    onDragStart = handleMorphDragStart,
+                                    onDragDelta = handleMorphDragDelta,
+                                    onDragEnd = handleMorphDragEnd,
+                                    contentRevealAlpha = { morphSmoothstep(0.18f, 0.74f, expandAnim.value) },
+                                    contentRevealProgress = { expandAnim.value }
+                                )
+                            }
                         }
 
                         if (state.showQueueSheet) {
@@ -457,4 +648,9 @@ class MainActivity : ComponentActivity() {
             permissionLauncher.launch(perms.toTypedArray())
         }
     }
+}
+
+private fun morphSmoothstep(edge0: Float, edge1: Float, x: Float): Float {
+    val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
 }

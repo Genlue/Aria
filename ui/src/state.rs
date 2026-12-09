@@ -121,6 +121,7 @@ pub struct PlayerState {
     pub now_playing_open: RwSignal<bool>,
     /// 沉浸播放器抽屉拖拽进度（None = 非拖拽态；Some(0.0..=1.0) = 跟手拖拽中，0 收起 / 1 展开）
     pub now_playing_drag_p: RwSignal<Option<f64>>,
+    pub now_playing_drag_vel: RwSignal<f64>,
     pub eq_open: RwSignal<bool>,
     pub playlist_picker_track: RwSignal<Option<Track>>,
     pub fallback_picker_track: RwSignal<Option<Track>>,
@@ -199,6 +200,7 @@ impl PlayerState {
             queue_open: RwSignal::new(false),
             now_playing_open: RwSignal::new(false),
             now_playing_drag_p: RwSignal::new(None),
+            now_playing_drag_vel: RwSignal::new(0.0),
             eq_open: RwSignal::new(false),
             playlist_picker_track: RwSignal::new(None),
             fallback_picker_track: RwSignal::new(None),

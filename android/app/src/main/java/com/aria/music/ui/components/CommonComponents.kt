@@ -435,12 +435,18 @@ fun MiniPlayerBar(
     onClick: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
-    onOpenQueue: () -> Unit
+    onOpenQueue: () -> Unit,
+    onDragStart: (() -> Unit)? = null,
+    onDragDelta: ((Float) -> Unit)? = null,
+    onDragEnd: ((velocityPxPerSec: Float) -> Unit)? = null
 ) {
     val activeBackdrop = backdrop ?: LocalLiquidBackdrop.current
     val colors = GlassTheme.colors
     val isDark = colors.isDark
     val currentOnClick by rememberUpdatedState(onClick)
+    val currentOnDragStart by rememberUpdatedState(onDragStart)
+    val currentOnDragDelta by rememberUpdatedState(onDragDelta)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
     val swipeUpThresholdPx = with(LocalDensity.current) { 26.dp.toPx() }
     val pillShape = remember { BottomBarSquircleShape(CornerSize(GlassGeneratedTokens.Radii.xl), smoothing = 0.6f) }
     val barHighlight = rememberInteractiveHighlightState()
@@ -451,22 +457,46 @@ fun MiniPlayerBar(
             .pointerInput(swipeUpThresholdPx) {
                 var totalDragY = 0f
                 var triggered = false
+                var dragEngaged = false
+                val velocityTracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
                 detectVerticalDragGestures(
                     onDragStart = {
                         totalDragY = 0f
                         triggered = false
+                        dragEngaged = false
+                        velocityTracker.resetTracking()
                     },
                     onDragEnd = {
+                        if (dragEngaged) {
+                            val vy = velocityTracker.calculateVelocity().y
+                            currentOnDragEnd?.invoke(vy)
+                        }
                         totalDragY = 0f
                         triggered = false
+                        dragEngaged = false
                     },
                     onDragCancel = {
+                        if (dragEngaged) {
+                            currentOnDragEnd?.invoke(0f)
+                        }
                         totalDragY = 0f
                         triggered = false
+                        dragEngaged = false
                     }
-                ) { _, dragAmount ->
+                ) { change, dragAmount ->
                     totalDragY += dragAmount
-                    if (!triggered && totalDragY <= -swipeUpThresholdPx) {
+                    val deltaCb = currentOnDragDelta
+                    if (deltaCb != null) {
+                        if (!dragEngaged && totalDragY < -6f) {
+                            dragEngaged = true
+                            currentOnDragStart?.invoke()
+                        }
+                        if (dragEngaged) {
+                            change.consume()
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            deltaCb(dragAmount)
+                        }
+                    } else if (!triggered && totalDragY <= -swipeUpThresholdPx) {
                         triggered = true
                         currentOnClick()
                     }
