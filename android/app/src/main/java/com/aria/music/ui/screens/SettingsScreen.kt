@@ -5,7 +5,7 @@ package com.aria.music.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -62,14 +62,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.res.painterResource
+import com.aria.music.R
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -636,7 +634,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.audioSettings(
             LiquidGlassDivider()
             Text("下载目录", style = MaterialTheme.typography.bodyMedium)
             Text(settings.downloadDir.ifBlank { "未设置，使用应用默认目录" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LiquidGlassButton(onClick = onPickDownloadDir) { Text("选择下载目录") }
                 if (settings.downloadDir.isNotBlank()) {
                     LiquidGlassButton(onClick = { vm.saveSettings(settings.copy(downloadDir = "")) }) { Text("恢复默认目录") }
@@ -675,7 +673,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.storageSettings(
         LiquidGlassSection(title = "存储占用与清理") {
             Text("在线试听缓存：${cs?.audioCount ?: 0} 首 (${formatBytes((cs?.audioBytes ?: 0UL).toLong())})", style = MaterialTheme.typography.bodySmall)
             Text("歌词缓存：${cs?.lyricCount ?: 0} 首 (${formatBytes((cs?.lyricBytes ?: 0UL).toLong())})", style = MaterialTheme.typography.bodySmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LiquidGlassButton(onClick = { onConfirm("清空普通缓存？") { vm.clearCache("all") } }) { Text("清空普通缓存") }
                 if ((cs?.libraryDownloadCount ?: 0UL) > 0UL) {
                     LiquidGlassButton(onClick = { onConfirm("清理旧版曲库缓存？") { vm.clearCache("library_downloads") } }) { Text("清理旧版曲库缓存") }
@@ -689,7 +687,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.storageSettings(
             SettingsSwitch("自动提前缓存已收藏/喜欢歌曲", "以真实音乐文件保存；切换音源、取消收藏或不足45秒将自动清除", fc.enabled) { vm.setAutoCacheFavorites(it) }
             LiquidGlassDivider()
             Text("缓存路径：${fc.displayPath}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LiquidGlassButton(onClick = onPickCacheDir) { Text("选择路径") }
                 if (fc.customTreeUri != null) LiquidGlassButton(onClick = { vm.setFavoriteCacheTreeUri(null) }) { Text("恢复默认路径") }
             }
@@ -700,7 +698,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.storageSettings(
                 LiquidGlassProgressBar(progress = frac)
                 Text("正在缓存 (${fc.syncingDone}/${fc.syncingTotal})：${fc.syncingTrackName.orEmpty()}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LiquidGlassButton(onClick = { vm.syncFavoritesCacheNow() }, enabled = !fc.isSyncing, accent = true) { Text(if (fc.isSyncing) "缓存中…" else "立即同步缓存") }
                 LiquidGlassButton(onClick = { vm.scanExistingFavoriteCache() }, enabled = !fc.isSyncing) { Text("识别已有缓存") }
                 LiquidGlassButton(onClick = { onConfirm("清空喜欢缓存？") { vm.clearFavoriteCache() } }) { Text("清空喜欢缓存") }
@@ -724,7 +722,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.appearanceSettings(se
                 Box(Modifier.size(10.dp).clip(CircleShape).background(resolveAccentColor(activeAccentKey)))
                 Text("强调色 · ${accentColorLabel(activeAccentKey)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ACCENTS.forEach { (id, label) -> LiquidGlassChip(selected = activeAccentKey == id, onClick = { vm.saveSettings(settings.copy(accentColor = id)) }, label = label, selectedTint = resolveAccentColor(id)) }
             }
             LiquidGlassDivider()
@@ -838,7 +836,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.backupSettings(
                 height = 38.dp
             )
             LiquidGlassDivider()
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LiquidGlassButton(onClick = onExport, enabled = hasAnyScope) { Text("导出 JSON") }
                 LiquidGlassButton(onClick = onImport, enabled = hasAnyScope) { Text("导入 JSON") }
             }
@@ -929,7 +927,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.aboutSettings(state: 
                     Text("当前版本：v$curVer", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LiquidGlassButton(onClick = { vm.checkForUpdates(silent = false) }, enabled = !state.isCheckingUpdate && !state.isDownloadingUpdate) {
                     if (state.isCheckingUpdate) {
                         CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
@@ -951,7 +949,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.aboutSettings(state: 
                         LiquidGlassProgressBar(progress = prog.coerceIn(0f, 1f))
                         Text("正在下载更新包 ${(prog * 100).toInt()}%…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         LiquidGlassButton(onClick = { vm.downloadAndInstallUpdate() }, enabled = !state.isDownloadingUpdate, accent = true) {
                             Text(when {
                                 state.isDownloadingUpdate -> "下载中..."
@@ -973,7 +971,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.aboutSettings(state: 
 @Composable
 private fun SettingsChips(options: List<Pair<String, String>>, selected: String, label: String? = null, hint: String? = null, onSelect: (String) -> Unit) {
     if (label != null) Text(label, style = MaterialTheme.typography.bodyMedium)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { (id, text) -> LiquidGlassChip(selected = selected == id, onClick = { onSelect(id) }, label = text) }
     }
     if (hint != null) Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1010,28 +1008,20 @@ private fun SettingsSlider(label: String, value: Float, valueLabel: String, rang
 @Composable
 private fun AriaBrandBadge(size: androidx.compose.ui.unit.Dp = 44.dp) {
     Box(
-        modifier = Modifier.size(size).clip(RoundedCornerShape(size * 0.25f)).background(Color.White).padding(size * 0.14f),
+        modifier = Modifier.size(size).clip(RoundedCornerShape(size * 0.25f)),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val s = kotlin.math.min(this.size.width, this.size.height) / 300f
-            val shiftX = 6f
-            val red = Color(0xFFFF0000)
-            val stroke = Stroke(width = 24f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            fun p(x: Float, y: Float) = Offset((x + shiftX) * s, y * s)
-            drawCircle(color = red, radius = 12f * s, center = p(46f, 150f))
-            drawLine(color = red, start = p(80f, 126f), end = p(80f, 174f), strokeWidth = 24f * s, cap = StrokeCap.Round)
-            drawLine(color = red, start = p(114f, 92f), end = p(114f, 208f), strokeWidth = 24f * s, cap = StrokeCap.Round)
-            drawLine(color = red, start = p(148f, 162f), end = p(201f, 109f), strokeWidth = 24f * s, cap = StrokeCap.Round)
-            val path = Path().apply {
-                val p0 = p(178f, 214f)
-                moveTo(p0.x, p0.y)
-                lineTo(p(148f, 244f).x, p(148f, 244f).y)
-                lineTo(p(148f, 56f).x, p(148f, 56f).y)
-                lineTo(p(242f, 150f).x, p(242f, 150f).y)
-                lineTo(p(216f, 176f).x, p(216f, 176f).y)
-            }
-            drawPath(path = path, color = red, style = stroke)
-        }
+        Image(
+            painter = painterResource(R.drawable.ic_launcher_background),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        Image(
+            painter = painterResource(R.drawable.ic_launcher_foreground),
+            contentDescription = "Aria",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }

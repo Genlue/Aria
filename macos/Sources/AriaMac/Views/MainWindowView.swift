@@ -1,3 +1,4 @@
+import AppKit
 import GlassCore
 import GlassDesign
 import SwiftUI
@@ -13,6 +14,7 @@ struct MainWindowView: View {
     @State private var showNowPlayingLayer = false
     @State private var isDraggingMorph = false
     @State private var dragBaseProgress: CGFloat = 0
+    @State private var rootSize: CGSize = CGSize(width: 1200, height: 800)
     @State private var playerBarFrame: CGRect = .zero
     @State private var collapseCleanupTask: Task<Void, Never>? = nil
 
@@ -26,31 +28,31 @@ struct MainWindowView: View {
     var body: some View {
         @Bindable var bindable = state
 
-        GeometryReader { rootGeo in
-            ZStack {
-                NavigationSplitView {
-                    sidebar
-                } detail: {
-                    ZStack(alignment: .bottom) {
-                        detailContent
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(theme.colors.surfaceWindow)
-                            .glassScrollEdgeStyle(.soft, for: .top)
-                            .safeAreaInset(edge: .bottom, spacing: 0) {
-                                Color.clear
-                                    .frame(height: 92)
-                                    .allowsHitTesting(false)
-                            }
+        ZStack {
+            NavigationSplitView {
+                sidebar
+            } detail: {
+                ZStack(alignment: .bottom) {
+                    detailContent
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(theme.colors.surfaceWindow)
+                        .glassScrollEdgeStyle(.soft, for: .top)
+                        .safeAreaInset(edge: .bottom, spacing: 0) {
+                            Color.clear
+                                .frame(height: 92)
+                                .allowsHitTesting(false)
+                        }
+                        .modifier(ImmersiveBackgroundDepthModifier(progress: morphProgress))
 
-                        PlayerBarView(
-                            morphProgress: morphProgress,
-                            onDragChanged: { dy in
-                                handleMorphDragChanged(deltaY: dy, startFromOpen: false, rootHeight: rootGeo.size.height)
-                            },
-                            onDragEnded: { dy, predictedDy in
-                                handleMorphDragEnded(deltaY: dy, predictedDeltaY: predictedDy, startFromOpen: false, rootHeight: rootGeo.size.height)
-                            }
-                        )
+                    PlayerBarView(
+                        morphProgress: morphProgress,
+                        onDragChanged: { dy in
+                            handleMorphDragChanged(deltaY: dy, startFromOpen: false, rootHeight: rootSize.height)
+                        },
+                        onDragEnded: { dy, predictedDy in
+                            handleMorphDragEnded(deltaY: dy, predictedDeltaY: predictedDy, startFromOpen: false, rootHeight: rootSize.height)
+                        }
+                    )
                         .background(
                             GeometryReader { barGeo in
                                 Color.clear.preference(
@@ -85,54 +87,72 @@ struct MainWindowView: View {
                         }
                     }
                 }
-                .searchable(text: $bindable.searchQuery, placement: .toolbar, prompt: "搜索歌曲、歌手或专辑")
-                .onSubmit(of: .search) {
-                    state.performSearch()
-                }
-                .allowsHitTesting(!state.nowPlayingOpen && !isDraggingMorph)
-                .modifier(ImmersiveBackgroundDepthModifier(progress: morphProgress))
-
-                if showNowPlayingLayer {
-                    NowPlayingView(
-                        onMorphDragChanged: { dy in
-                            handleMorphDragChanged(deltaY: dy, startFromOpen: true, rootHeight: rootGeo.size.height)
-                        },
-                        onMorphDragEnded: { dy, predictedDy in
-                            handleMorphDragEnded(deltaY: dy, predictedDeltaY: predictedDy, startFromOpen: true, rootHeight: rootGeo.size.height)
-                        }
-                    )
-                    .modifier(
-                        ImmersiveMorphOverlayModifier(
-                            progress: morphProgress,
-                            sourceFrame: playerBarFrame,
-                            rootSize: rootGeo.size
-                        )
-                    )
-                    .allowsHitTesting(state.nowPlayingOpen || isDraggingMorph)
-                    .zIndex(10)
-                }
-
-                if let toast = state.toastMessage {
-                    VStack {
-                        Spacer()
-                        Text(toast)
-                            .font(GlassTypography.bodyMedium)
-                            .foregroundStyle(theme.colors.textPrimary)
-                            .padding(.horizontal, GlassSpacing.s7)
-                            .padding(.vertical, GlassSpacing.s5)
-                            .glassSurface(.toast, in: Capsule())
-                            .padding(.bottom, 108)
-                    }
-                    .allowsHitTesting(false)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    .zIndex(20)
-                }
+            .searchable(text: $bindable.searchQuery, placement: .toolbar, prompt: "搜索歌曲、歌手或专辑")
+            .onSubmit(of: .search) {
+                state.performSearch()
             }
-            .coordinateSpace(name: "ariaRootSpace")
-            .onPreferenceChange(PlayerBarFramePreferenceKey.self) { frame in
-                if frame.width > 40 && frame.height > 20 {
-                    playerBarFrame = frame
+            .allowsHitTesting(!state.nowPlayingOpen && !isDraggingMorph)
+
+            if morphProgress > 0.002 {
+                Color.black
+                    .opacity(0.42 * min(1, max(0, morphProgress)))
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .zIndex(5)
+            }
+
+            if showNowPlayingLayer {
+                NowPlayingView(
+                    onMorphDragChanged: { dy in
+                        handleMorphDragChanged(deltaY: dy, startFromOpen: true, rootHeight: rootSize.height)
+                    },
+                    onMorphDragEnded: { dy, predictedDy in
+                        handleMorphDragEnded(deltaY: dy, predictedDeltaY: predictedDy, startFromOpen: true, rootHeight: rootSize.height)
+                    }
+                )
+                .ignoresSafeArea()
+                .modifier(
+                    ImmersiveMorphOverlayModifier(
+                        progress: morphProgress,
+                        sourceFrame: playerBarFrame,
+                        rootSize: rootSize
+                    )
+                )
+                .allowsHitTesting(state.nowPlayingOpen || isDraggingMorph)
+                .zIndex(10)
+            }
+
+            if let toast = state.toastMessage {
+                VStack {
+                    Spacer()
+                    Text(toast)
+                        .font(GlassTypography.bodyMedium)
+                        .foregroundStyle(theme.colors.textPrimary)
+                        .padding(.horizontal, GlassSpacing.s7)
+                        .padding(.vertical, GlassSpacing.s5)
+                        .glassSurface(.toast, in: Capsule())
+                        .padding(.bottom, 108)
                 }
+                .allowsHitTesting(false)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                .zIndex(20)
+            }
+        }
+        .background(
+            GeometryReader { rootGeo in
+                Color.clear.preference(key: RootSizePreferenceKey.self, value: rootGeo.size)
+            }
+            .ignoresSafeArea()
+        )
+        .coordinateSpace(name: "ariaRootSpace")
+        .onPreferenceChange(RootSizePreferenceKey.self) { size in
+            if size.width > 100 && size.height > 100 {
+                rootSize = size
+            }
+        }
+        .onPreferenceChange(PlayerBarFramePreferenceKey.self) { frame in
+            if frame.width > 40 && frame.height > 20 {
+                playerBarFrame = frame
             }
         }
         .onAppear {
@@ -741,6 +761,16 @@ struct PlayerBarView: View {
 
 // MARK: - Immersive Spring-Morph Modifiers (B 的非线性 + A 的弹跳)
 
+private struct RootSizePreferenceKey: PreferenceKey {
+    static let defaultValue: CGSize = .zero
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
+        let next = nextValue()
+        if next.width > 0 && next.height > 0 {
+            value = next
+        }
+    }
+}
+
 private struct PlayerBarFramePreferenceKey: PreferenceKey {
     static let defaultValue: CGRect = .zero
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
@@ -767,14 +797,6 @@ private struct ImmersiveBackgroundDepthModifier: ViewModifier, Animatable {
         let pClamp = min(1, max(0, progress))
         content
             .scaleEffect(1.0 - 0.035 * pClamp)
-            .clipShape(RoundedRectangle(cornerRadius: 16 * pClamp, style: .continuous))
-            .overlay {
-                if pClamp > 0.002 {
-                    Color.black
-                        .opacity(0.42 * pClamp)
-                        .allowsHitTesting(false)
-                }
-            }
     }
 }
 
@@ -858,55 +880,12 @@ struct AriaBrandMarkView: View {
     var showTile: Bool = true
 
     var body: some View {
-        let mark = Canvas { ctx, sz in
-            // Exact geometry from AriaLogo.svg centered in 300x300 viewBox (+6 X shift)
-            let scale = min(sz.width, sz.height) / 300.0
-            let shiftX = 6.0
-            let strokeW = 24.0 * scale
-            let red = Color(red: 1.0, green: 0.0, blue: 0.0)
-            let style = StrokeStyle(lineWidth: strokeW, lineCap: .round, lineJoin: .round)
-
-            func pt(_ x: Double, _ y: Double) -> CGPoint {
-                CGPoint(x: (x + shiftX) * scale, y: y * scale)
-            }
-
-            let dotR = 12.0 * scale
-            let dotCenter = pt(46.0, 150.0)
-            let dotRect = CGRect(
-                x: dotCenter.x - dotR,
-                y: dotCenter.y - dotR,
-                width: dotR * 2,
-                height: dotR * 2
-            )
-            ctx.fill(Path(ellipseIn: dotRect), with: .color(red))
-
-            var lines = Path()
-            lines.move(to: pt(80.0, 126.0))
-            lines.addLine(to: pt(80.0, 174.0))
-            lines.move(to: pt(114.0, 92.0))
-            lines.addLine(to: pt(114.0, 208.0))
-            lines.move(to: pt(178.0, 214.0))
-            lines.addLine(to: pt(148.0, 244.0))
-            lines.addLine(to: pt(148.0, 56.0))
-            lines.addLine(to: pt(242.0, 150.0))
-            lines.addLine(to: pt(216.0, 176.0))
-            lines.move(to: pt(148.0, 162.0))
-            lines.addLine(to: pt(201.0, 109.0))
-            ctx.stroke(lines, with: .color(red), style: style)
-        }
-
-        if showTile {
-            mark
-                .padding(size * 0.14)
-                .frame(width: size, height: size)
-                .background(.white, in: RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-                        .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.6)
-                )
-        } else {
-            mark.frame(width: size, height: size)
-        }
+        Image(nsImage: NSApplication.shared.applicationIconImage)
+            .resizable()
+            .interpolation(.high)
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
     }
 }
 

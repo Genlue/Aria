@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Renders the Aria foreground glyph from `AriaLogo.svg` into a crisp Retina-ready menu bar `NSImage`.
+/// Renders the Aria foreground glyph into a crisp Retina-ready menu bar `NSImage`.
 @MainActor
 enum AriaMenuBarIcon {
     private static let templateImage: NSImage = makeStatusImage(size: 18, template: true)
@@ -18,7 +18,7 @@ enum AriaMenuBarIcon {
             let strokeW = 24.0 * scale
             let color: NSColor = template
                 ? .labelColor
-                : NSColor(srgbRed: 1.0, green: 0.0, blue: 0.0, alpha: 1.0)
+                : NSColor(srgbRed: 0.96, green: 0.16, blue: 0.16, alpha: 1.0)
             color.setStroke()
             color.setFill()
 
