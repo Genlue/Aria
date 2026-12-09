@@ -47,7 +47,9 @@
 }
 
 .aria-player-dock {
-  position: fixed;
+  /* 挂在 .l-main 内部，.l-main 已带 contain: layout 与 margin-left: var(--nav-w)，
+     用 absolute 贴满 .l-main 底边即可，避免 position: fixed + left: var(--nav-w) 产生双重右移 */
+  position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
@@ -134,16 +136,7 @@
   box-shadow: 0 0 0 3px var(--accent-ring);
 }
 
-/* When NavColumn is visible, offset the bottom dock or let it span full width smoothly */
-.l-app:has(> .l-nav):not(.l-app--nav-hidden):not(.l-app--plain) .aria-player-dock {
-  left: var(--nav-w);
-  transition: left var(--nav-dur) var(--nav-ease);
-}
-
-.l-app--nav-hidden .aria-player-dock {
-  left: 0;
-  transition: left var(--nav-dur) var(--nav-ease);
-}
+/* .aria-player-dock 位于 .l-main 内部，随 .l-main 的 margin-left 自动避让主侧栏，不再重复叠加 left */
 
 /* Hero Banner on Discover page */
 .aria-hero {
