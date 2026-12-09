@@ -142,6 +142,8 @@ struct NowPlayingView: View {
                     .help("歌词排版与景深")
                     .popover(isPresented: $showLyricPopover, arrowEdge: .bottom) {
                         lyricStylePopover
+                            .tint(state.accentSwiftColor)
+                            .accentColor(state.accentSwiftColor)
                     }
                 }
 
@@ -158,6 +160,8 @@ struct NowPlayingView: View {
                 .help(state.settings.npBgFlow ? "流动背景动效（已开启）" : "流动背景动效（已关闭）")
                 .popover(isPresented: $showBgPopover, arrowEdge: .bottom) {
                     bgEffectPopover
+                        .tint(state.accentSwiftColor)
+                        .accentColor(state.accentSwiftColor)
                 }
 
                 Button {
@@ -182,7 +186,10 @@ struct NowPlayingView: View {
                 }
                 .help("调音器 / 均衡器")
                 .popover(isPresented: $showEqPopover, arrowEdge: .bottom) {
-                    EqPopoverView().environment(state)
+                    EqPopoverView()
+                        .environment(state)
+                        .tint(state.accentSwiftColor)
+                        .accentColor(state.accentSwiftColor)
                 }
 
                 Button {
@@ -198,6 +205,8 @@ struct NowPlayingView: View {
                 .help("音量调节")
                 .popover(isPresented: $showVolumePopover, arrowEdge: .bottom) {
                     volumePopover
+                        .tint(state.accentSwiftColor)
+                        .accentColor(state.accentSwiftColor)
                 }
 
                 Button {
@@ -212,7 +221,10 @@ struct NowPlayingView: View {
                 }
                 .help("播放队列 (\(state.queue.count))")
                 .popover(isPresented: $showQueuePopover, arrowEdge: .bottom) {
-                    QueuePopoverView().environment(state)
+                    QueuePopoverView()
+                        .environment(state)
+                        .tint(state.accentSwiftColor)
+                        .accentColor(state.accentSwiftColor)
                 }
             }
         }

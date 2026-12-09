@@ -180,10 +180,14 @@ struct SettingsView: View {
                 refreshCacheStats()
             }
             .environment(state)
+            .tint(state.accentSwiftColor)
+            .accentColor(state.accentSwiftColor)
         }
         .sheet(isPresented: $showingEqualizer) {
             EqPopoverView()
                 .environment(state)
+                .tint(state.accentSwiftColor)
+                .accentColor(state.accentSwiftColor)
                 .frame(minWidth: 360, minHeight: 280)
         }
         .confirmationDialog(
@@ -245,13 +249,16 @@ struct SettingsView: View {
                                         .foregroundStyle(state.accentSwiftColor)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, 3)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 4)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .listRowBackground(
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .fill(isSelected ? state.accentSwiftColor.opacity(0.16) : Color.clear)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 1)
                             )
                         }
                     }
@@ -259,6 +266,7 @@ struct SettingsView: View {
                 .listStyle(.sidebar)
                 .scrollContentBackground(.hidden)
                 .tint(state.accentSwiftColor)
+                .accentColor(state.accentSwiftColor)
             } else {
                 List {
                     Section("搜索结果 (\(filteredSearchEntries.count))") {
@@ -286,12 +294,16 @@ struct SettingsView: View {
                                             .foregroundStyle(isSelected ? state.accentSwiftColor.opacity(0.85) : .secondary)
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 3)
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .listRowBackground(
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                                         .fill(isSelected ? state.accentSwiftColor.opacity(0.16) : Color.clear)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 1)
                                 )
                             }
                         }
@@ -300,6 +312,7 @@ struct SettingsView: View {
                 .listStyle(.sidebar)
                 .scrollContentBackground(.hidden)
                 .tint(state.accentSwiftColor)
+                .accentColor(state.accentSwiftColor)
             }
         }
     }

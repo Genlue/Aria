@@ -85,8 +85,21 @@ final class AriaMacAppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct AriaMacApp: App {
     @NSApplicationDelegateAdaptor(AriaMacAppDelegate.self) private var appDelegate
-    @State private var appState = AriaAppState()
-    @State private var glassTheme = GlassTheme(themeMode: .system, locale: .zhCn)
+    @State private var appState: AriaAppState
+    @State private var glassTheme: GlassTheme
+
+    init() {
+        let initialState = AriaAppState()
+        let initialMode: FfiThemeMode = switch initialState.settings.themeMode.lowercased() {
+        case "light": .light
+        case "dark": .dark
+        default: .system
+        }
+        let initialHex = Self.accentHex(for: initialState.settings.accentColor)
+        Self.applyAppKitAccentPreference(for: initialState.settings.accentColor)
+        _appState = State(initialValue: initialState)
+        _glassTheme = State(initialValue: GlassTheme(themeMode: initialMode, locale: .zhCn, accentHex: initialHex))
+    }
 
     var body: some Scene {
         Window("Aria", id: "main") {
@@ -164,6 +177,13 @@ struct AriaMacApp: App {
                     syncGlassTheme()
                     applyAppearance()
                 }
+                .onChange(of: appState.settings.themeMode) { _, _ in
+                    syncGlassTheme()
+                    applyAppearance()
+                }
+                .onChange(of: appState.settings.accentColor) { _, _ in
+                    syncGlassTheme()
+                }
         }
 
         MenuBarExtra(
@@ -179,6 +199,12 @@ struct AriaMacApp: App {
             MenuBarExtraView()
                 .environment(appState)
                 .glassThemeRoot(theme: glassTheme)
+                .onAppear {
+                    syncGlassTheme()
+                }
+                .onChange(of: appState.settings.accentColor) { _, _ in
+                    syncGlassTheme()
+                }
         } label: {
             MenuBarLabelView()
                 .environment(appState)
@@ -193,6 +219,24 @@ struct AriaMacApp: App {
         default: glassTheme.themeMode = .system
         }
         glassTheme.setAccentHex(Self.accentHex(for: appState.settings.accentColor))
+        Self.applyAppKitAccentPreference(for: appState.settings.accentColor)
+    }
+
+    /// Maps Aria's accent key to macOS's app-scoped `AppleAccentColor` default so AppKit-backed
+    /// controls (focus rings, text selection, popup checkmarks) stay aligned with the app accent.
+    private static func applyAppKitAccentPreference(for key: String) {
+        let appleAccentIndex: Int = switch key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "graphite": -1
+        case "red": 0
+        case "orange", "amber": 1
+        case "yellow": 2
+        case "green": 3
+        case "blue", "teal", "cyan": 4
+        case "purple", "indigo": 5
+        case "pink", "rose": 6
+        default: 5
+        }
+        UserDefaults.standard.set(appleAccentIndex, forKey: "AppleAccentColor")
     }
 
     private static func accentHex(for key: String) -> String {

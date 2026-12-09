@@ -327,6 +327,8 @@ struct PlaylistsView: View {
         .sheet(item: $editingPlaylist) { pl in
             EditPlaylistSheet(playlist: pl)
                 .environment(state)
+                .tint(state.accentSwiftColor)
+                .accentColor(state.accentSwiftColor)
         }
     }
 

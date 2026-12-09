@@ -60,6 +60,7 @@ fun Modifier.liquidGlass(
     depthEffect: Float = 0.35f,
     chromaticAberration: Float = 0.30f,
     innerGlowAlpha: Float = 1f,
+    livePositionTracking: Boolean = true,
 ): Modifier = this.gdLiquidGlass(
     backdrop = backdrop,
     shape = shape,
@@ -73,6 +74,7 @@ fun Modifier.liquidGlass(
     depthEffect = depthEffect,
     chromaticAberration = chromaticAberration,
     innerGlowAlpha = innerGlowAlpha,
+    livePositionTracking = livePositionTracking,
 )
 
 fun Modifier.liquidGlassSurface(

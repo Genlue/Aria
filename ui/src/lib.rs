@@ -342,7 +342,7 @@ fn App() -> impl IntoView {
                 <ToolbarChrome>
                     // 红绿灯已提升至 AppShell 最顶层（.aria-window-lights），Windows 样式时控件位于右上角，此处按需占位
                     {move || (!is_win_controls()).then(|| view! { <div class="aria-lights-spacer" aria-hidden="true"></div> })}
-                    <Capsule class="l-chrome__toggle c-capsule--circle">
+                    <Capsule size=CapsuleSize::Round class="l-chrome__toggle">
                         {move || {
                             let hidden = state.nav_hidden.get();
                             let (icon, label, variant) = if hidden {
@@ -402,7 +402,6 @@ fn App() -> impl IntoView {
                                             }
                                         })
                                         placeholder=placeholder
-                                        width=174
                                         on_input=Callback::new(move |v| {
                                             if is_global_search {
                                                 state.search_query.set(v);
@@ -416,7 +415,7 @@ fn App() -> impl IntoView {
                         }}
                     </Capsule>
 
-                    <Capsule class="c-capsule--circle">
+                    <Capsule size=CapsuleSize::Round>
                         <ThemeToggle
                             on_change=Callback::new(move |mode: ThemeMode| {
                                 let mut next = state.settings.get_untracked();

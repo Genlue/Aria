@@ -87,14 +87,20 @@ struct MainWindowView: View {
         .sheet(item: $bindable.playlistPickerTrack) { track in
             PlaylistPickerSheet(track: track)
                 .environment(state)
+                .tint(state.accentSwiftColor)
+                .accentColor(state.accentSwiftColor)
         }
         .sheet(item: $bindable.fallbackPickerTrack) { track in
             FallbackPickerSheet(track: track)
                 .environment(state)
+                .tint(state.accentSwiftColor)
+                .accentColor(state.accentSwiftColor)
         }
         .sheet(item: $editingSidebarPlaylist) { pl in
             EditPlaylistSheet(playlist: pl)
                 .environment(state)
+                .tint(state.accentSwiftColor)
+                .accentColor(state.accentSwiftColor)
         }
         .alert("删除歌单？", isPresented: Binding(
             get: { deletingSidebarPlaylist != nil },
@@ -116,33 +122,17 @@ struct MainWindowView: View {
         state.playlists.filter(\.pinned)
     }
 
-    private var sidebarSelection: Binding<SidebarSelection?> {
-        Binding(
-            get: {
-                if state.selectedPage == .playlists,
-                   let pid = state.selectedPlaylistId,
-                   quickPlaylists.contains(where: { $0.id == pid }) {
-                    return .playlist(pid)
-                }
-                return .page(state.selectedPage)
-            },
-            set: { newValue in
-                guard let newValue else { return }
-                switch newValue {
-                case .page(let page):
-                    if page == .playlists {
-                        state.selectedPlaylistId = nil
-                    }
-                    state.navigateTo(page)
-                case .playlist(let id):
-                    state.navigateTo(.playlists, playlistId: id)
-                }
-            }
-        )
+    private var activeSidebarSelection: SidebarSelection {
+        if state.selectedPage == .playlists,
+           let pid = state.selectedPlaylistId,
+           quickPlaylists.contains(where: { $0.id == pid }) {
+            return .playlist(pid)
+        }
+        return .page(state.selectedPage)
     }
 
     private var sidebar: some View {
-        List(selection: sidebarSelection) {
+        List {
             Section {
                 Button {
                     state.navigateTo(.discover)
@@ -176,20 +166,37 @@ struct MainWindowView: View {
             if !quickPlaylists.isEmpty {
                 Section("快捷歌单") {
                     ForEach(quickPlaylists) { pl in
-                        HStack(spacing: 6) {
-                            Label {
-                                Text(pl.name)
-                                    .lineLimit(1)
-                            } icon: {
-                                Image(systemName: "pin.fill")
-                                    .foregroundStyle(state.accentSwiftColor)
+                        let isSelected = activeSidebarSelection == .playlist(pl.id)
+                        Button {
+                            state.navigateTo(.playlists, playlistId: pl.id)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Label {
+                                    Text(pl.name)
+                                        .fontWeight(isSelected ? .semibold : .regular)
+                                        .foregroundStyle(isSelected ? state.accentSwiftColor : .primary)
+                                        .lineLimit(1)
+                                } icon: {
+                                    Image(systemName: "pin.fill")
+                                        .foregroundStyle(state.accentSwiftColor)
+                                }
+                                Spacer(minLength: 4)
+                                Text("\(pl.tracks.count)")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(isSelected ? state.accentSwiftColor.opacity(0.85) : .secondary)
                             }
-                            Spacer(minLength: 4)
-                            Text("\(pl.tracks.count)")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 3)
+                            .contentShape(Rectangle())
                         }
-                        .tag(SidebarSelection.playlist(pl.id))
+                        .buttonStyle(.plain)
+                        .listRowBackground(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isSelected ? state.accentSwiftColor.opacity(0.16) : Color.clear)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 1)
+                        )
                         .contextMenu {
                             Button("播放全部") {
                                 state.playTracks(pl.tracks, startAt: 0)
@@ -219,6 +226,8 @@ struct MainWindowView: View {
             }
         }
         .listStyle(.sidebar)
+        .tint(state.accentSwiftColor)
+        .accentColor(state.accentSwiftColor)
         .safeAreaInset(edge: .bottom) {
             if let info = state.updateInfo, info.hasUpdate {
                 sidebarUpdateBanner(info: info)
@@ -255,13 +264,33 @@ struct MainWindowView: View {
     }
 
     private func sidebarRow(_ page: AppSidebarPage) -> some View {
-        Label {
-            Text(page.title)
-        } icon: {
-            Image(systemName: page.systemImage)
-                .foregroundStyle(state.accentSwiftColor)
+        let isSelected = activeSidebarSelection == .page(page)
+        return Button {
+            if page == .playlists {
+                state.selectedPlaylistId = nil
+            }
+            state.navigateTo(page)
+        } label: {
+            Label {
+                Text(page.title)
+                    .fontWeight(isSelected ? .semibold : .regular)
+                    .foregroundStyle(isSelected ? state.accentSwiftColor : .primary)
+            } icon: {
+                Image(systemName: page.systemImage)
+                    .foregroundStyle(state.accentSwiftColor)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
         }
-        .tag(SidebarSelection.page(page))
+        .buttonStyle(.plain)
+        .listRowBackground(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isSelected ? state.accentSwiftColor.opacity(0.16) : Color.clear)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 1)
+        )
     }
 
     @ViewBuilder
@@ -465,7 +494,10 @@ struct PlayerBarView: View {
                 .buttonStyle(.borderless)
                 .help("调音器 / 均衡器")
                 .popover(isPresented: Binding(get: { state.eqPopoverOpen }, set: { state.eqPopoverOpen = $0 })) {
-                    EqPopoverView().environment(state)
+                    EqPopoverView()
+                        .environment(state)
+                        .tint(state.accentSwiftColor)
+                        .accentColor(state.accentSwiftColor)
                 }
 
                 Button { state.toggleMute() } label: {
@@ -511,7 +543,10 @@ struct PlayerBarView: View {
                 .buttonStyle(.borderless)
                 .help("播放队列")
                 .popover(isPresented: Binding(get: { state.queuePopoverOpen }, set: { state.queuePopoverOpen = $0 })) {
-                    QueuePopoverView().environment(state)
+                    QueuePopoverView()
+                        .environment(state)
+                        .tint(state.accentSwiftColor)
+                        .accentColor(state.accentSwiftColor)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
