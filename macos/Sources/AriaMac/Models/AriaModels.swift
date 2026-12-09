@@ -5,7 +5,7 @@ import Foundation
 enum AriaAppInfo {
     static let repoSlug = "Genlue/Aria"
     static let repoUrl = "https://github.com/Genlue/Aria"
-    static let fallbackVersion = "1.7.8"
+    static let fallbackVersion = "1.7.9"
 
     static var currentVersion: String {
         if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
