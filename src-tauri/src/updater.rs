@@ -789,66 +789,118 @@ pub async fn download_and_install_update(
 
     let target_path: PathBuf = update_dir.join(&final_name);
     let part_path: PathBuf = update_dir.join(format!("{final_name}.part"));
+    let user_agent = format!("Aria-Music-Player/{}", current_app_version());
 
-    let dl_client = client.clone();
-    let resp = dl_client
-        .get(url)
-        .header(
-            "User-Agent",
-            format!("Aria-Music-Player/{}", current_app_version()),
-        )
-        .timeout(Duration::from_secs(300))
-        .send()
-        .await
-        .map_err(|e| format!("下载更新安装包失败: {e}"))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("下载更新包返回 HTTP {}", resp.status()));
+    // Build dedicated download clients without a short 20s client-level timeout:
+    // 1. System-proxy client first (honours Windows/macOS system proxy when configured, direct otherwise)
+    // 2. Direct client (bypasses stale/broken system proxy)
+    // 3. Fresh HTTP/1.1 client (avoids HTTP/2 or pooled-connection stalls)
+    let mut download_clients: Vec<(&'static str, reqwest::Client)> = Vec::new();
+    if let Ok(c) = crate::http_utils::build_system_proxy_client(Duration::from_secs(12), None) {
+        download_clients.push(("system-proxy", c));
+    }
+    if let Ok(c) = crate::http_utils::build_direct_client(Duration::from_secs(12), None) {
+        download_clients.push(("direct", c));
+    }
+    if let Ok(c) = crate::http_utils::build_fresh_http1_client(Duration::from_secs(12), None) {
+        download_clients.push(("http1-direct", c));
+    }
+    if download_clients.is_empty() {
+        download_clients.push(("primary", client.clone()));
     }
 
-    let expected_len = resp
-        .headers()
-        .get(reqwest::header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.parse::<u64>().ok());
+    let mut last_err = String::new();
+    let mut downloaded = false;
 
-    let mut file = tokio::fs::File::create(&part_path)
-        .await
-        .map_err(|e| format!("创建临时安装包文件失败: {e}"))?;
-
-    let mut written: u64 = 0;
-    let mut stream = resp.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        match chunk {
-            Ok(bytes) => {
-                if let Err(e) = file.write_all(&bytes).await {
-                    drop(file);
-                    let _ = tokio::fs::remove_file(&part_path).await;
-                    return Err(format!("写入更新安装包失败: {e}"));
-                }
-                written += bytes.len() as u64;
-            }
+    for (label, dl_client) in download_clients {
+        let resp = match dl_client
+            .get(url)
+            .header("User-Agent", &user_agent)
+            .header("Accept", "application/octet-stream, */*")
+            .timeout(Duration::from_secs(300))
+            .send()
+            .await
+        {
+            Ok(r) => r,
             Err(e) => {
-                drop(file);
-                let _ = tokio::fs::remove_file(&part_path).await;
-                return Err(format!("下载流中断: {e}"));
+                last_err = format!("下载更新安装包失败 ({label}): {e}");
+                continue;
+            }
+        };
+
+        if !resp.status().is_success() {
+            last_err = format!("下载更新包返回 HTTP {} ({label})", resp.status());
+            continue;
+        }
+
+        let expected_len = resp
+            .headers()
+            .get(reqwest::header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<u64>().ok());
+
+        let mut file = tokio::fs::File::create(&part_path)
+            .await
+            .map_err(|e| format!("创建临时安装包文件失败: {e}"))?;
+
+        let mut written: u64 = 0;
+        let mut stream = resp.bytes_stream();
+        let mut stream_err: Option<String> = None;
+        while let Some(chunk) = stream.next().await {
+            match chunk {
+                Ok(bytes) => {
+                    if let Err(e) = file.write_all(&bytes).await {
+                        drop(file);
+                        let _ = tokio::fs::remove_file(&part_path).await;
+                        return Err(format!("写入更新安装包失败: {e}"));
+                    }
+                    written += bytes.len() as u64;
+                }
+                Err(e) => {
+                    stream_err = Some(format!("下载流中断 ({label}): {e}"));
+                    break;
+                }
             }
         }
-    }
 
-    file.flush().await.map_err(|e| e.to_string())?;
-    drop(file);
-
-    if written < 32 * 1024 {
-        let _ = tokio::fs::remove_file(&part_path).await;
-        return Err(format!("下载的安装包体积异常 ({written} bytes)"));
-    }
-
-    if let Some(exp) = expected_len {
-        if exp > 0 && written != exp {
+        if let Some(err) = stream_err {
+            drop(file);
             let _ = tokio::fs::remove_file(&part_path).await;
-            return Err(format!("安装包下载不完整 ({written} / {exp} bytes)"));
+            last_err = err;
+            continue;
         }
+
+        if let Err(e) = file.flush().await {
+            drop(file);
+            let _ = tokio::fs::remove_file(&part_path).await;
+            return Err(format!("刷新安装包缓存失败: {e}"));
+        }
+        drop(file);
+
+        if written < 32 * 1024 {
+            let _ = tokio::fs::remove_file(&part_path).await;
+            last_err = format!("下载的安装包体积异常 ({written} bytes, {label})");
+            continue;
+        }
+
+        if let Some(exp) = expected_len {
+            if exp > 0 && written != exp {
+                let _ = tokio::fs::remove_file(&part_path).await;
+                last_err = format!("安装包下载不完整 ({written} / {exp} bytes, {label})");
+                continue;
+            }
+        }
+
+        downloaded = true;
+        break;
+    }
+
+    if !downloaded {
+        return Err(if last_err.is_empty() {
+            "下载更新安装包失败".to_string()
+        } else {
+            last_err
+        });
     }
 
     if target_path.exists() {
@@ -877,18 +929,45 @@ fn launch_installer(path: &PathBuf) -> Result<(), String> {
         .map(|s| s.eq_ignore_ascii_case("msi"))
         .unwrap_or(false);
 
-    if is_msi {
-        std::process::Command::new("msiexec")
-            .arg("/i")
-            .arg(path)
-            .spawn()
-            .map_err(|e| format!("启动 MSI 安装程序失败: {e}"))?;
-    } else {
-        std::process::Command::new(path)
-            .spawn()
-            .map_err(|e| format!("启动 Setup 安装程序失败: {e}"))?;
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        if is_msi {
+            std::process::Command::new("msiexec")
+                .arg("/i")
+                .arg(path)
+                .spawn()
+                .map_err(|e| format!("启动 MSI 安装程序失败: {e}"))?;
+        } else {
+            // Use `cmd /C start "" <path>` so Windows launches via ShellExecute,
+            // properly triggering UAC elevation instead of failing with os error 740.
+            std::process::Command::new("cmd")
+                .args(["/C", "start", ""])
+                .arg(path)
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .map_err(|e| format!("启动 Setup 安装程序失败: {e}"))?;
+        }
+        return Ok(());
     }
-    Ok(())
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        if is_msi {
+            std::process::Command::new("msiexec")
+                .arg("/i")
+                .arg(path)
+                .spawn()
+                .map_err(|e| format!("启动 MSI 安装程序失败: {e}"))?;
+        } else {
+            std::process::Command::new(path)
+                .spawn()
+                .map_err(|e| format!("启动 Setup 安装程序失败: {e}"))?;
+        }
+        Ok(())
+    }
 }
 
 pub fn open_external_url(url: &str) -> Result<(), String> {

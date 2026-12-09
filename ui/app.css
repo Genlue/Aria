@@ -257,14 +257,16 @@
    B 的非线性 + A 的弹跳融合弹簧（RK4 实时驱动）：从底部悬浮播放栏抽拉变形覆盖全屏
    ========================================================================== */
 
-.aria-shell .l-main,
-.aria-shell .l-nav {
+.aria-shell[data-np-morph-active="1"] .l-main,
+.aria-shell[data-np-morph-active="1"] .l-nav {
   transform-origin: center center;
   transform: scale(calc(1 - 0.032 * var(--aria-np-morph, 0)));
   will-change: transform;
 }
 
-.aria-shell .aria-player-dock {
+/* 仅在沉浸抽屉展开/拖拽/收起形变期间启用 opacity/transform 与 will-change，
+   静止态绝不对 .aria-player-dock 设置 will-change: opacity，避免生成 Backdrop Root 阻断 .c-playerbar 的玻璃模糊 */
+.aria-shell[data-np-morph-active="1"] .aria-player-dock {
   opacity: var(--aria-np-dock-fade, 1);
   transform-origin: center bottom;
   transform: scale(

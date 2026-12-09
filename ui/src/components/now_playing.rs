@@ -194,12 +194,21 @@ fn apply_morph_vars(drawer_el: &web_sys::HtmlElement, p: f64, rect: MorphRect) {
         .and_then(|d| d.query_selector(".aria-shell").ok().flatten())
         .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
     {
-        let dock_fade = 1.0 - smoothstep(0.0, 0.22, pc);
-        let dock_bounce = (-p).clamp(0.0, 0.08);
+        let active = p.abs() > 0.0005;
         let s = shell_el.style();
-        let _ = s.set_property("--aria-np-morph", &format!("{pc:.4}"));
-        let _ = s.set_property("--aria-np-dock-fade", &format!("{dock_fade:.4}"));
-        let _ = s.set_property("--aria-np-dock-bounce", &format!("{dock_bounce:.4}"));
+        if active {
+            let dock_fade = 1.0 - smoothstep(0.0, 0.22, pc);
+            let dock_bounce = (-p).clamp(0.0, 0.08);
+            let _ = shell_el.set_attribute("data-np-morph-active", "1");
+            let _ = s.set_property("--aria-np-morph", &format!("{pc:.4}"));
+            let _ = s.set_property("--aria-np-dock-fade", &format!("{dock_fade:.4}"));
+            let _ = s.set_property("--aria-np-dock-bounce", &format!("{dock_bounce:.4}"));
+        } else {
+            let _ = shell_el.remove_attribute("data-np-morph-active");
+            let _ = s.remove_property("--aria-np-morph");
+            let _ = s.remove_property("--aria-np-dock-fade");
+            let _ = s.remove_property("--aria-np-dock-bounce");
+        }
     }
 }
 
