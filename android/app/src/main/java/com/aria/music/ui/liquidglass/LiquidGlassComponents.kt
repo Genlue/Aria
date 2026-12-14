@@ -63,6 +63,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -262,6 +263,7 @@ fun LiquidGlassFloatingTopBar(
     onBack: (() -> Unit)? = null,
     backdrop: LayerBackdrop? = LocalLiquidBackdrop.current,
     wrapTrailingInCapsule: Boolean = false,
+    centerTitle: Boolean = true,
     trailing: (@Composable RowScope.() -> Unit)? = null,
     bottomContent: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
@@ -271,6 +273,11 @@ fun LiquidGlassFloatingTopBar(
     val startClearance = LocalLiquidContentPadding.current.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr)
     val resolvedBackdrop = backdrop ?: LocalCrystalBackdrop.current
     var measuredHeightPx by remember { mutableIntStateOf(0) }
+    var leadingWidthPx by remember { mutableIntStateOf(0) }
+    var trailingWidthPx by remember { mutableIntStateOf(0) }
+    val leadingDp = with(density) { leadingWidthPx.toDp() }
+    val trailingDp = with(density) { trailingWidthPx.toDp() }
+    val symmetricClearance = maxOf(leadingDp, trailingDp).let { if (it > 0.dp) it + 10.dp else 0.dp }
     val veilHeight = if (measuredHeightPx > 0) {
         with(density) { measuredHeightPx.toDp() }
     } else {
@@ -295,15 +302,18 @@ fun LiquidGlassFloatingTopBar(
                     .padding(start = startClearance)
                     .padding(bottom = if (bottomContent != null) 10.dp else 6.dp),
             ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(GlassGeneratedTokens.Metrics.toolbarHeight + 4.dp)
-                            .padding(horizontal = GlassGeneratedTokens.Spacing.s7),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s4),
-                    ) {
-                        if (onBack != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(GlassGeneratedTokens.Metrics.toolbarHeight + 4.dp)
+                        .padding(horizontal = GlassGeneratedTokens.Spacing.s7),
+                ) {
+                    if (onBack != null) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .onSizeChanged { leadingWidthPx = it.width },
+                        ) {
                             GlassFloatingCapsule(circle = true) {
                                 Box(
                                     modifier = Modifier
@@ -326,30 +336,44 @@ fun LiquidGlassFloatingTopBar(
                                 }
                             }
                         }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.Center,
-                        ) {
+                    }
+                    Column(
+                        modifier = Modifier
+                            .align(if (centerTitle) Alignment.Center else Alignment.CenterStart)
+                            .padding(
+                                start = if (centerTitle) symmetricClearance else if (leadingDp > 0.dp) leadingDp + 12.dp else 0.dp,
+                                end = if (centerTitle) symmetricClearance else if (trailingDp > 0.dp) trailingDp + 12.dp else 0.dp,
+                            ),
+                        horizontalAlignment = if (centerTitle) Alignment.CenterHorizontally else Alignment.Start,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            text = title,
+                            color = colors.textGlass1,
+                            fontSize = if (centerTitle) GlassGeneratedTokens.Typography.fs17 else if (onBack != null) GlassGeneratedTokens.Typography.fs17 else GlassGeneratedTokens.Typography.fs22,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.3).sp,
+                            textAlign = if (centerTitle) TextAlign.Center else TextAlign.Start,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (!subtitle.isNullOrBlank()) {
                             Text(
-                                text = title,
-                                color = colors.textGlass1,
-                                fontSize = if (onBack != null) GlassGeneratedTokens.Typography.fs17 else GlassGeneratedTokens.Typography.fs22,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.3).sp,
+                                text = subtitle,
+                                color = colors.textGlass3,
+                                fontSize = GlassGeneratedTokens.Typography.fs11,
+                                textAlign = if (centerTitle) TextAlign.Center else TextAlign.Start,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (!subtitle.isNullOrBlank()) {
-                                Text(
-                                    text = subtitle,
-                                    color = colors.textGlass3,
-                                    fontSize = GlassGeneratedTokens.Typography.fs11,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
                         }
-                        if (trailing != null) {
+                    }
+                    if (trailing != null) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .onSizeChanged { trailingWidthPx = it.width },
+                        ) {
                             if (wrapTrailingInCapsule) {
                                 GlassFloatingCapsule(circle = false, content = trailing)
                             } else {
@@ -361,6 +385,7 @@ fun LiquidGlassFloatingTopBar(
                             }
                         }
                     }
+                }
                 if (bottomContent != null) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
