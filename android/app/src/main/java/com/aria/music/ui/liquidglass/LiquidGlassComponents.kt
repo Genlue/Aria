@@ -66,6 +66,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -84,9 +85,14 @@ import com.glassdesign.glass.GlassWallpaperBackground
 import com.glassdesign.glass.LocalCrystalBackdrop
 import com.glassdesign.glass.glassCapsuleShape
 import com.glassdesign.glass.glassShape
+import com.glassdesign.glass.restrainedLiquidGlass
 import com.glassdesign.theme.GlassTheme
+import com.glassdesign.theme.LocalGlassBackdrop
 import com.glassdesign.theme.ResolvedGlassTier
 import com.glassdesign.tokens.GlassGeneratedTokens
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop as rememberStageBackdrop
+import com.kyant.backdrop.shadow.Shadow
 
 /**
  * GlassDesign v0.15.7 Android component layer for Aria.
@@ -272,6 +278,10 @@ fun LiquidGlassFloatingTopBar(
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val startClearance = LocalLiquidContentPadding.current.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr)
     val resolvedBackdrop = backdrop ?: LocalCrystalBackdrop.current
+    val useLiveStageBackdrop = resolvedBackdrop != null && GlassTheme.resolvedTier != ResolvedGlassTier.SolidFallback
+    // Record the blurred + misted GlassTopVeil output into a dedicated Backdrop so floating top-bar
+    // capsules sample the veiled layer instead of punching an X-ray hole through the progressive blur.
+    val veiledTopBackdrop = rememberStageBackdrop()
     var measuredHeightPx by remember { mutableIntStateOf(0) }
     var leadingWidthPx by remember { mutableIntStateOf(0) }
     var trailingWidthPx by remember { mutableIntStateOf(0) }
@@ -284,16 +294,26 @@ fun LiquidGlassFloatingTopBar(
         statusTop + GlassGeneratedTokens.Metrics.toolbarHeight + 10.dp
     }
 
-    CompositionLocalProvider(
-        LocalLiquidBackdrop provides resolvedBackdrop,
-        LocalCrystalBackdrop provides resolvedBackdrop,
-    ) {
-        Box(modifier = modifier.fillMaxWidth()) {
-            // Unbounded progressive top veil strictly underneath floating capsules & controls.
+    Box(modifier = modifier.fillMaxWidth()) {
+        // Unbounded progressive top veil strictly underneath floating capsules & controls.
+        CompositionLocalProvider(
+            LocalGlassBackdrop provides null,
+            LocalCrystalBackdrop provides resolvedBackdrop,
+        ) {
             GlassTopVeil(
-                modifier = Modifier.align(Alignment.TopCenter),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .then(if (useLiveStageBackdrop) Modifier.layerBackdrop(veiledTopBackdrop) else Modifier),
                 height = veilHeight,
             )
+        }
+        // Floating top capsules sample veiledTopBackdrop via GlassTheme.backdrop (restrainedLiquidGlass)
+        // and never bypass GlassTopVeil through legacy LocalCrystalBackdrop / LocalLiquidBackdrop.
+        CompositionLocalProvider(
+            LocalGlassBackdrop provides if (useLiveStageBackdrop) veiledTopBackdrop else null,
+            LocalLiquidBackdrop provides null,
+            LocalCrystalBackdrop provides null,
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -503,8 +523,12 @@ fun LiquidGlassButton(
     content: @Composable RowScope.() -> Unit,
 ) {
     val colors = GlassTheme.colors
+    val stageBackdrop = GlassTheme.backdrop
+    val resolvedTier = GlassTheme.resolvedTier
+    val intensity = GlassTheme.optics.glassIntensity.coerceIn(0.2f, 1.4f)
     val shape = remember { BottomBarSquircleShape(CornerSize(50), smoothing = 0.6f) }
     val pressState = rememberInteractiveHighlightState()
+    val isTinted = accent || tint != Color.Unspecified
     val resolvedBg = when {
         tint != Color.Unspecified -> tint
         accent -> colors.accent
@@ -515,6 +539,37 @@ fun LiquidGlassButton(
         accent -> colors.textOnAccent
         else -> colors.textPrimary
     }
+    val surfaceModifier = if (!isTinted && stageBackdrop != null && resolvedTier != ResolvedGlassTier.SolidFallback) {
+        Modifier.restrainedLiquidGlass(
+            backdrop = stageBackdrop,
+            shape = { shape },
+            tint = colors.glassRgb.copy(alpha = if (colors.isDark) 0.44f else 0.52f),
+            blurRadius = 6.dp,
+            refractionHeight = 12.dp,
+            refractionAmount = 16.dp,
+            intensity = intensity,
+            fullRefraction = resolvedTier == ResolvedGlassTier.FullRefraction,
+            isDark = colors.isDark,
+            shadow = Shadow(
+                radius = 12.dp,
+                offset = DpOffset(0.dp, 3.dp),
+                color = Color.Black.copy(alpha = if (colors.isDark) 0.26f else 0.11f),
+                alpha = 0.58f,
+            ),
+        )
+    } else {
+        Modifier
+            .clip(shape)
+            .liquidGlassSurface(
+                shape = shape,
+                tint = resolvedBg,
+                highlightAlpha = if (colors.isDark) {
+                    if (isTinted) 1.0f else 0.85f
+                } else {
+                    if (isTinted) 0.72f else 0.65f
+                },
+            )
+    }
     Row(
         modifier = modifier
             .defaultMinSize(minHeight = 40.dp)
@@ -522,19 +577,10 @@ fun LiquidGlassButton(
             .interactiveHighlight(
                 state = pressState,
                 shape = shape,
-                highlightColor = if (accent || tint != Color.Unspecified) Color.White else Color.Unspecified,
+                highlightColor = if (isTinted) Color.White else Color.Unspecified,
                 enabled = enabled,
             )
-            .clip(shape)
-            .liquidGlassSurface(
-                shape = shape,
-                tint = resolvedBg,
-                highlightAlpha = if (colors.isDark) {
-                    if (accent || tint != Color.Unspecified) 1.0f else 0.85f
-                } else {
-                    if (accent || tint != Color.Unspecified) 0.72f else 0.65f
-                },
-            )
+            .then(surfaceModifier)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -564,6 +610,9 @@ fun LiquidGlassIconButton(
     tint: Color = Color.Unspecified,
 ) {
     val colors = GlassTheme.colors
+    val stageBackdrop = GlassTheme.backdrop
+    val resolvedTier = GlassTheme.resolvedTier
+    val intensity = GlassTheme.optics.glassIntensity.coerceIn(0.2f, 1.4f)
     val pressState = rememberInteractiveHighlightState()
     val bg = if (highlighted) colors.accentSoft else colors.surfaceControl
     val fg = when {
@@ -571,14 +620,31 @@ fun LiquidGlassIconButton(
         highlighted -> colors.accent
         else -> colors.textPrimary
     }
-    Box(
-        modifier = modifier
-            .size(size)
-            .interactiveHighlight(
-                state = pressState,
-                shape = CircleShape,
-                highlightColor = if (highlighted) colors.accent else Color.Unspecified,
-            )
+    val surfaceModifier = if (stageBackdrop != null && resolvedTier != ResolvedGlassTier.SolidFallback) {
+        val glassTint = if (highlighted) {
+            colors.accent.copy(alpha = if (colors.isDark) 0.28f else 0.16f)
+        } else {
+            colors.glassRgb.copy(alpha = if (colors.isDark) 0.44f else 0.52f)
+        }
+        Modifier.restrainedLiquidGlass(
+            backdrop = stageBackdrop,
+            shape = { CircleShape },
+            tint = glassTint,
+            blurRadius = 6.dp,
+            refractionHeight = 12.dp,
+            refractionAmount = 16.dp,
+            intensity = intensity,
+            fullRefraction = resolvedTier == ResolvedGlassTier.FullRefraction,
+            isDark = colors.isDark,
+            shadow = Shadow(
+                radius = 12.dp,
+                offset = DpOffset(0.dp, 3.dp),
+                color = Color.Black.copy(alpha = if (colors.isDark) 0.26f else 0.11f),
+                alpha = 0.58f,
+            ),
+        )
+    } else {
+        Modifier
             .clip(CircleShape)
             .liquidGlassSurface(
                 shape = CircleShape,
@@ -589,6 +655,16 @@ fun LiquidGlassIconButton(
                     if (highlighted) 0.72f else 0.62f
                 },
             )
+    }
+    Box(
+        modifier = modifier
+            .size(size)
+            .interactiveHighlight(
+                state = pressState,
+                shape = CircleShape,
+                highlightColor = if (highlighted) colors.accent else Color.Unspecified,
+            )
+            .then(surfaceModifier)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -617,10 +693,36 @@ fun LiquidGlassChip(
     backdrop: LiquidBackdrop? = null,
 ) {
     val colors = GlassTheme.colors
+    val stageBackdrop = GlassTheme.backdrop
+    val resolvedTier = GlassTheme.resolvedTier
+    val intensity = GlassTheme.optics.glassIntensity.coerceIn(0.2f, 1.4f)
     val shape = remember { BottomBarSquircleShape(CornerSize(50), smoothing = 0.6f) }
     val pressState = rememberInteractiveHighlightState()
     val fg = if (selected) selectedTint else colors.textPrimary
-    val surfaceModifier = if (backdrop != null) {
+    val surfaceModifier = if (stageBackdrop != null && resolvedTier != ResolvedGlassTier.SolidFallback) {
+        val glassTint = if (selected) {
+            selectedTint.copy(alpha = if (colors.isDark) 0.30f else 0.18f)
+        } else {
+            colors.glassRgb.copy(alpha = if (colors.isDark) 0.42f else 0.52f)
+        }
+        Modifier.restrainedLiquidGlass(
+            backdrop = stageBackdrop,
+            shape = { shape },
+            tint = glassTint,
+            blurRadius = 6.dp,
+            refractionHeight = 10.dp,
+            refractionAmount = 14.dp,
+            intensity = intensity,
+            fullRefraction = resolvedTier == ResolvedGlassTier.FullRefraction,
+            isDark = colors.isDark,
+            shadow = Shadow(
+                radius = 10.dp,
+                offset = DpOffset(0.dp, 2.dp),
+                color = Color.Black.copy(alpha = if (colors.isDark) 0.24f else 0.10f),
+                alpha = 0.55f,
+            ),
+        )
+    } else if (backdrop != null) {
         val glassTint = if (selected) {
             selectedTint.copy(alpha = if (colors.isDark) 0.28f else 0.18f)
         } else {
@@ -741,8 +843,29 @@ fun LiquidGlassSearchBar(
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val colors = GlassTheme.colors
+    val stageBackdrop = GlassTheme.backdrop
+    val resolvedTier = GlassTheme.resolvedTier
+    val intensity = GlassTheme.optics.glassIntensity.coerceIn(0.2f, 1.4f)
     val shape = glassCapsuleShape()
-    val barSurfaceModifier = if (backdrop != null) {
+    val barSurfaceModifier = if (stageBackdrop != null && resolvedTier != ResolvedGlassTier.SolidFallback) {
+        Modifier.restrainedLiquidGlass(
+            backdrop = stageBackdrop,
+            shape = { shape },
+            tint = colors.glassRgb.copy(alpha = if (colors.isDark) 0.42f else 0.50f),
+            blurRadius = 6.dp,
+            refractionHeight = 12.dp,
+            refractionAmount = 16.dp,
+            intensity = intensity,
+            fullRefraction = resolvedTier == ResolvedGlassTier.FullRefraction,
+            isDark = colors.isDark,
+            shadow = Shadow(
+                radius = 12.dp,
+                offset = DpOffset(0.dp, 3.dp),
+                color = Color.Black.copy(alpha = if (colors.isDark) 0.28f else 0.10f),
+                alpha = 0.55f,
+            ),
+        )
+    } else if (backdrop != null) {
         Modifier.liquidGlass(
             backdrop = backdrop,
             shape = shape,

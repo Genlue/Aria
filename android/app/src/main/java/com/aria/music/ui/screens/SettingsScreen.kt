@@ -106,7 +106,6 @@ import com.aria.music.ui.liquidglass.rememberLayerBackdrop
 import com.glassdesign.components.GlassCollapsibleSearchBar
 import com.glassdesign.components.GlassDivider
 import com.glassdesign.components.rememberGlassCollapsibleCapsuleState
-import com.glassdesign.glass.LocalCrystalBackdrop
 import com.glassdesign.glass.glassShape
 import com.glassdesign.theme.GlassTheme
 import com.glassdesign.tokens.GlassGeneratedTokens
@@ -448,7 +447,6 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                 .onGloballyPositioned { topChromeHeightPx = it.size.height },
             bottomContent = if (settings != null && settingsQuery.trim().isEmpty() && !wideScreen) {
                 {
-                    val topVeilBackdrop = LocalCrystalBackdrop.current
                     val selected = SettingsCategory.entries.getOrElse(selectedCategory) { SettingsCategory.AUDIO }
                     LazyRow(
                         state = tabRowState,
@@ -463,8 +461,7 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                                     scope.launch { pagerState.animateScrollToPage(idx) }
                                 },
                                 leadingIcon = category.icon,
-                                label = category.label,
-                                backdrop = topVeilBackdrop
+                                label = category.label
                             )
                         }
                     }

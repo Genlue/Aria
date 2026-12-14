@@ -54,7 +54,6 @@ import com.aria.music.ui.liquidglass.LiquidGlassSearchBar
 import com.aria.music.ui.liquidglass.LocalLiquidContentPadding
 import com.aria.music.ui.liquidglass.rememberLayerBackdrop
 import com.glassdesign.components.GlassCard
-import com.glassdesign.glass.LocalCrystalBackdrop
 import com.glassdesign.theme.GlassTheme
 import com.glassdesign.tokens.GlassGeneratedTokens
 
@@ -180,7 +179,6 @@ fun SearchScreen(state: AriaUiState, vm: AriaViewModel) {
                 .align(Alignment.TopCenter)
                 .onGloballyPositioned { topChromeHeightPx = it.size.height },
             bottomContent = {
-                val topVeilBackdrop = LocalCrystalBackdrop.current
                 LiquidGlassSearchBar(
                     query = state.searchQuery,
                     onQueryChange = { vm.updateSearchQuery(it) },
@@ -214,8 +212,7 @@ fun SearchScreen(state: AriaUiState, vm: AriaViewModel) {
                         LiquidGlassChip(
                             selected = state.searchSource == code,
                             onClick = { vm.updateSearchSource(code) },
-                            label = label,
-                            backdrop = topVeilBackdrop
+                            label = label
                         )
                     }
                 }
