@@ -65,13 +65,10 @@ import androidx.compose.ui.zIndex
 import com.glassdesign.ffi.FfiOverlayKind
 import com.glassdesign.ffi.FfiOverlayStack
 import com.glassdesign.ffi.GlassCoreBridge
-import com.glassdesign.glass.LocalCrystalBackdrop
 import com.glassdesign.glass.SurfaceKind
 import com.glassdesign.glass.glassAsymmetricShape
 import com.glassdesign.glass.glassShape
 import com.glassdesign.glass.glassSurface
-import com.glassdesign.glass.liquidGlass
-import com.glassdesign.theme.ResolvedGlassTier
 import com.glassdesign.icons.GlassIcon
 import com.glassdesign.theme.GlassTheme
 import com.glassdesign.tokens.GlassGeneratedTokens
@@ -253,22 +250,20 @@ fun GlassDrawer(
     )
     if (!open && progress <= 0.004f) return
 
-    val drawerShape = remember(side) {
-        if (side == DrawerSide.Left) {
-            glassAsymmetricShape(
-                topStart = 0.dp,
-                topEnd = GlassGeneratedTokens.Radii.xl,
-                bottomEnd = GlassGeneratedTokens.Radii.xl,
-                bottomStart = 0.dp,
-            )
-        } else {
-            glassAsymmetricShape(
-                topStart = GlassGeneratedTokens.Radii.xl,
-                topEnd = 0.dp,
-                bottomEnd = 0.dp,
-                bottomStart = GlassGeneratedTokens.Radii.xl,
-            )
-        }
+    val drawerShape = if (side == DrawerSide.Left) {
+        glassAsymmetricShape(
+            topStart = 0.dp,
+            topEnd = GlassGeneratedTokens.Radii.xl,
+            bottomEnd = GlassGeneratedTokens.Radii.xl,
+            bottomStart = 0.dp,
+        )
+    } else {
+        glassAsymmetricShape(
+            topStart = GlassGeneratedTokens.Radii.xl,
+            topEnd = 0.dp,
+            bottomEnd = 0.dp,
+            bottomStart = GlassGeneratedTokens.Radii.xl,
+        )
     }
 
     Box(modifier = Modifier.fillMaxSize().zIndex(z)) {
@@ -302,35 +297,10 @@ fun GlassDrawer(
                     }
                     IntOffset(dx, 0)
                 }
-                .then(
-                    run {
-                        val crystalBackdrop = LocalCrystalBackdrop.current
-                        val tier = GlassTheme.resolvedTier
-                        if (crystalBackdrop != null && tier != ResolvedGlassTier.SolidFallback) {
-                            val optics = GlassTheme.optics.opticsFor(SurfaceKind.Sheet)
-                            Modifier.liquidGlass(
-                                backdrop = crystalBackdrop,
-                                shape = drawerShape,
-                                blurRadius = 18.dp,
-                                refractionHeight = optics.band.toFloat().coerceIn(8f, 28f).dp,
-                                refractionAmount = optics.amount.toFloat().coerceIn(8f, 24f).dp,
-                                tint = colors.glassRgb.copy(alpha = if (colors.isDark) 0.42f else 0.48f),
-                                vibrancySaturation = 1.45f,
-                                highlightAlpha = if (colors.isDark) 0.78f else 0.96f,
-                                drawShadow = true,
-                                depthEffect = 0.28f,
-                                chromaticAberration = optics.dispersion.toFloat().coerceIn(0f, 0.35f),
-                                innerGlowAlpha = 0.85f,
-                                livePositionTracking = true,
-                            )
-                        } else {
-                            Modifier.glassSurface(
-                                surface = SurfaceKind.Sheet,
-                                shape = drawerShape,
-                                cornerRadius = GlassGeneratedTokens.Radii.xl,
-                            )
-                        }
-                    },
+                .glassSurface(
+                    surface = SurfaceKind.Sheet,
+                    shape = drawerShape,
+                    cornerRadius = GlassGeneratedTokens.Radii.xl,
                 )
                 .statusBarsPadding()
                 .navigationBarsPadding()

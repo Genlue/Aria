@@ -103,7 +103,11 @@ import com.glassdesign.components.GlassNavItem
 import com.glassdesign.components.GlassNavSection
 import com.glassdesign.glass.LocalCrystalBackdrop
 import com.glassdesign.theme.GlassTheme
+import com.glassdesign.theme.LocalGlassBackdrop
+import com.glassdesign.theme.ResolvedGlassTier
 import com.glassdesign.tokens.GlassGeneratedTokens
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop as rememberStageBackdrop
 import com.aria.music.ui.screens.DiscoverScreen
 import com.aria.music.ui.screens.LibraryScreen
 import com.aria.music.ui.screens.NowPlayingScreen
@@ -164,6 +168,8 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val rootBackdrop = rememberLayerBackdrop()
+                val rootStageBackdrop = rememberStageBackdrop()
+                val useLiveStageBackdrop = GlassTheme.resolvedTier != ResolvedGlassTier.SolidFallback
                 val screenWidth = LocalConfiguration.current.screenWidthDp
                 val wideScreen = screenWidth >= 840
                 val useFloatingLeftDock = wideScreen && screenWidth < 1200
@@ -188,6 +194,7 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(
                     LocalLiquidBackdrop provides rootBackdrop,
                     LocalCrystalBackdrop provides rootBackdrop,
+                    LocalGlassBackdrop provides if (useLiveStageBackdrop) rootStageBackdrop else null,
                     LocalLiquidContentPadding provides PaddingValues(
                         start = if (useFloatingLeftDock) shellNavWidth else 0.dp,
                         bottom = bottomOverlayClearance
@@ -264,6 +271,7 @@ class MainActivity : ComponentActivity() {
                                         shape = RoundedCornerShape((24f * pClamp).dp)
                                     }
                                 }
+                                .then(if (useLiveStageBackdrop) Modifier.layerBackdrop(rootStageBackdrop) else Modifier)
                                 .layerBackdropSource(rootBackdrop)
                         ) {
                             LiquidGlassAmbientBackground(
@@ -333,7 +341,11 @@ class MainActivity : ComponentActivity() {
                                         .weight(1f)
                                         .fillMaxHeight()
                                 ) {
-                                    CompositionLocalProvider(LocalLiquidBackdrop provides null, LocalCrystalBackdrop provides null) {
+                                    CompositionLocalProvider(
+                                        LocalLiquidBackdrop provides null,
+                                        LocalCrystalBackdrop provides null,
+                                        LocalGlassBackdrop provides null,
+                                    ) {
                                         when (state.activeTab) {
                                             MainTab.DISCOVER -> DiscoverScreen(state, vm)
                                             MainTab.SEARCH -> SearchScreen(state, vm)
@@ -477,8 +489,8 @@ class MainActivity : ComponentActivity() {
                                     .liquidGlass(
                                         backdrop = rootBackdrop,
                                         shape = snackbarShape,
-                                        blurRadius = 18.dp,
-                                        chromaticAberration = 0.3f
+                                        blurRadius = 10.dp,
+                                        chromaticAberration = 0f
                                     )
                                     .padding(horizontal = 18.dp, vertical = 10.dp)
                             ) {

@@ -270,10 +270,6 @@ fun LiquidGlassFloatingTopBar(
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val startClearance = LocalLiquidContentPadding.current.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr)
     val resolvedBackdrop = backdrop ?: LocalCrystalBackdrop.current
-    val topVeilBackdrop = rememberLayerBackdrop()
-    val recordTopVeil = resolvedBackdrop != null &&
-        GlassTheme.resolvedTier != ResolvedGlassTier.SolidFallback &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     var measuredHeightPx by remember { mutableIntStateOf(0) }
     val veilHeight = if (measuredHeightPx > 0) {
         with(density) { measuredHeightPx.toDp() }
@@ -286,24 +282,19 @@ fun LiquidGlassFloatingTopBar(
         LocalCrystalBackdrop provides resolvedBackdrop,
     ) {
         Box(modifier = modifier.fillMaxWidth()) {
+            // Unbounded progressive top veil strictly underneath floating capsules & controls.
             GlassTopVeil(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .layerBackdropSource(topVeilBackdrop),
+                modifier = Modifier.align(Alignment.TopCenter),
                 height = veilHeight,
             )
-            CompositionLocalProvider(
-                LocalCrystalBackdrop provides if (recordTopVeil) topVeilBackdrop else resolvedBackdrop,
-                LocalLiquidBackdrop provides if (recordTopVeil) topVeilBackdrop else resolvedBackdrop,
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged { measuredHeightPx = it.height }
+                    .statusBarsPadding()
+                    .padding(start = startClearance)
+                    .padding(bottom = if (bottomContent != null) 10.dp else 6.dp),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onSizeChanged { measuredHeightPx = it.height }
-                        .statusBarsPadding()
-                        .padding(start = startClearance)
-                        .padding(bottom = if (bottomContent != null) 10.dp else 6.dp),
-                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -370,13 +361,12 @@ fun LiquidGlassFloatingTopBar(
                             }
                         }
                     }
-                    if (bottomContent != null) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            content = bottomContent,
-                        )
-                    }
+                if (bottomContent != null) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        content = bottomContent,
+                    )
                 }
             }
         }
@@ -514,7 +504,11 @@ fun LiquidGlassButton(
             .liquidGlassSurface(
                 shape = shape,
                 tint = resolvedBg,
-                highlightAlpha = if (accent || tint != Color.Unspecified) 1.20f else 0.95f,
+                highlightAlpha = if (colors.isDark) {
+                    if (accent || tint != Color.Unspecified) 1.0f else 0.85f
+                } else {
+                    if (accent || tint != Color.Unspecified) 0.72f else 0.65f
+                },
             )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -564,7 +558,11 @@ fun LiquidGlassIconButton(
             .liquidGlassSurface(
                 shape = CircleShape,
                 tint = bg,
-                highlightAlpha = if (highlighted) 1.18f else 0.92f,
+                highlightAlpha = if (colors.isDark) {
+                    if (highlighted) 1.0f else 0.82f
+                } else {
+                    if (highlighted) 0.72f else 0.62f
+                },
             )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -601,21 +599,21 @@ fun LiquidGlassChip(
         val glassTint = if (selected) {
             selectedTint.copy(alpha = if (colors.isDark) 0.28f else 0.18f)
         } else {
-            colors.glassRgb.copy(alpha = if (colors.isDark) 0.18f else 0.26f)
+            colors.glassRgb.copy(alpha = if (colors.isDark) 0.36f else 0.44f)
         }
         Modifier.liquidGlass(
             backdrop = backdrop,
             shape = shape,
-            blurRadius = 3.dp,
-            refractionHeight = 14.dp,
+            blurRadius = 6.dp,
+            refractionHeight = 12.dp,
             refractionAmount = 14.dp,
             tint = glassTint,
-            vibrancySaturation = 1.75f,
-            highlightAlpha = if (selected) 1.18f else 1.0f,
+            vibrancySaturation = 1.25f,
+            highlightAlpha = if (colors.isDark) (if (selected) 0.95f else 0.78f) else 0.65f,
             drawShadow = true,
-            depthEffect = 0.30f,
-            chromaticAberration = 0.28f,
-            innerGlowAlpha = 1f,
+            depthEffect = 0.12f,
+            chromaticAberration = 0f,
+            innerGlowAlpha = 0.40f,
         )
     } else {
         val bg = if (selected) selectedTint.copy(alpha = if (colors.isDark) 0.24f else 0.14f) else colors.surfaceControl
@@ -624,7 +622,7 @@ fun LiquidGlassChip(
             .liquidGlassSurface(
                 shape = shape,
                 tint = bg,
-                highlightAlpha = if (selected) 1.22f else 0.90f,
+                highlightAlpha = if (colors.isDark) (if (selected) 0.95f else 0.80f) else 0.62f,
             )
     }
 
@@ -723,16 +721,16 @@ fun LiquidGlassSearchBar(
         Modifier.liquidGlass(
             backdrop = backdrop,
             shape = shape,
-            blurRadius = 4.dp,
-            refractionHeight = 16.dp,
+            blurRadius = 6.dp,
+            refractionHeight = 12.dp,
             refractionAmount = 16.dp,
-            tint = colors.glassRgb.copy(alpha = if (colors.isDark) 0.16f else 0.26f),
-            vibrancySaturation = 1.75f,
-            highlightAlpha = if (colors.isDark) 1.0f else 1.06f,
+            tint = colors.glassRgb.copy(alpha = if (colors.isDark) 0.40f else 0.48f),
+            vibrancySaturation = 1.25f,
+            highlightAlpha = if (colors.isDark) 0.78f else 0.62f,
             drawShadow = true,
-            depthEffect = 0.30f,
-            chromaticAberration = 0.28f,
-            innerGlowAlpha = 1f,
+            depthEffect = 0.12f,
+            chromaticAberration = 0f,
+            innerGlowAlpha = 0.40f,
         )
     } else {
         Modifier
@@ -740,7 +738,7 @@ fun LiquidGlassSearchBar(
             .liquidGlassSurface(
                 shape = shape,
                 tint = colors.surfaceWell,
-                highlightAlpha = 0.90f,
+                highlightAlpha = if (colors.isDark) 0.78f else 0.60f,
             )
     }
     Row(

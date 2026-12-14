@@ -44,12 +44,16 @@ import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
@@ -108,6 +112,7 @@ import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.aria.music.data.PlayMode
 import com.aria.music.data.formatDurationMs
+import com.aria.music.data.sourceLabel
 import com.aria.music.data.trackKey
 import com.aria.music.ui.AriaUiState
 import com.aria.music.ui.AriaViewModel
@@ -528,6 +533,7 @@ fun NowPlayingScreen(
 
     var blurredCover by remember { mutableStateOf<Bitmap?>(null) }
     var showLyricStyleSheet by remember { mutableStateOf(false) }
+    var showMoreToolsSheet by remember { mutableStateOf(false) }
     val currentOnCollapse by rememberUpdatedState { vm.setNowPlayingExpanded(false) }
     val currentOnDragStart by rememberUpdatedState(onDragStart)
     val currentOnDragDelta by rememberUpdatedState(onDragDelta)
@@ -657,7 +663,7 @@ fun NowPlayingScreen(
                         )
                     }
 
-                    // Top bar with refractive Cover / Lyrics segmented control, source capsule, and Aa / cover-mode pill
+                    // Clean, uncluttered top bar: collapse icon, Cover/Lyrics segmented pill, and unified tools overflow button
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -666,157 +672,34 @@ fun NowPlayingScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        NowPlayingGlassIconButton(
+                        NowPlayingIconButton(
                             onClick = { vm.setNowPlayingExpanded(false) },
                             icon = Icons.Rounded.KeyboardArrowDown,
                             contentDescription = "收起",
-                            backdrop = npBackdrop,
                             size = 40.dp,
                             iconSize = 26.dp,
-                            tint = Color.White,
-                            refractionHeight = 10.dp,
-                            refractionAmount = 14.dp,
-                            chromaticAberration = 0.3f
+                            tint = Color.White.copy(alpha = 0.88f)
                         )
 
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            LiquidGlassSegmentedControl(
-                                items = remember { listOf(0 to "封面", 1 to "歌词") },
-                                selected = pagerState.currentPage,
-                                onSelect = { idx ->
-                                    scope.launch { pagerState.animateScrollToPage(idx) }
-                                },
-                                backdrop = npBackdrop,
-                                height = 36.dp,
-                                modifier = Modifier.width(152.dp)
-                            )
+                        LiquidGlassSegmentedControl(
+                            items = remember { listOf(0 to "封面", 1 to "歌词") },
+                            selected = pagerState.currentPage,
+                            onSelect = { idx ->
+                                scope.launch { pagerState.animateScrollToPage(idx) }
+                            },
+                            backdrop = npBackdrop,
+                            height = 36.dp,
+                            modifier = Modifier.width(152.dp)
+                        )
 
-                            val metaParts = buildList {
-                                (state.activeSourceLabel ?: track.source.takeIf { it.isNotBlank() })?.let { add(it) }
-                                state.activeQuality?.let { add(it) }
-                                state.activeLxSourceName?.takeIf { it.isNotBlank() }?.let { add(it) }
-                                if (state.currentPlayFromFavoriteCache) add("已缓存")
-                            }
-                            val meta = metaParts.joinToString(" · ")
-                            if (meta.isNotBlank()) {
-                                Spacer(Modifier.height(6.dp))
-                                val sourceHighlight = rememberInteractiveHighlightState()
-                                Row(
-                                    modifier = Modifier
-                                        .interactiveHighlight(
-                                            state = sourceHighlight,
-                                            shape = CircleShape,
-                                            highlightColor = Color.White
-                                        )
-                                        .liquidGlass(
-                                            backdrop = npBackdrop,
-                                            shape = CircleShape,
-                                            blurRadius = 14.dp,
-                                            refractionHeight = 10.dp,
-                                            refractionAmount = 14.dp,
-                                            tint = Color.White.copy(alpha = 0.13f),
-                                            highlightAlpha = 1.2f,
-                                            drawShadow = false,
-                                            depthEffect = 0.25f,
-                                            chromaticAberration = 0.3f
-                                        )
-                                        .clip(CircleShape)
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            role = Role.Button
-                                        ) { vm.openTrackSourceSheet() }
-                                        .padding(horizontal = 11.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primary)
-                                    )
-                                    Text(
-                                        text = meta,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Medium,
-                                        color = Color.White.copy(alpha = 0.94f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Rounded.SwapHoriz,
-                                        contentDescription = "调整音源",
-                                        tint = Color.White.copy(alpha = 0.88f),
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        if (pagerState.currentPage == 1) {
-                            val aaHighlight = rememberInteractiveHighlightState()
-                            Box(
-                                modifier = Modifier
-                                    .height(40.dp)
-                                    .interactiveHighlight(
-                                        state = aaHighlight,
-                                        shape = CircleShape,
-                                        highlightColor = Color.White
-                                    )
-                                    .liquidGlass(
-                                        backdrop = npBackdrop,
-                                        shape = CircleShape,
-                                        blurRadius = 14.dp,
-                                        refractionHeight = 10.dp,
-                                        refractionAmount = 14.dp,
-                                        tint = Color.White.copy(alpha = 0.13f),
-                                        highlightAlpha = 1.2f,
-                                        drawShadow = false,
-                                        depthEffect = 0.25f,
-                                        chromaticAberration = 0.3f
-                                    )
-                                    .clip(CircleShape)
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        role = Role.Button
-                                    ) { showLyricStyleSheet = true }
-                                    .padding(horizontal = 14.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Aa",
-                                    color = Color.White,
-                                    fontWeight = FontWeight.SemiBold,
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            }
-                        } else {
-                            NowPlayingGlassIconButton(
-                                onClick = {
-                                    if (settings != null) {
-                                        vm.saveSettings(settings.copy(npCoverMode = if (isVinyl) "square" else "vinyl"))
-                                    }
-                                },
-                                icon = Icons.Rounded.Album,
-                                contentDescription = "切换封面模式",
-                                backdrop = npBackdrop,
-                                size = 40.dp,
-                                iconSize = 20.dp,
-                                highlighted = isVinyl,
-                                tint = Color.White,
-                                refractionHeight = 10.dp,
-                                refractionAmount = 14.dp,
-                                chromaticAberration = 0.3f
-                            )
-                        }
+                        NowPlayingIconButton(
+                            onClick = { showMoreToolsSheet = true },
+                            icon = Icons.Rounded.MoreHoriz,
+                            contentDescription = "更多选项",
+                            size = 40.dp,
+                            iconSize = 24.dp,
+                            tint = Color.White.copy(alpha = 0.88f)
+                        )
                     }
 
                     // Pager: Page 0 = Artwork, Page 1 = Full Lyrics
@@ -1063,15 +946,13 @@ fun NowPlayingScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            NowPlayingGlassIconButton(
+                            NowPlayingIconButton(
                                 onClick = { vm.toggleFavorite(track) },
                                 icon = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                 contentDescription = "喜欢",
-                                backdrop = npBackdrop,
                                 size = 42.dp,
-                                iconSize = 21.dp,
-                                highlighted = isFav,
-                                tint = if (isFav) Color(0xFFFF375F) else Color.White,
+                                iconSize = 23.dp,
+                                tint = if (isFav) Color(0xFFFF375F) else Color.White.copy(alpha = 0.85f),
                                 highlightTint = if (isFav) Color(0xFFFF375F) else Color.White
                             )
                         }
@@ -1082,13 +963,15 @@ fun NowPlayingScreen(
                             onSeek = { vm.seekTo(it) }
                         )
 
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(18.dp))
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            NowPlayingGlassIconButton(
+                            NowPlayingIconButton(
                                 onClick = { vm.cyclePlayMode() },
                                 icon = when (state.playMode) {
                                     PlayMode.LOOP_LIST -> Icons.Rounded.Repeat
@@ -1096,41 +979,40 @@ fun NowPlayingScreen(
                                     PlayMode.SHUFFLE -> Icons.Rounded.Shuffle
                                 },
                                 contentDescription = "播放模式",
-                                backdrop = npBackdrop,
                                 size = 44.dp,
-                                iconSize = 21.dp,
-                                highlighted = state.playMode != PlayMode.LOOP_LIST,
-                                tint = Color.White
+                                iconSize = 22.dp,
+                                tint = if (state.playMode != PlayMode.LOOP_LIST) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    Color.White.copy(alpha = 0.78f)
+                                }
                             )
-                            NowPlayingGlassIconButton(
+                            NowPlayingIconButton(
                                 onClick = { vm.playPrev() },
                                 icon = Icons.Rounded.SkipPrevious,
                                 contentDescription = "上一首",
-                                backdrop = npBackdrop,
-                                size = 52.dp,
-                                iconSize = 28.dp,
-                                tint = Color.White,
-                                refractionHeight = 12.dp,
-                                refractionAmount = 16.dp,
-                                chromaticAberration = 0.30f
+                                size = 50.dp,
+                                iconSize = 32.dp,
+                                tint = Color.White
                             )
+                            // Single centerpiece Liquid Glass play/pause hero button
                             val playPressState = rememberInteractiveHighlightState()
                             Box(
                                 modifier = Modifier
-                                    .size(72.dp)
+                                    .size(68.dp)
                                     .liquidPressEffect(playPressState, shape = CircleShape)
                                     .liquidGlass(
                                         backdrop = npBackdrop,
                                         shape = CircleShape,
-                                        blurRadius = 14.dp,
-                                        refractionHeight = 18.dp,
-                                        refractionAmount = 22.dp,
+                                        blurRadius = 10.dp,
+                                        refractionHeight = 14.dp,
+                                        refractionAmount = 18.dp,
                                         tint = Color.White.copy(alpha = 0.18f),
-                                        highlightAlpha = 1.35f,
+                                        highlightAlpha = 0.78f,
                                         drawShadow = true,
-                                        depthEffect = 0.5f,
-                                        chromaticAberration = 0.45f,
-                                        innerGlowAlpha = 1.2f
+                                        depthEffect = 0.14f,
+                                        chromaticAberration = 0f,
+                                        innerGlowAlpha = 0.45f
                                     )
                                     .clip(CircleShape)
                                     .clickable(
@@ -1144,61 +1026,66 @@ fun NowPlayingScreen(
                                     imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                     contentDescription = "播放/暂停",
                                     tint = Color.White,
-                                    modifier = Modifier.size(36.dp)
+                                    modifier = Modifier.size(34.dp)
                                 )
                             }
-                            NowPlayingGlassIconButton(
+                            NowPlayingIconButton(
                                 onClick = { vm.playNext() },
                                 icon = Icons.Rounded.SkipNext,
                                 contentDescription = "下一首",
-                                backdrop = npBackdrop,
-                                size = 52.dp,
-                                iconSize = 28.dp,
-                                tint = Color.White,
-                                refractionHeight = 12.dp,
-                                refractionAmount = 16.dp,
-                                chromaticAberration = 0.30f
+                                size = 50.dp,
+                                iconSize = 32.dp,
+                                tint = Color.White
                             )
-                            NowPlayingGlassIconButton(
+                            NowPlayingIconButton(
                                 onClick = { vm.setShowQueueSheet(true) },
                                 icon = Icons.AutoMirrored.Rounded.QueueMusic,
                                 contentDescription = "播放队列",
-                                backdrop = npBackdrop,
                                 size = 44.dp,
-                                iconSize = 21.dp,
-                                tint = Color.White
-                            )
-                        }
-
-                        Spacer(Modifier.height(14.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            NowPlayingGlassPill(
-                                label = "音源调整",
-                                icon = Icons.Rounded.SwapHoriz,
-                                backdrop = npBackdrop,
-                                onClick = { vm.openTrackSourceSheet() }
-                            )
-                            NowPlayingGlassPill(
-                                label = "均衡器",
-                                icon = Icons.Rounded.Equalizer,
-                                backdrop = npBackdrop,
-                                onClick = { vm.setShowEqSheet(true) }
-                            )
-                            NowPlayingGlassPill(
-                                label = "歌词样式",
-                                leadingText = "Aa",
-                                backdrop = npBackdrop,
-                                onClick = { showLyricStyleSheet = true }
+                                iconSize = 22.dp,
+                                tint = Color.White.copy(alpha = 0.78f)
                             )
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showMoreToolsSheet) {
+        NowPlayingToolsBottomSheet(
+            state = state,
+            isVinyl = isVinyl,
+            onDismiss = { showMoreToolsSheet = false },
+            onOpenSourceSheet = {
+                showMoreToolsSheet = false
+                vm.openTrackSourceSheet()
+            },
+            onToggleCoverMode = {
+                if (settings != null) {
+                    vm.saveSettings(settings.copy(npCoverMode = if (isVinyl) "square" else "vinyl"))
+                }
+                showMoreToolsSheet = false
+            },
+            onOpenEq = {
+                showMoreToolsSheet = false
+                vm.setShowEqSheet(true)
+            },
+            onOpenLyricStyle = {
+                showMoreToolsSheet = false
+                showLyricStyleSheet = true
+            },
+            onAddToPlaylist = {
+                showMoreToolsSheet = false
+                vm.openPlaylistPicker(track)
+            },
+            onDownload = if (track.source != "local") {
+                {
+                    showMoreToolsSheet = false
+                    vm.downloadTrack(track)
+                }
+            } else null
+        )
     }
 
     if (showLyricStyleSheet && settings != null) {
@@ -1210,47 +1097,30 @@ fun NowPlayingScreen(
     }
 }
 
+/**
+ * Clean borderless icon button for the immersive player stage so secondary controls
+ * do not clutter the canvas with excess glass bubbles.
+ */
 @Composable
-private fun NowPlayingGlassIconButton(
+private fun NowPlayingIconButton(
     onClick: () -> Unit,
     icon: ImageVector,
     contentDescription: String?,
-    backdrop: LiquidBackdrop?,
     modifier: Modifier = Modifier,
     size: Dp = 44.dp,
     iconSize: Dp = 22.dp,
-    highlighted: Boolean = false,
     tint: Color = Color.White,
-    highlightTint: Color = MaterialTheme.colorScheme.primary,
-    refractionHeight: Dp = 10.dp,
-    refractionAmount: Dp = 14.dp,
-    chromaticAberration: Float = 0.25f
+    highlightTint: Color = Color.White
 ) {
     val highlightState = rememberInteractiveHighlightState()
-    val glassTint = if (highlighted) {
-        highlightTint.copy(alpha = 0.26f)
-    } else {
-        Color.White.copy(alpha = 0.12f)
-    }
     Box(
         modifier = modifier
             .size(size)
             .interactiveHighlight(
                 state = highlightState,
                 shape = CircleShape,
-                highlightColor = if (highlighted) highlightTint else Color.White
-            )
-            .liquidGlass(
-                backdrop = backdrop,
-                shape = CircleShape,
-                blurRadius = 14.dp,
-                refractionHeight = refractionHeight,
-                refractionAmount = refractionAmount,
-                tint = glassTint,
-                highlightAlpha = if (highlighted) 1.30f else 1.08f,
-                drawShadow = false,
-                depthEffect = 0.28f,
-                chromaticAberration = chromaticAberration
+                highlightColor = highlightTint,
+                enableJelly = false
             )
             .clip(CircleShape)
             .clickable(
@@ -1270,64 +1140,175 @@ private fun NowPlayingGlassIconButton(
     }
 }
 
+/**
+ * Consolidated overflow sheet for the immersive player: houses audio source / bitrate info,
+ * source switching, cover style toggle, equalizer, lyrics appearance, and track actions.
+ */
 @Composable
-private fun NowPlayingGlassPill(
+private fun NowPlayingToolsBottomSheet(
+    state: AriaUiState,
+    isVinyl: Boolean,
+    onDismiss: () -> Unit,
+    onOpenSourceSheet: () -> Unit,
+    onToggleCoverMode: () -> Unit,
+    onOpenEq: () -> Unit,
+    onOpenLyricStyle: () -> Unit,
+    onAddToPlaylist: () -> Unit,
+    onDownload: (() -> Unit)?
+) {
+    val track = state.currentTrack ?: return
+    val metaParts = buildList {
+        (state.activeSourceLabel ?: sourceLabel(track.source).takeIf { it.isNotBlank() })?.let { add(it) }
+        state.activeQuality?.takeIf { it.isNotBlank() }?.let { add(it) }
+        state.activeLxSourceName?.takeIf { it.isNotBlank() }?.let { add(it) }
+        if (state.currentPlayFromFavoriteCache) add("已缓存")
+    }
+    val sourceMeta = metaParts.joinToString(" · ").ifBlank { sourceLabel(track.source) }
+    val cardShape = remember { BottomBarSquircleShape(CornerSize(16.dp), smoothing = 0.6f) }
+
+    LiquidGlassBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Consolidated audio source & bitrate card (previously cluttering top of player)
+            val sourceHighlight = rememberInteractiveHighlightState()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .interactiveHighlight(state = sourceHighlight, shape = cardShape, enableJelly = false)
+                    .clip(cardShape)
+                    .liquidGlassSurface(shape = cardShape)
+                    .clickable(onClick = onOpenSourceSheet)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SwapHoriz,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "当前音源与音质",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = sourceMeta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    text = "切换",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            NowPlayingToolRow(
+                icon = Icons.Rounded.Album,
+                label = "封面样式",
+                trailingText = if (isVinyl) "黑胶唱片" else "方形封面",
+                onClick = onToggleCoverMode
+            )
+            NowPlayingToolRow(
+                icon = Icons.Rounded.Equalizer,
+                label = "10 段均衡器",
+                onClick = onOpenEq
+            )
+            NowPlayingToolRow(
+                leadingText = "Aa",
+                label = "歌词排版与样式",
+                onClick = onOpenLyricStyle
+            )
+            NowPlayingToolRow(
+                icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                label = "添加到歌单",
+                onClick = onAddToPlaylist
+            )
+            if (onDownload != null) {
+                NowPlayingToolRow(
+                    icon = Icons.Rounded.Download,
+                    label = "下载到本地",
+                    onClick = onDownload
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingToolRow(
     label: String,
     onClick: () -> Unit,
-    backdrop: LiquidBackdrop?,
     icon: ImageVector? = null,
-    leadingText: String? = null
+    leadingText: String? = null,
+    trailingText: String? = null
 ) {
-    val highlightState = rememberInteractiveHighlightState()
+    val rowShape = remember { BottomBarSquircleShape(CornerSize(14.dp), smoothing = 0.6f) }
+    val rowHighlight = rememberInteractiveHighlightState()
     Row(
         modifier = Modifier
-            .interactiveHighlight(
-                state = highlightState,
-                shape = CircleShape,
-                highlightColor = Color.White
-            )
-            .liquidGlass(
-                backdrop = backdrop,
-                shape = CircleShape,
-                blurRadius = 14.dp,
-                refractionHeight = 10.dp,
-                refractionAmount = 14.dp,
-                tint = Color.White.copy(alpha = 0.12f),
-                highlightAlpha = 1.12f,
-                drawShadow = false,
-                depthEffect = 0.22f,
-                chromaticAberration = 0.25f
-            )
-            .clip(CircleShape)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                role = Role.Button,
-                onClick = onClick
-            )
-            .padding(horizontal = 13.dp, vertical = 7.dp),
+            .fillMaxWidth()
+            .interactiveHighlight(state = rowHighlight, shape = rowShape, enableJelly = false)
+            .clip(rowShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.92f),
-                modifier = Modifier.size(16.dp)
-            )
-        } else if (!leadingText.isNullOrBlank()) {
-            Text(
-                text = leadingText,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color.White.copy(alpha = 0.94f)
-            )
+        Box(modifier = Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(21.dp)
+                )
+            } else if (!leadingText.isNullOrBlank()) {
+                Text(
+                    text = leadingText,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
         }
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = Color.White.copy(alpha = 0.92f)
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+        if (!trailingText.isNullOrBlank()) {
+            Text(
+                text = trailingText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.size(18.dp)
         )
     }
 }

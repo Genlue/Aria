@@ -39,8 +39,8 @@ android {
         applicationId = "com.aria.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10710
-        versionName = "1.7.10"
+        versionCode = 10711
+        versionName = "1.7.11"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")

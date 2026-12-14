@@ -505,14 +505,15 @@ fun MiniPlayerBar(
             .liquidGlass(
                 backdrop = activeBackdrop,
                 shape = pillShape,
-                blurRadius = 3.dp,
-                refractionHeight = 16.dp,
+                blurRadius = 8.dp,
+                refractionHeight = 14.dp,
                 refractionAmount = 18.dp,
-                tint = colors.glassRgb.copy(alpha = if (isDark) 0.20f else 0.24f),
-                vibrancySaturation = 1.65f,
-                highlightAlpha = if (isDark) 0.98f else 1.04f,
-                depthEffect = 0.28f,
-                chromaticAberration = 0.30f,
+                tint = colors.glassRgb.copy(alpha = if (isDark) 0.42f else 0.50f),
+                vibrancySaturation = 1.25f,
+                highlightAlpha = if (isDark) 0.78f else 0.62f,
+                depthEffect = 0.12f,
+                chromaticAberration = 0f,
+                innerGlowAlpha = 0.40f,
                 drawShadow = true
             )
             .interactiveHighlight(
