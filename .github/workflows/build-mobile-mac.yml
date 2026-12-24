@@ -188,7 +188,7 @@ jobs:
             android/app/build/outputs/apk/debug/*.apk
 
   build-macos:
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
 
