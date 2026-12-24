@@ -202,8 +202,8 @@ if [[ -d "$MOUNT_DIR/.background" ]]; then
   chflags hidden "$MOUNT_DIR/.background" || true
 fi
 
-# Configure Finder drag-and-drop window layout (timeout-guarded for headless runners)
-if command -v osascript >/dev/null 2>&1; then
+# Configure Finder drag-and-drop window layout (skip on headless CI to prevent busy volume)
+if [[ "${CI:-}" != "true" ]] && command -v osascript >/dev/null 2>&1; then
   AS_SCRIPT=$(cat <<APPLESCRIPT
 tell application "Finder"
   tell disk "${APP_NAME}"
@@ -240,7 +240,17 @@ fi
 
 sync
 sleep 1
-hdiutil detach "$DEVICE" || hdiutil detach -force "$DEVICE"
+detached=0
+for attempt in 1 2 3 4 5; do
+  if hdiutil detach "$DEVICE" >/dev/null 2>&1 || hdiutil detach -force "$DEVICE" >/dev/null 2>&1; then
+    detached=1
+    break
+  fi
+  sleep 2
+done
+if [[ "$detached" -ne 1 ]]; then
+  hdiutil detach -force "$DEVICE"
+fi
 
 hdiutil convert "$DMG_RW" -format UDZO -imagekey zlib-level=9 -o "$DMG_PATH"
 rm -rf "$DMG_RW" "$DMG_STAGE"
