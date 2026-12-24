@@ -11,7 +11,8 @@ DIST_DIR="$ROOT_DIR/dist"
 APP_DIR="$DIST_DIR/${APP_NAME}.app"
 DMG_PATH="$DIST_DIR/${APP_NAME}-${VERSION}-macOS.dmg"
 
-BUILD_ARGS=(-c release)
+ARCH="${MACOS_ARCH:-arm64}"
+BUILD_ARGS=(-c release --arch "${ARCH}")
 SDK_VERSION="26.5"
 if [[ "$(xcode-select -p 2>/dev/null || true)" == "/Library/Developer/CommandLineTools" ]] && [[ -d "/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk" ]]; then
   export SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk"
@@ -21,7 +22,7 @@ if [[ "$(xcode-select -p 2>/dev/null || true)" == "/Library/Developer/CommandLin
   BUILD_ARGS+=(-Xlinker -platform_version -Xlinker macos -Xlinker 14.0 -Xlinker "${SDK_VERSION}")
 fi
 
-echo "Building AriaMac (release)..."
+echo "Building AriaMac (release, arch=${ARCH})..."
 swift build "${BUILD_ARGS[@]}"
 
 BIN_PATH="$(swift build "${BUILD_ARGS[@]}" --show-bin-path)/AriaMac"
@@ -34,6 +35,13 @@ rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/AriaMac"
 chmod +x "$APP_DIR/Contents/MacOS/AriaMac"
+
+BIN_ARCH_INFO="$(file "$APP_DIR/Contents/MacOS/AriaMac")"
+echo "Compiled binary info: ${BIN_ARCH_INFO}"
+if [[ "$BIN_ARCH_INFO" != *"$ARCH"* ]]; then
+  echo "Error: expected binary architecture '${ARCH}', got: ${BIN_ARCH_INFO}"
+  exit 1
+fi
 
 # Force-stamp macOS 26.5 SDK version before codesign so macOS 26/27 enables
 # native Liquid Glass sidebar, toolbar capsules, and modern traffic lights.

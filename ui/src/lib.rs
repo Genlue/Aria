@@ -687,47 +687,49 @@ fn App() -> impl IntoView {
                     >
                         <span></span>
                     </button>
-                    <PlayerBar
-                        track=track_info
-                        playing=Signal::derive(move || state.playing.get())
-                        loading=Signal::derive(move || state.loading.get())
-                        current_ms=Signal::derive(move || state.current_ms.get())
-                        duration_ms=Signal::derive(move || state.duration_ms.get())
-                        volume=Signal::derive(move || state.volume.get())
-                        muted=Signal::derive(move || state.muted.get())
-                        play_mode=Signal::derive(move || state.play_mode.get())
-                        lyrics_open=Signal::derive(move || state.now_playing_open.get())
-                        queue_open=Signal::derive(move || state.queue_open.get())
-                        spectrum=Signal::derive(move || state.spectrum.get())
-                        on_toggle_play=Callback::new(move |_| state.toggle_play())
-                        on_prev=Callback::new(move |_| state.play_prev())
-                        on_next=Callback::new(move |_| state.play_next())
-                        on_seek=Callback::new(move |ms| state.seek_ms(ms))
-                        on_volume=Callback::new(move |v| state.set_volume(v))
-                        on_toggle_mute=Callback::new(move |_| state.toggle_mute())
-                        on_cycle_mode=Callback::new(move |_| state.cycle_play_mode())
-                        on_toggle_like=Callback::new(move |_| {
-                            if let Some(t) = state.current_track.get_untracked() {
-                                state.toggle_favorite(t);
-                            }
-                        })
-                        on_toggle_lyrics=Callback::new(move |_| {
-                            state.now_playing_open.update(|v| *v = !*v);
-                        })
-                        on_toggle_queue=Callback::new(move |_| {
-                            state.queue_open.update(|v| *v = !*v);
-                        })
-                        on_open_now_playing=Callback::new(move |_| {
-                            if suppress_dock_click.get_value() {
-                                suppress_dock_click.set_value(false);
-                                return;
-                            }
-                            state.now_playing_open.update(|v| *v = !*v);
-                        })
-                        on_open_quality=Callback::new(move |_| {
-                            state.navigate_to(AppPage::Settings);
-                        })
-                    />
+                    <GlassSurface kind=GlassSurfaceKind::Dock class="aria-player-dock__glass">
+                        <PlayerBar
+                            track=track_info
+                            playing=Signal::derive(move || state.playing.get())
+                            loading=Signal::derive(move || state.loading.get())
+                            current_ms=Signal::derive(move || state.current_ms.get())
+                            duration_ms=Signal::derive(move || state.duration_ms.get())
+                            volume=Signal::derive(move || state.volume.get())
+                            muted=Signal::derive(move || state.muted.get())
+                            play_mode=Signal::derive(move || state.play_mode.get())
+                            lyrics_open=Signal::derive(move || state.now_playing_open.get())
+                            queue_open=Signal::derive(move || state.queue_open.get())
+                            spectrum=Signal::derive(move || state.spectrum.get())
+                            on_toggle_play=Callback::new(move |_| state.toggle_play())
+                            on_prev=Callback::new(move |_| state.play_prev())
+                            on_next=Callback::new(move |_| state.play_next())
+                            on_seek=Callback::new(move |ms| state.seek_ms(ms))
+                            on_volume=Callback::new(move |v| state.set_volume(v))
+                            on_toggle_mute=Callback::new(move |_| state.toggle_mute())
+                            on_cycle_mode=Callback::new(move |_| state.cycle_play_mode())
+                            on_toggle_like=Callback::new(move |_| {
+                                if let Some(t) = state.current_track.get_untracked() {
+                                    state.toggle_favorite(t);
+                                }
+                            })
+                            on_toggle_lyrics=Callback::new(move |_| {
+                                state.now_playing_open.update(|v| *v = !*v);
+                            })
+                            on_toggle_queue=Callback::new(move |_| {
+                                state.queue_open.update(|v| *v = !*v);
+                            })
+                            on_open_now_playing=Callback::new(move |_| {
+                                if suppress_dock_click.get_value() {
+                                    suppress_dock_click.set_value(false);
+                                    return;
+                                }
+                                state.now_playing_open.update(|v| *v = !*v);
+                            })
+                            on_open_quality=Callback::new(move |_| {
+                                state.navigate_to(AppPage::Settings);
+                            })
+                        />
+                    </GlassSurface>
                 </div>
             </GlassBottomBar>
         }

@@ -301,6 +301,15 @@ fun GlassWallpaperBackground(
     }
 }
 
+internal fun Shape.toBackdropLensCompatibleShape(): Shape = when (this) {
+    is GlassDropletCapsuleShape -> if (inset == 0.dp) androidx.compose.foundation.shape.RoundedCornerShape(percent = 50) else this
+    else -> this
+}
+
+internal fun Shape.supportsBackdropLens(): Boolean =
+    this is androidx.compose.foundation.shape.CornerBasedShape ||
+        this::class.java.name == "com.kyant.capsule.RoundedRectangularShape"
+
 /**
  * Lightweight, restrained Liquid Glass surface built directly on `drawBackdrop`:
  * - Balanced Gaussian blur (`6–12dp`) + subtle edge lens refraction (`12–20dp`)
@@ -324,9 +333,10 @@ fun Modifier.restrainedLiquidGlass(
 ): Modifier {
     if (backdrop == null) return this
     val clampedIntensity = intensity.coerceIn(0f, 1.5f)
+    val lensShape = { shape().toBackdropLensCompatibleShape() }
     return drawBackdrop(
         backdrop = backdrop,
-        shape = shape,
+        shape = lensShape,
         effects = {
             if (saturate != null) {
                 colorControls(0f, saturate.coerceIn(0.5f, 3.0f), 1f)
@@ -337,7 +347,7 @@ fun Modifier.restrainedLiquidGlass(
             if (blurPx > 0.5f) {
                 blur(blurPx)
             }
-            if (fullRefraction) {
+            if (fullRefraction && lensShape().supportsBackdropLens()) {
                 val bandPx = refractionHeight.toPx() * clampedIntensity
                 val amountPx = refractionAmount.toPx() * clampedIntensity
                 if (bandPx > 0.5f && amountPx > 0.5f) {

@@ -98,6 +98,8 @@ import com.glassdesign.glass.interactiveHighlight
 import com.glassdesign.glass.liquidGlassSurface
 import com.glassdesign.glass.rememberLiquidPressState
 import com.glassdesign.glass.restrainedLiquidGlass
+import com.glassdesign.glass.supportsBackdropLens
+import com.glassdesign.glass.toBackdropLensCompatibleShape
 import com.glassdesign.icons.GlassIcon
 import com.glassdesign.theme.GlassTheme
 import com.glassdesign.theme.ResolvedGlassTier
@@ -955,15 +957,17 @@ fun GlassSegmented(
                         }
                         .drawBackdrop(
                             backdrop = segmentsBackdrop,
-                            shape = { outerShape },
+                            shape = { outerShape.toBackdropLensCompatibleShape() },
                             effects = {
                                 val p = pressProgress
-                                lens(
-                                    refractionHeight = 8.dp.toPx() * p * glassIntensity,
-                                    refractionAmount = 12.dp.toPx() * p * glassIntensity,
-                                    depthEffect = false,
-                                    chromaticAberration = true,
-                                )
+                                if (outerShape.toBackdropLensCompatibleShape().supportsBackdropLens()) {
+                                    lens(
+                                        refractionHeight = 8.dp.toPx() * p * glassIntensity,
+                                        refractionAmount = 12.dp.toPx() * p * glassIntensity,
+                                        depthEffect = false,
+                                        chromaticAberration = true,
+                                    )
+                                }
                             },
                             highlight = { if (isDark) Highlight.Default else null },
                             onDrawSurface = {

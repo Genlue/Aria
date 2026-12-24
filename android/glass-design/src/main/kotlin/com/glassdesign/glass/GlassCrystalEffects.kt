@@ -2063,15 +2063,17 @@ fun GlassLiquidBottomTabs(
                         }
                         .drawBackdrop(
                             backdrop = tabsBackdrop,
-                            shape = { barShape },
+                            shape = { barShape.toBackdropLensCompatibleShape() },
                             effects = {
                                 val p = pressProgress
-                                lens(
-                                    refractionHeight = 10.dp.toPx() * p * glassIntensity,
-                                    refractionAmount = 14.dp.toPx() * p * glassIntensity,
-                                    depthEffect = false,
-                                    chromaticAberration = true,
-                                )
+                                if (barShape.toBackdropLensCompatibleShape().supportsBackdropLens()) {
+                                    lens(
+                                        refractionHeight = 10.dp.toPx() * p * glassIntensity,
+                                        refractionAmount = 14.dp.toPx() * p * glassIntensity,
+                                        depthEffect = false,
+                                        chromaticAberration = true,
+                                    )
+                                }
                             },
                             highlight = { if (isDark) Highlight.Default else null },
                             onDrawSurface = {
@@ -2539,15 +2541,17 @@ fun GlassLiquidVerticalDock(
                         }
                         .drawBackdrop(
                             backdrop = tabsBackdrop,
-                            shape = { barShape },
+                            shape = { barShape.toBackdropLensCompatibleShape() },
                             effects = {
                                 val p = pressProgress
-                                lens(
-                                    refractionHeight = 10.dp.toPx() * p * glassIntensity,
-                                    refractionAmount = 14.dp.toPx() * p * glassIntensity,
-                                    depthEffect = false,
-                                    chromaticAberration = true,
-                                )
+                                if (barShape.toBackdropLensCompatibleShape().supportsBackdropLens()) {
+                                    lens(
+                                        refractionHeight = 10.dp.toPx() * p * glassIntensity,
+                                        refractionAmount = 14.dp.toPx() * p * glassIntensity,
+                                        depthEffect = false,
+                                        chromaticAberration = true,
+                                    )
+                                }
                             },
                             highlight = { if (isDark) Highlight.Default else null },
                             onDrawSurface = {
