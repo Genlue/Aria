@@ -73,6 +73,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.aria.music.ui.liquidglass.rememberInteractiveHighlightState
 import com.aria.music.ui.liquidglass.rememberLayerBackdrop
 import com.glassdesign.components.GlassCard
+import com.glassdesign.components.GlassSettingsGroup
 import com.glassdesign.components.GlassCollapsibleSearchBar
 import com.glassdesign.components.rememberGlassCollapsibleCapsuleState
 import com.glassdesign.glass.glassShape
@@ -103,7 +104,7 @@ private fun LibraryEmptyState(
             .padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center
     ) {
-        LiquidGlassSection(
+        GlassCard(
             contentPadding = PaddingValues(horizontal = 24.dp, vertical = 22.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -230,7 +231,7 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
 
                 if (filteredPlaylistTracks.isEmpty()) {
                     item(key = "playlist_empty") {
-                        LiquidGlassSection(
+                        GlassCard(
                             contentPadding = PaddingValues(horizontal = 24.dp, vertical = 28.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -386,7 +387,7 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
                         ) {
                             item {
                                 val fc = state.favoriteCache
-                                LiquidGlassSection(
+                                GlassCard(
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                                     contentPadding = PaddingValues(14.dp)
                                 ) {
@@ -617,7 +618,7 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
                             contentPadding = PaddingValues(top = contentTopPad, bottom = bottomPad + 16.dp)
                         ) {
                             item {
-                                LiquidGlassSection(
+                                GlassCard(
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                                     contentPadding = PaddingValues(14.dp)
                                 ) {
@@ -739,7 +740,7 @@ fun LibraryScreen(state: AriaUiState, vm: AriaViewModel) {
                             contentPadding = PaddingValues(top = contentTopPad, bottom = bottomPad + 16.dp)
                         ) {
                             item {
-                                LiquidGlassSection(
+                                GlassCard(
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                                     contentPadding = PaddingValues(14.dp)
                                 ) {

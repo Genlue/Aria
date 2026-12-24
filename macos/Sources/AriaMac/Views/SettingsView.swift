@@ -519,7 +519,7 @@ struct SettingsView: View {
     // MARK: - 软件更新与关于
 
     private var updaterSection: some View {
-        Section("软件更新与关于") {
+        GlassSettingsGroup(title: "软件更新与关于") {
             HStack(spacing: 12) {
                 AriaBrandMarkView(size: 40)
                 VStack(alignment: .leading, spacing: 4) {
@@ -538,7 +538,7 @@ struct SettingsView: View {
                 Button("检查更新") {
                     Task { await state.checkForUpdates(silent: false) }
                 }
-                .buttonStyle(.borderedProminent)
+                .glassButtonStyle(prominent: true)
                 .disabled(state.isCheckingUpdate || state.isDownloadingUpdate)
             }
 
@@ -588,7 +588,7 @@ struct SettingsView: View {
                                     systemImage: UpdateService.canSelfInstallRunningBundle ? "arrow.triangle.2.circlepath.circle" : "arrow.down.doc"
                                 )
                             }
-                            .buttonStyle(.borderedProminent)
+                            .glassButtonStyle(prominent: true)
                             .disabled(state.isDownloadingUpdate)
                         }
 
@@ -628,8 +628,8 @@ struct SettingsView: View {
     // MARK: - 缓存与存储
 
     private var cacheAndStorageSection: some View {
-        Form {
-        Section("缓存") {
+        GlassScreen(heading: "缓存与存储", description: "音频/歌词缓存策略、存储占用与清理") {
+        GlassSettingsGroup(title: "缓存") {
             Toggle("启用音频与歌词缓存", isOn: settingBinding(\.cacheEnabled))
             Toggle("曲库歌曲自动离线缓存", isOn: settingBinding(\.libraryDownloadCacheEnabled))
             Toggle("清理缓存时保护收藏与歌单歌曲", isOn: settingBinding(\.protectFavoriteCache))
@@ -706,14 +706,14 @@ struct SettingsView: View {
                 Button("更改…") {
                     chooseCacheLocation()
                 }
-                .buttonStyle(.bordered)
+                .glassButtonStyle()
                 .disabled(state.isSyncingLibraryCache)
 
                 if !state.settings.cacheDir.isEmpty {
                     Button("恢复默认") {
                         applyCacheLocation(nil)
                     }
-                    .buttonStyle(.bordered)
+                    .glassButtonStyle()
                     .disabled(state.isSyncingLibraryCache)
                 }
             }
@@ -737,18 +737,18 @@ struct SettingsView: View {
                 Text("同步曲库离线缓存")
             }
         }
-        .buttonStyle(.borderedProminent)
+        .glassButtonStyle(prominent: true)
         .disabled(state.isSyncingLibraryCache)
 
         Button("管理缓存条目") {
             showingCacheManager = true
         }
-        .buttonStyle(.bordered)
+        .glassButtonStyle()
 
         Button("在 Finder 中打开") {
             NSWorkspace.shared.open(state.cache.cacheDir)
         }
-        .buttonStyle(.bordered)
+        .glassButtonStyle()
     }
 
     @ViewBuilder
@@ -756,24 +756,24 @@ struct SettingsView: View {
         Button("清空普通缓存") {
             pendingConfirmation = .clearAudioCache
         }
-        .buttonStyle(.bordered)
+        .glassButtonStyle()
 
         Button("清空歌词缓存") {
             pendingConfirmation = .clearLyricCache
         }
-        .buttonStyle(.bordered)
+        .glassButtonStyle()
 
         Button("清空曲库缓存") {
             pendingConfirmation = .clearLibraryCache
         }
-        .buttonStyle(.bordered)
+        .glassButtonStyle()
     }
 
     // MARK: - 备份与云同步
 
     private var backupAndWebDAVSection: some View {
-        Form {
-        Section("WebDAV 云同步（坚果云兼容）") {
+        GlassScreen(heading: "备份与云同步", description: "本地 JSON 备份与 WebDAV（坚果云兼容）云同步") {
+        GlassSettingsGroup(title: "WebDAV 云同步（坚果云兼容）") {
             HStack {
                 Text("上次同步：\(state.settings.webdavLastSyncAt.map(AriaFormatting.formatRelativeOrDate) ?? "从未同步")")
                     .font(.caption)
@@ -784,7 +784,7 @@ struct SettingsView: View {
                     webdavRemotePath = "Aria/aria-backup.json"
                     persistWebDAVDrafts(silent: false)
                 }
-                .buttonStyle(.bordered)
+                .glassButtonStyle()
                 .controlSize(.small)
             }
 
@@ -885,7 +885,7 @@ struct SettingsView: View {
                         Button("按当前选项恢复此云端备份") {
                             requestRestoreBackup()
                         }
-                        .buttonStyle(.borderedProminent)
+                        .glassButtonStyle(prominent: true)
                         .controlSize(.small)
                         .disabled(isWebDAVBusy)
                     }
@@ -912,27 +912,27 @@ struct SettingsView: View {
         Button("保存配置") {
             persistWebDAVDrafts(silent: false)
         }
-        .buttonStyle(.bordered)
+        .glassButtonStyle()
 
         Button("测试连接") {
             testWebDAV()
         }
-        .buttonStyle(.bordered)
+        .glassButtonStyle()
 
         Button("预览云端备份") {
             inspectWebDAV()
         }
-        .buttonStyle(.bordered)
+        .glassButtonStyle()
 
         Button("上传到云端") {
             uploadWebDAV()
         }
-        .buttonStyle(.borderedProminent)
+        .glassButtonStyle(prominent: true)
 
         Button("从云端恢复") {
             requestRestoreBackup()
         }
-        .buttonStyle(.bordered)
+        .glassButtonStyle()
     }
 
     @ViewBuilder
@@ -940,25 +940,25 @@ struct SettingsView: View {
         Button("导出 JSON 文件") {
             exportBackupFile()
         }
-        .buttonStyle(.bordered)
+        .glassButtonStyle()
 
         Button("导入 JSON 文件") {
             requestRestoreBackup(localFile: true)
         }
-        .buttonStyle(.bordered)
+        .glassButtonStyle()
     }
 
     // MARK: - 快捷键与关于
 
     private var shortcutsAndAboutForm: some View {
-        Form {
+        GlassScreen(heading: "快捷键与关于", description: "软件版本更新检查与全局快捷键说明") {
             updaterSection
             shortcutsSection
         }
     }
 
     private var shortcutsSection: some View {
-        Section("快捷键参考") {
+        GlassSettingsGroup(title: "快捷键参考") {
             shortcutRow(keys: "Space / ⌘P", description: "播放 / 暂停")
             shortcutRow(keys: "← / →", description: "快退 / 快进 5 秒")
             shortcutRow(keys: "⌘← / ⌘→", description: "上一首 / 下一首")
@@ -1369,7 +1369,7 @@ private struct CacheEntriesSheet: View {
                 Button("完成") {
                     dismiss()
                 }
-                .buttonStyle(.borderedProminent)
+                .glassButtonStyle(prominent: true)
             }
 
             if filteredEntries.isEmpty {

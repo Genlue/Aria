@@ -223,44 +223,104 @@ public struct FfiGlassOptics: Equatable, Hashable, Sendable {
 }
 
 public struct FfiGlassTierSpec: Equatable, Hashable, Sendable {
-    public let level: UInt8
-    public let lightAlpha: Double
-    public let darkAlpha: Double
-    public let blurPx: Double
-    public let saturation: Double
+    public var level: UInt8
+    public var lightAlpha: Double
+    public var darkAlpha: Double
+    public var blur: Double
+    public var saturate: Double
+
+    public var blurPx: Double { get { blur } set { blur = newValue } }
+    public var saturation: Double { get { saturate } set { saturate = newValue } }
+
+    public init(level: UInt8, lightAlpha: Double, darkAlpha: Double, blur: Double, saturate: Double) {
+        self.level = level
+        self.lightAlpha = lightAlpha
+        self.darkAlpha = darkAlpha
+        self.blur = blur
+        self.saturate = saturate
+    }
 }
 
 public struct FfiStrings: Equatable, Hashable, Sendable {
-    public let emptyDefault: String
-    public let loading: String
-    public let close: String
-    public let pin: String
-    public let unpin: String
-    public let cancel: String
-    public let confirm: String
-    public let clear: String
-    public let retry: String
-    public let searchPlaceholder: String
-    public let noResults: String
-    public let themeLight: String
-    public let themeDark: String
-    public let themeSystem: String
-    public let themeCycleFmt: String
-    public let removeFmt: String
-    public let selectPlaceholder: String
-    public let suggestionsLabel: String
-    public let enterToUse: String
-    public let dropHint: String
-    public let dropSubHint: String
-    public let browse: String
-    public let selectedFilesLabel: String
-    public let filesSelectedFmt: String
-    public let fileUnsupportedFmt: String
-    public let fileTooLargeFmt: String
-    public let fileLimitFmt: String
-    public let listSep: String
-    public let requiredFmt: String
-    public let expandCardLabel: String
+    public var emptyDefault: String
+    public var emptyCollection: String
+    public var emptyTree: String
+    public var loading: String
+    public var selectPlaceholder: String
+    public var menuLabel: String
+    public var dialogLabel: String
+    public var popoverLabel: String
+    public var expandCardLabel: String
+    public var sheetLabel: String
+    public var drawerLabel: String
+    public var tableLabel: String
+    public var collectionLabel: String
+    public var treeLabel: String
+    public var paginationLabel: String
+    public var filePickerLabel: String
+    public var close: String
+    public var pin: String
+    public var unpin: String
+    public var cancel: String
+    public var confirm: String
+    public var today: String
+    public var clear: String
+    public var retry: String
+    public var dragClose: String
+    public var monthYearFmt: String
+    public var dayLabelFmt: String
+    public var weekdays: [String]
+    public var prevMonth: String
+    public var nextMonth: String
+    public var dateLabel: String
+    public var dateRangeLabel: String
+    public var pickDate: String
+    public var pickDateRange: String
+    public var pickRangeBlank: String
+    public var timeLabel: String
+    public var timeRangeLabel: String
+    public var startTime: String
+    public var endTime: String
+    public var crossesMidnight: String
+    public var hour: String
+    public var minute: String
+    public var second: String
+    public var meridiem: String
+    public var am: String
+    public var pm: String
+    public var prevPage: String
+    public var nextPage: String
+    public var pageLabelFmt: String
+    public var pagesLabel: String
+    public var pageStatusFmt: String
+    public var rowsStatusFmt: String
+    public var selectedFmt: String
+    public var rowsSelectedFmt: String
+    public var editCellFmt: String
+    public var resizeColumn: String
+    public var searchPlaceholder: String
+    public var suggestionsLabel: String
+    public var noResults: String
+    public var enterToUse: String
+    public var dropHint: String
+    public var dropSubHint: String
+    public var browse: String
+    public var selectedFilesLabel: String
+    public var filesSelectedFmt: String
+    public var removeFmt: String
+    public var fileUnsupportedFmt: String
+    public var fileTooLargeFmt: String
+    public var fileLimitFmt: String
+    public var listSep: String
+    public var requiredFmt: String
+    public var glassEffectsLabel: String
+    public var glassEffectsAuto: String
+    public var glassEffectsBlur: String
+    public var glassEffectsSolid: String
+    public var themeLight: String
+    public var themeDark: String
+    public var themeSystem: String
+    public var themeCycleFmt: String
 }
 
 public struct FfiDocumentTab: Equatable, Hashable, Sendable, Identifiable {
@@ -505,14 +565,14 @@ public enum GlassOpticsEngine {
 
     public static func tier(for surface: FfiSurfaceKind) -> FfiGlassTierSpec {
         switch surface {
-        case .chrome: return FfiGlassTierSpec(level: 1, lightAlpha: 0.32, darkAlpha: 0.32, blurPx: 8, saturation: 1.80)
-        case .panel: return FfiGlassTierSpec(level: 2, lightAlpha: 0.28, darkAlpha: 0.30, blurPx: 10, saturation: 1.85)
-        case .capsule: return FfiGlassTierSpec(level: 3, lightAlpha: 0.42, darkAlpha: 0.44, blurPx: 10, saturation: 1.85)
-        case .dock: return FfiGlassTierSpec(level: 3, lightAlpha: 0.24, darkAlpha: 0.26, blurPx: 10, saturation: 1.85)
-        case .menu: return FfiGlassTierSpec(level: 3, lightAlpha: 0.42, darkAlpha: 0.44, blurPx: 10, saturation: 1.80)
-        case .toast: return FfiGlassTierSpec(level: 3, lightAlpha: 0.22, darkAlpha: 0.24, blurPx: 10, saturation: 1.85)
-        case .sheet: return FfiGlassTierSpec(level: 4, lightAlpha: 0.50, darkAlpha: 0.52, blurPx: 14, saturation: 1.80)
-        case .thumb: return FfiGlassTierSpec(level: 3, lightAlpha: 0.18, darkAlpha: 0.20, blurPx: 4, saturation: 1.35)
+        case .chrome: return FfiGlassTierSpec(level: 1, lightAlpha: 0.32, darkAlpha: 0.32, blur: 8, saturate: 1.80)
+        case .panel: return FfiGlassTierSpec(level: 2, lightAlpha: 0.28, darkAlpha: 0.30, blur: 10, saturate: 1.85)
+        case .capsule: return FfiGlassTierSpec(level: 3, lightAlpha: 0.42, darkAlpha: 0.44, blur: 10, saturate: 1.85)
+        case .dock: return FfiGlassTierSpec(level: 3, lightAlpha: 0.24, darkAlpha: 0.26, blur: 10, saturate: 1.85)
+        case .menu: return FfiGlassTierSpec(level: 3, lightAlpha: 0.42, darkAlpha: 0.44, blur: 10, saturate: 1.80)
+        case .toast: return FfiGlassTierSpec(level: 3, lightAlpha: 0.22, darkAlpha: 0.24, blur: 10, saturate: 1.85)
+        case .sheet: return FfiGlassTierSpec(level: 4, lightAlpha: 0.50, darkAlpha: 0.52, blur: 14, saturate: 1.80)
+        case .thumb: return FfiGlassTierSpec(level: 3, lightAlpha: 0.18, darkAlpha: 0.20, blur: 4, saturate: 1.35)
         }
     }
 
@@ -596,68 +656,166 @@ public enum GlassLocalization {
         case .en:
             return FfiStrings(
                 emptyDefault: "No data",
+                emptyCollection: "No items",
+                emptyTree: "No nodes",
                 loading: "Loading…",
+                selectPlaceholder: "Select…",
+                menuLabel: "Menu",
+                dialogLabel: "Dialog",
+                popoverLabel: "Popover",
+                expandCardLabel: "Expanded card",
+                sheetLabel: "Sheet",
+                drawerLabel: "Drawer",
+                tableLabel: "Data table",
+                collectionLabel: "Collection",
+                treeLabel: "Tree",
+                paginationLabel: "Pagination",
+                filePickerLabel: "File picker",
                 close: "Close",
                 pin: "Pin panel",
                 unpin: "Unpin panel",
                 cancel: "Cancel",
                 confirm: "OK",
+                today: "Today",
                 clear: "Clear",
                 retry: "Retry",
+                dragClose: "Drag to close",
+                monthYearFmt: "{y}-{m}",
+                dayLabelFmt: "{y}-{m}-{d}",
+                weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+                prevMonth: "Previous month",
+                nextMonth: "Next month",
+                dateLabel: "Date",
+                dateRangeLabel: "Date range",
+                pickDate: "Pick date",
+                pickDateRange: "Pick date range",
+                pickRangeBlank: "Select range",
+                timeLabel: "Time",
+                timeRangeLabel: "Time range",
+                startTime: "Start time",
+                endTime: "End time",
+                crossesMidnight: "Crosses midnight",
+                hour: "Hour",
+                minute: "Minute",
+                second: "Second",
+                meridiem: "AM/PM",
+                am: "AM",
+                pm: "PM",
+                prevPage: "Previous page",
+                nextPage: "Next page",
+                pageLabelFmt: "Page {n}",
+                pagesLabel: "Pages",
+                pageStatusFmt: "Page {cur} of {total}",
+                rowsStatusFmt: "{n} rows",
+                selectedFmt: "{n} selected",
+                rowsSelectedFmt: "{n} rows selected",
+                editCellFmt: "Edit {col}",
+                resizeColumn: "Resize column",
                 searchPlaceholder: "Search",
-                noResults: "No matches",
-                themeLight: "Light",
-                themeDark: "Dark",
-                themeSystem: "System",
-                themeCycleFmt: "Theme: {cur} (switch to {next})",
-                removeFmt: "Remove {name}",
-                selectPlaceholder: "Select…",
                 suggestionsLabel: "Suggestions",
+                noResults: "No matches",
                 enterToUse: "Press Enter to use this text",
                 dropHint: "Drop files here",
                 dropSubHint: "or click to choose",
                 browse: "Browse…",
                 selectedFilesLabel: "Selected files",
                 filesSelectedFmt: "{n} files selected",
+                removeFmt: "Remove {name}",
                 fileUnsupportedFmt: "{name}: unsupported type",
                 fileTooLargeFmt: "{name}: exceeds {size}",
                 fileLimitFmt: "{name}: at most {limit} files",
                 listSep: "; ",
                 requiredFmt: "{name} is required",
-                expandCardLabel: "Expanded card"
+                glassEffectsLabel: "Glass effects",
+                glassEffectsAuto: "Full",
+                glassEffectsBlur: "Blur only",
+                glassEffectsSolid: "Solid",
+                themeLight: "Light",
+                themeDark: "Dark",
+                themeSystem: "System",
+                themeCycleFmt: "Theme: {cur} (switch to {next})"
             )
         case .zhCn:
             return FfiStrings(
                 emptyDefault: "没有数据",
+                emptyCollection: "暂无项目",
+                emptyTree: "暂无节点",
                 loading: "正在加载…",
+                selectPlaceholder: "请选择",
+                menuLabel: "菜单",
+                dialogLabel: "对话框",
+                popoverLabel: "浮层",
+                expandCardLabel: "扩展信息",
+                sheetLabel: "面板",
+                drawerLabel: "抽屉",
+                tableLabel: "数据表格",
+                collectionLabel: "集合",
+                treeLabel: "树形列表",
+                paginationLabel: "分页",
+                filePickerLabel: "文件选择",
                 close: "关闭",
                 pin: "固定面板",
                 unpin: "取消固定",
                 cancel: "取消",
                 confirm: "确定",
+                today: "今天",
                 clear: "清除",
                 retry: "重试",
+                dragClose: "拖拽关闭",
+                monthYearFmt: "{y}年{m}月",
+                dayLabelFmt: "{y}年{m}月{d}日",
+                weekdays: ["一", "二", "三", "四", "五", "六", "日"],
+                prevMonth: "上个月",
+                nextMonth: "下个月",
+                dateLabel: "日期",
+                dateRangeLabel: "日期范围",
+                pickDate: "选择日期",
+                pickDateRange: "选择日期范围",
+                pickRangeBlank: "请选择范围",
+                timeLabel: "时间",
+                timeRangeLabel: "时间范围",
+                startTime: "开始时间",
+                endTime: "结束时间",
+                crossesMidnight: "次日",
+                hour: "时",
+                minute: "分",
+                second: "秒",
+                meridiem: "上午/下午",
+                am: "上午",
+                pm: "下午",
+                prevPage: "上一页",
+                nextPage: "下一页",
+                pageLabelFmt: "第 {n} 页",
+                pagesLabel: "页码",
+                pageStatusFmt: "第 {cur} / {total} 页",
+                rowsStatusFmt: "共 {n} 行",
+                selectedFmt: "已选 {n} 项",
+                rowsSelectedFmt: "已选 {n} 行",
+                editCellFmt: "编辑 {col}",
+                resizeColumn: "调整列宽",
                 searchPlaceholder: "搜索",
-                noResults: "没有匹配项",
-                themeLight: "浅色",
-                themeDark: "深色",
-                themeSystem: "跟随系统",
-                themeCycleFmt: "主题：{cur}（点击切换为{next}）",
-                removeFmt: "移除 {name}",
-                selectPlaceholder: "请选择",
                 suggestionsLabel: "候选",
+                noResults: "没有匹配项",
                 enterToUse: "回车使用当前输入",
                 dropHint: "把文件拖到这里",
                 dropSubHint: "或点击选择文件",
                 browse: "浏览…",
                 selectedFilesLabel: "已选文件",
                 filesSelectedFmt: "已选 {n} 个文件",
+                removeFmt: "移除 {name}",
                 fileUnsupportedFmt: "{name}：类型不支持",
                 fileTooLargeFmt: "{name}：超过 {size}",
                 fileLimitFmt: "{name}：最多 {limit} 个",
                 listSep: "；",
                 requiredFmt: "{name}不能为空",
-                expandCardLabel: "扩展信息"
+                glassEffectsLabel: "玻璃效果",
+                glassEffectsAuto: "完整效果",
+                glassEffectsBlur: "仅模糊",
+                glassEffectsSolid: "性能优先",
+                themeLight: "浅色",
+                themeDark: "深色",
+                themeSystem: "跟随系统",
+                themeCycleFmt: "主题：{cur}（点击切换为{next}）"
             )
         }
     }
@@ -1461,6 +1619,24 @@ public enum GlassTreeEngine {
         }
         visit(childrenByParent[nil] ?? [], depth: 0)
         return out
+    }
+}
+
+public enum GlassPaginationEngine {
+    public static func pageWindow(current: Int, total: Int) -> [Int?] {
+        guard total > 0 else { return [] }
+        if total <= 7 {
+            return (1...total).map { Optional($0) }
+        }
+        let cur = min(max(current, 1), total)
+        var pages: [Int?] = [1]
+        let start = max(2, cur - 1)
+        let end = min(total - 1, cur + 1)
+        if start > 2 { pages.append(nil) }
+        for p in start...end { pages.append(p) }
+        if end < total - 1 { pages.append(nil) }
+        pages.append(total)
+        return pages
     }
 }
 

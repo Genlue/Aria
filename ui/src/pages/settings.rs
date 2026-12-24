@@ -536,8 +536,7 @@ pub fn SettingsPage() -> impl IntoView {
                         let match_count = matches.len();
                         let badge_label = format!("设置搜索「{}」：{match_count} 项匹配", q.trim());
                         Some(view! {
-                            <Card>
-                                <Pad>
+                            <GlassSettingsGroup title="搜索匹配">
                                     <Stack>
                                         <Cluster class="aria-settings-actions" between=true>
                                             <Badge
@@ -576,8 +575,7 @@ pub fn SettingsPage() -> impl IntoView {
                                             }.into_any()
                                         }}
                                     </Stack>
-                                </Pad>
-                            </Card>
+                            </GlassSettingsGroup>
                         })
                     }}
 

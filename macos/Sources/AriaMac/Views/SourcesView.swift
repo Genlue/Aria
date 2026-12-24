@@ -176,7 +176,7 @@ struct SourcesView: View {
                     ids.swapAt(index, index - 1)
                     state.reorderLxSources(ids)
                 }
-                .buttonStyle(.bordered)
+                .glassButtonStyle()
                 .disabled(index == 0)
 
                 Button("下移") {
@@ -184,13 +184,13 @@ struct SourcesView: View {
                     ids.swapAt(index, index + 1)
                     state.reorderLxSources(ids)
                 }
-                .buttonStyle(.bordered)
+                .glassButtonStyle()
                 .disabled(index >= state.lxSources.count - 1)
 
                 Button("设为主音源") {
                     state.setPrimaryLxSource(src.id)
                 }
-                .buttonStyle(.bordered)
+                .glassButtonStyle()
                 .disabled(isPrimary)
 
                 Button {
@@ -206,14 +206,14 @@ struct SourcesView: View {
                         Text("测试")
                     }
                 }
-                .buttonStyle(.bordered)
+                .glassButtonStyle()
                 .disabled(state.probingSourceId != nil)
 
                 if hasRemoteOrigin {
                     Button("从 URL 更新") {
                         state.refreshLxSource(src.id)
                     }
-                    .buttonStyle(.bordered)
+                    .glassButtonStyle()
                 }
 
                 Spacer()
@@ -221,7 +221,7 @@ struct SourcesView: View {
                 Button("移除", role: .destructive) {
                     state.removeLxSource(src.id)
                 }
-                .buttonStyle(.bordered)
+                .glassButtonStyle()
             }
             .controlSize(.small)
             .padding(.leading, 30)

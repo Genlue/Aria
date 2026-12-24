@@ -594,8 +594,7 @@ fn BatchToolbar(
     };
 
     view! {
-        <Card>
-            <Pad>
+        <GlassSettingsGroup title="批量操作">
                 <Stack>
                     <Cluster between=true>
                         <div class="aria-chips">
@@ -725,8 +724,7 @@ fn BatchToolbar(
                         })}
                     </div>
                 </Stack>
-            </Pad>
-        </Card>
+        </GlassSettingsGroup>
     }
 }
 
@@ -1101,8 +1099,17 @@ pub fn FavoritesPage() -> impl IntoView {
                     />
                 </Show>
 
-                <Card>
-                    <Pad>
+                <GlassSettingsGroup
+                    title=MaybeProp::derive(move || {
+                        if tab.get() == "stats" {
+                            Some("常听榜".to_string())
+                        } else if tab.get() == "recent" {
+                            Some("最近播放".to_string())
+                        } else {
+                            Some("我的收藏".to_string())
+                        }
+                    })
+                >
                         {move || {
                             if tab.get() == "stats" {
                                 view! {
@@ -1218,8 +1225,7 @@ pub fn FavoritesPage() -> impl IntoView {
                                 .into_any()
                             }
                         }}
-                    </Pad>
-                </Card>
+                </GlassSettingsGroup>
 
                 <Dialog
                     open=Signal::derive(move || confirm_clear_stats.get())
@@ -2466,15 +2472,13 @@ pub fn PlaylistsPage() -> impl IntoView {
     let render_playlist_detail = move || {
         let Some(pl) = selected_playlist.get() else {
             return view! {
-                <Card>
-                    <Pad>
+                <GlassSettingsGroup title="自建歌单">
                         <Empty
                             icon=IconName::ALBUM
                             title="未选择歌单"
                             desc="请从左侧选择或新建一个自建歌单"
                         />
-                    </Pad>
-                </Card>
+                </GlassSettingsGroup>
             }
             .into_any();
         };
@@ -2837,8 +2841,7 @@ pub fn PlaylistsPage() -> impl IntoView {
                     />
                 </Show>
 
-                <Card>
-                    <Pad>
+                <GlassSettingsGroup title="歌单曲目">
                         <Stack>
                             {if is_empty {
                                 let fav_tracks = state.favorites.get_untracked();
@@ -2957,8 +2960,7 @@ pub fn PlaylistsPage() -> impl IntoView {
                                 .into_any()
                             }}
                         </Stack>
-                    </Pad>
-                </Card>
+                </GlassSettingsGroup>
             </div>
         }
         .into_any()
@@ -3021,8 +3023,7 @@ pub fn PlaylistsPage() -> impl IntoView {
                         <Pad>
                             <Stack>
                                 {render_gallery_header()}
-                                <Card>
-                                    <Pad>
+                                <GlassSettingsGroup title="自建歌单">
                                         <div class="aria-pl-empty-tracks">
                                             <Empty
                                                 icon=IconName::ALBUM
@@ -3048,8 +3049,7 @@ pub fn PlaylistsPage() -> impl IntoView {
                                                 />
                                             </Cluster>
                                         </div>
-                                    </Pad>
-                                </Card>
+                                </GlassSettingsGroup>
                             </Stack>
                         </Pad>
                     </ScrollArea>

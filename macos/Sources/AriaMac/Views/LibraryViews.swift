@@ -265,9 +265,9 @@ struct PlaylistsView: View {
                 } actions: {
                     HStack(spacing: 10) {
                         Button("新建歌单") { showingCreate = true }
-                            .buttonStyle(.borderedProminent)
+                            .glassButtonStyle(prominent: true)
                         Button("导入 JSON") { importPlaylistFromFile() }
-                            .buttonStyle(.bordered)
+                            .glassButtonStyle()
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -334,7 +334,7 @@ struct PlaylistsView: View {
                     Label("导入", systemImage: "square.and.arrow.down")
                         .font(.caption)
                 }
-                .buttonStyle(.bordered)
+                .glassButtonStyle()
                 .controlSize(.small)
                 .help("导入 JSON 歌单")
 
@@ -344,7 +344,7 @@ struct PlaylistsView: View {
                     Label("新建", systemImage: "plus")
                         .font(.caption)
                 }
-                .buttonStyle(.borderedProminent)
+                .glassButtonStyle(prominent: true)
                 .controlSize(.small)
                 .help("新建歌单")
             }
@@ -442,7 +442,7 @@ struct PlaylistsView: View {
                     } label: {
                         Label("播放全部", systemImage: "play.fill")
                     }
-                    .buttonStyle(.borderedProminent)
+                    .glassButtonStyle(prominent: true)
                     .disabled(visibleTracks.isEmpty)
 
                     Menu {
@@ -512,7 +512,7 @@ struct PlaylistsView: View {
                     Text("尝试调整筛选关键词")
                 } actions: {
                     Button("清除筛选") { trackFilter = "" }
-                        .buttonStyle(.borderedProminent)
+                        .glassButtonStyle(prominent: true)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -794,7 +794,7 @@ struct EditPlaylistSheet: View {
                     state.showToast("已更新歌单信息")
                     dismiss()
                 }
-                .buttonStyle(.borderedProminent)
+                .glassButtonStyle(prominent: true)
                 .disabled(trimmedName.isEmpty)
             }
         }
@@ -853,13 +853,13 @@ struct StatsAndHistoryView: View {
                     Button("清空排行", role: .destructive) {
                         confirmingClearStats = true
                     }
-                    .buttonStyle(.bordered)
+                    .glassButtonStyle()
                     .disabled(state.playStats.isEmpty)
                 } else {
                     Button("清空历史", role: .destructive) {
                         confirmingClearHistory = true
                     }
-                    .buttonStyle(.bordered)
+                    .glassButtonStyle()
                     .disabled(state.history.isEmpty)
                 }
             }
@@ -996,7 +996,7 @@ struct LocalAndDownloadsView: View {
                         } label: {
                             Label("播放全部", systemImage: "play.fill")
                         }
-                        .buttonStyle(.borderedProminent)
+                        .glassButtonStyle(prominent: true)
                         .disabled(state.localTracks.isEmpty)
 
                         if state.isScanningLocal {
@@ -1017,14 +1017,14 @@ struct LocalAndDownloadsView: View {
                         } label: {
                             Label("添加文件夹", systemImage: "folder.badge.plus")
                         }
-                        .buttonStyle(.bordered)
+                        .glassButtonStyle()
 
                         Button {
                             Task { await state.scanLocalFolders() }
                         } label: {
                             Label("重新扫描", systemImage: "arrow.clockwise")
                         }
-                        .buttonStyle(.bordered)
+                        .glassButtonStyle()
                         .disabled(state.isScanningLocal)
                     } else {
                         Button {
@@ -1034,7 +1034,7 @@ struct LocalAndDownloadsView: View {
                         } label: {
                             Label("播放最新", systemImage: "play.fill")
                         }
-                        .buttonStyle(.borderedProminent)
+                        .glassButtonStyle(prominent: true)
                         .disabled(state.downloads.isEmpty)
 
                         Spacer(minLength: 8)
@@ -1047,7 +1047,7 @@ struct LocalAndDownloadsView: View {
                         } label: {
                             Label("打开下载目录", systemImage: "folder")
                         }
-                        .buttonStyle(.bordered)
+                        .glassButtonStyle()
                         .disabled(state.settings.downloadDir.isEmpty)
                     }
                 }
@@ -1089,7 +1089,7 @@ struct LocalAndDownloadsView: View {
                         Text("点击「添加文件夹」扫描 MP3 / FLAC / M4A / WAV 等音频")
                     } actions: {
                         Button("添加文件夹") { pickFolder() }
-                            .buttonStyle(.borderedProminent)
+                            .glassButtonStyle(prominent: true)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -1333,7 +1333,7 @@ struct PlaylistPickerSheet: View {
                     state.createPlaylist(name: newPlaylistName, tracks: [track])
                     dismiss()
                 }
-                .buttonStyle(.borderedProminent)
+                .glassButtonStyle(prominent: true)
                 .disabled(!canCreate)
             }
 
@@ -1413,7 +1413,7 @@ struct FallbackPickerSheet: View {
                 Button("检索") {
                     state.searchFallbackCandidates(keyword: trimmedKeyword)
                 }
-                .buttonStyle(.bordered)
+                .glassButtonStyle()
                 .disabled(trimmedKeyword.isEmpty || state.loadingFallback)
             }
 
@@ -1460,12 +1460,12 @@ struct FallbackPickerSheet: View {
                         Button("试听") {
                             state.auditionTrack(cand)
                         }
-                        .buttonStyle(.bordered)
+                        .glassButtonStyle()
 
                         Button("替换并播放") {
                             state.applyFallbackTrack(old: track, replacement: cand)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .glassButtonStyle(prominent: true)
                     }
                     .padding(.vertical, 2)
                 }

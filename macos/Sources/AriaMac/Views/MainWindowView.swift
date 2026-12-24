@@ -1313,7 +1313,7 @@ private struct QuickPlaylistPickerPopover: View {
                     Button("前往自建歌单") {
                         state.navigateTo(.playlists)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .glassButtonStyle(prominent: true)
                     .controlSize(.small)
                 }
                 .frame(maxWidth: .infinity, minHeight: 140)
