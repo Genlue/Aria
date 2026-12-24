@@ -1,5 +1,6 @@
 package com.glassdesign.theme
 
+import android.app.UiModeManager
 import android.content.Context
 import android.os.Build
 import android.provider.Settings
@@ -104,12 +105,15 @@ data class GlassOpticsRegistry(
     val topVeilHeight: Dp = 64.dp,
     val glassIntensity: Float = 1.0f,
     val cornerTrackSmooth: Boolean = true,
+    val tiers: Map<SurfaceKind, FfiGlassTierSpec> = defaultTiers(),
+    /** Global liquid-glass transparency: `0f` = most tinted/opaque, `1f` = ultra-clear. Default `0.55`. */
+    val transparency: Float = 0.55f,
 ) {
     fun opticsFor(surface: SurfaceKind): FfiGlassOptics =
         surfaces[surface] ?: GlassCoreBridge.opticsForSurface(surface.toFfi())
 
     fun tierFor(surface: SurfaceKind): FfiGlassTierSpec =
-        GlassCoreBridge.tierForSurface(surface.toFfi())
+        tiers[surface] ?: GlassCoreBridge.tierForSurface(surface.toFfi())
 
     fun withSurfaceOptics(surface: SurfaceKind, optics: FfiGlassOptics): GlassOpticsRegistry {
         val normalized = GlassCoreBridge.normalizeOptics(optics)
@@ -117,10 +121,17 @@ data class GlassOpticsRegistry(
     }
 
     companion object {
+        private val cachedDefault: GlassOpticsRegistry by lazy {
+            GlassOpticsRegistry(surfaces = defaultSurfaces(), tiers = defaultTiers())
+        }
+
         fun defaultSurfaces(): Map<SurfaceKind, FfiGlassOptics> =
             SurfaceKind.entries.associateWith { GlassCoreBridge.opticsForSurface(it.toFfi()) }
 
-        fun default(): GlassOpticsRegistry = GlassOpticsRegistry(surfaces = defaultSurfaces())
+        fun defaultTiers(): Map<SurfaceKind, FfiGlassTierSpec> =
+            SurfaceKind.entries.associateWith { GlassCoreBridge.tierForSurface(it.toFfi()) }
+
+        fun default(): GlassOpticsRegistry = cachedDefault
     }
 }
 
@@ -222,9 +233,9 @@ fun glassAccentPresets(): List<GlassAccentPreset> =
         )
     }
 
-val LocalGlassColors = staticCompositionLocalOf { buildGlassColors(isDark = false, accentHex = GlassGeneratedTokens.DEFAULT_ACCENT_HEX) }
+val LocalGlassColors = compositionLocalOf { buildGlassColors(isDark = false, accentHex = GlassGeneratedTokens.DEFAULT_ACCENT_HEX) }
 val LocalGlassOpticsRegistry = compositionLocalOf { GlassOpticsRegistry.default() }
-val LocalGlassStrings = staticCompositionLocalOf { GlassStrings(GlassCoreBridge.strings(FfiLocale.ZH_CN)) }
+val LocalGlassStrings = compositionLocalOf { GlassStrings(GlassCoreBridge.strings(FfiLocale.ZH_CN)) }
 val LocalGlassEffectsTier = compositionLocalOf { GlassEffectsTier.Auto }
 val LocalResolvedGlassTier = compositionLocalOf { ResolvedGlassTier.FullRefraction }
 val LocalThemeMode = compositionLocalOf { ThemeMode.System }
@@ -283,31 +294,96 @@ object GlassTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalGlassBackdrop.current
+
+    val resources: GlassResourceManager
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalGlassResources.current
 }
 
 @Composable
 private fun rememberSystemReduceTransparency(): Boolean {
-    val context = LocalContext.current
-    return remember(context) {
-        isSystemHighContrastOrReducedMotion(context)
+    val rawContext = LocalContext.current
+    val context = rawContext.applicationContext ?: rawContext
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val state = androidx.compose.runtime.produceState(
+        initialValue = isSystemReduceTransparency(context),
+        context,
+        configuration,
+    ) {
+        val observer = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                value = isSystemReduceTransparency(context)
+            }
+        }
+        context.contentResolver.registerContentObserver(Settings.Global.CONTENT_URI, true, observer)
+        context.contentResolver.registerContentObserver(Settings.Secure.CONTENT_URI, true, observer)
+        try {
+            kotlinx.coroutines.awaitCancellation()
+        } finally {
+            context.contentResolver.unregisterContentObserver(observer)
+        }
     }
+    return state.value
 }
 
-private fun isSystemHighContrastOrReducedMotion(context: Context): Boolean {
+@Composable
+fun rememberSystemReduceMotion(): Boolean {
+    val rawContext = LocalContext.current
+    val context = rawContext.applicationContext ?: rawContext
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val state = androidx.compose.runtime.produceState(
+        initialValue = isSystemAnimatorScaleZero(context),
+        context,
+        configuration,
+    ) {
+        val observer = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                value = isSystemAnimatorScaleZero(context)
+            }
+        }
+        context.contentResolver.registerContentObserver(
+            Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
+            true,
+            observer,
+        )
+        try {
+            kotlinx.coroutines.awaitCancellation()
+        } finally {
+            context.contentResolver.unregisterContentObserver(observer)
+        }
+    }
+    return state.value
+}
+
+private fun isSystemAnimatorScaleZero(context: Context): Boolean = runCatching {
+    Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+}.getOrDefault(false)
+
+private fun isSystemReduceTransparency(context: Context): Boolean {
     return runCatching {
-        val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
-        val highContrast = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val uiMode = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+            (uiMode?.contrast ?: 0f) >= 0.5f
         } else {
             Settings.Secure.getInt(context.contentResolver, "high_text_contrast_enabled", 0) != 0
         }
-        val animScale = Settings.Global.getFloat(
-            context.contentResolver,
-            Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f,
-        )
-        (am?.isEnabled == true && highContrast) || animScale == 0f
     }.getOrDefault(false)
+}
+
+private fun isVisuallyHealthyColors(colors: GlassColors): Boolean {
+    fun lum(c: Color): Double {
+        fun lin(v: Float): Double {
+            val d = v.toDouble()
+            return if (d <= 0.03928) d / 12.92 else Math.pow((d + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * lin(c.red) + 0.7152 * lin(c.green) + 0.0722 * lin(c.blue)
+    }
+    if (colors.textPrimary.alpha < 0.35f) return false
+    val l1 = lum(colors.textPrimary)
+    val l2 = lum(colors.surfaceWindow)
+    val contrast = (maxOf(l1, l2) + 0.05) / (minOf(l1, l2) + 0.05)
+    return contrast >= 1.6
 }
 
 private fun glassTypography(colors: GlassColors): Typography = Typography(
@@ -358,7 +434,7 @@ private fun glassTypography(colors: GlassColors): Typography = Typography(
 @Composable
 fun GlassTheme(
     themeMode: ThemeMode = ThemeMode.System,
-    accentHex: String = GlassGeneratedTokens.DEFAULT_ACCENT_HEX,
+    accentHex: String? = null,
     effectsTier: GlassEffectsTier = GlassEffectsTier.Auto,
     locale: GlassLocale = GlassLocale.ZhCn,
     opticsRegistry: GlassOpticsRegistry = GlassOpticsRegistry.default(),
@@ -380,7 +456,32 @@ fun GlassTheme(
         )
     }
 
-    val colors = remember(isDark, accentHex) { buildGlassColors(isDark, accentHex) }
+    val resources = LocalGlassResources.current
+    val activeBundle = resources.activeBundle
+    // Only apply bundle's default accent when the caller did not specify an explicit accentHex.
+    val effectiveAccentHex = accentHex
+        ?: activeBundle?.accentDefault
+        ?: GlassGeneratedTokens.DEFAULT_ACCENT_HEX
+    val colors = remember(isDark, effectiveAccentHex, activeBundle) {
+        applyRuntimeColorOverrides(buildGlassColors(isDark, effectiveAccentHex), activeBundle, isDark)
+    }
+
+    // Runtime resource staging health probe + auto-confirmation window: a newly activated bundle
+    // stays in pendingConfirmation until either critical legibility checks fail (immediate rollback)
+    // or 8s of live composition complete without failure (auto-confirmed).
+    androidx.compose.runtime.LaunchedEffect(activeBundle, isDark) {
+        if (activeBundle != null && resources.pendingConfirmation) {
+            if (!isVisuallyHealthyColors(colors)) {
+                resources.failActiveBundleImmediate()
+            } else {
+                kotlinx.coroutines.delay(8_000L)
+                resources.confirmActiveBundle()
+            }
+        }
+    }
+    val effectiveOpticsRegistry = remember(opticsRegistry, activeBundle) {
+        applyRuntimeOpticsAndTierOverrides(opticsRegistry, activeBundle)
+    }
     val strings = remember(locale) { GlassStrings(GlassCoreBridge.strings(locale.toFfi())) }
 
     val materialScheme = remember(colors) {
@@ -415,14 +516,14 @@ fun GlassTheme(
 
     CompositionLocalProvider(
         LocalGlassColors provides colors,
-        LocalGlassOpticsRegistry provides opticsRegistry,
+        LocalGlassOpticsRegistry provides effectiveOpticsRegistry,
         LocalGlassStrings provides strings,
         LocalGlassEffectsTier provides effectsTier,
         LocalResolvedGlassTier provides resolvedTier,
         LocalThemeMode provides themeMode,
         LocalIsDarkTheme provides isDark,
         LocalGlassLocale provides locale,
-        LocalAccentHex provides accentHex,
+        LocalAccentHex provides effectiveAccentHex,
     ) {
         MaterialTheme(
             colorScheme = materialScheme,

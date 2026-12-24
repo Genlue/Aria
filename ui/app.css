@@ -4,22 +4,34 @@
   --aria-playerbar-h: 84px;
 }
 
-/* Liquid Glass backdrop (#wallpaper), uniform top veil (.c-topveil with --topveil-rgb/--topveil-a),
-   and restrained frosted sidebar (.l-app > .l-nav) are provided natively by GlassDesign v0.15.7. */
+/* Liquid Glass backdrop (#wallpaper), uniform top veil (.c-topveil), floating toolbar,
+   and bottom slot space (--gd-bottom-bar-space) are provided natively by GlassDesign v1.0.0 GlassFrameworkApp. */
 
-.l-main {
+.aria-shell-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.aria-shell .l-glass-app > .l-main {
   background: color-mix(in srgb, var(--surface-content) 92%, transparent);
 }
 
-.l-stage {
-  position: relative;
-  z-index: 1;
+/* 上下无界：Columns 双栏页（设置/歌单）在 GlassFrameworkApp 滚动舞台内铺满视口 */
+.aria-shell .l-stage:has(> .l-columns) {
+  padding: 0 !important;
+  overflow: hidden;
+}
+
+.aria-shell .l-stage > .l-columns {
+  position: absolute;
+  inset: 0;
 }
 
 /* 上下无界：设置页/歌单页等分栏布局的淡灰二级侧边栏必须从窗口顶边贯穿至底边，
    层级高于 .c-topveil(2) 且低于 .aria-player-dock(5) / .l-nav(8) / .c-topbar(10)，
    避免顶部模糊条在淡灰背景上方切出留白或截断右侧分隔线。 */
-.aria-shell .l-main > .l-columns > .l-column[data-tone="subtle"] {
+.aria-shell .l-main .l-columns > .l-column[data-tone="subtle"] {
   z-index: 3;
   background: color-mix(in srgb, var(--surface-sunken) 92%, var(--surface-content));
 }
@@ -35,31 +47,37 @@
   z-index: 3;
 }
 
-/* Reserve space at the bottom of the scrollable stage and Columns scrollers for the PlayerBar,
-   and keep top content tight beneath the floating toolbar capsules */
-.aria-shell .l-stage,
+/* Reserve space at the bottom of Columns scrollers for the floating player dock */
 .aria-shell .l-column__scroll {
-  padding-bottom: calc(var(--aria-playerbar-h) + var(--s-8));
+  padding-bottom: calc(var(--gd-bottom-bar-space, calc(var(--aria-playerbar-h) + var(--s-8))));
 }
 
-.aria-shell .l-stage > .l-pad {
-  padding-top: var(--s-3);
-}
-
-.aria-player-dock {
-  /* 挂在 .l-main 内部，.l-main 已带 contain: layout 与 margin-left: var(--nav-w)，
-     用 absolute 贴满 .l-main 底边即可，避免 position: fixed + left: var(--nav-w) 产生双重右移 */
-  position: absolute;
+/* Fit GlassFrameworkApp's bottom slot cleanly to the full-width player bar below the sidebar */
+.aria-shell .l-glass-app .g-app-bottom-slot {
   left: 0;
   right: 0;
   bottom: 0;
-  /* 高于 .l-stage(1)、.c-topveil(2)、.c-wave(4)，低于 .l-nav(8)、.c-topbar(10) 与沉浸抽屉(60)，
-     确保侧边栏展开/收起滑行期间始终压在底部播控栏和内容区上方不被遮挡 */
+  transform: none;
+  width: 100%;
+  max-width: 100%;
   z-index: 5;
+  padding: 0 var(--s-6) var(--s-5);
+  box-sizing: border-box;
+}
+
+.aria-shell .g-app-bottom-slot > .g-bottom-bar.aria-bottom-bar {
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  padding: 0 var(--s-6) var(--s-5);
+}
+
+.aria-player-dock {
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   pointer-events: none;
 }
 

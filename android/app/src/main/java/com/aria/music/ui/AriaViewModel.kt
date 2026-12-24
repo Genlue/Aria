@@ -65,7 +65,6 @@ enum class MainTab(val label: String) {
     DISCOVER("发现"),
     SEARCH("搜索"),
     LIBRARY("音乐库"),
-    SOURCES("音源"),
     SETTINGS("设置")
 }
 

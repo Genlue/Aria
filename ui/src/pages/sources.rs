@@ -269,23 +269,22 @@ pub fn SourcesPage() -> impl IntoView {
     };
 
     view! {
-        <Pad>
-            <Stack>
-                <SectionTitle>"内置在线音源引擎"</SectionTitle>
-                <Card>
-                    <Row label="内置多平台聚合" hint="内置搜索、榜单、歌单与跨源自动回退">
-                        <div class="aria-chips">
-                            <Badge label="网易云 wy" variant=BadgeVariant::Accent />
-                            <Badge label="酷我 kw" variant=BadgeVariant::Accent />
-                            <Badge label="酷狗 kg" variant=BadgeVariant::Accent />
-                            <Badge label="QQ音乐 tx" variant=BadgeVariant::Accent />
-                        </div>
-                    </Row>
-                </Card>
+        <GlassScreen
+            heading="音源管理"
+            description="管理内置在线音源引擎与 LX Music 自定义音源脚本"
+        >
+            <GlassSettingsGroup title="内置在线音源引擎">
+                <Row label="内置多平台聚合" hint="内置搜索、榜单、歌单与跨源自动回退">
+                    <div class="aria-chips">
+                        <Badge label="网易云 wy" variant=BadgeVariant::Accent />
+                        <Badge label="酷我 kw" variant=BadgeVariant::Accent />
+                        <Badge label="酷狗 kg" variant=BadgeVariant::Accent />
+                        <Badge label="QQ音乐 tx" variant=BadgeVariant::Accent />
+                    </div>
+                </Row>
+            </GlassSettingsGroup>
 
-                <SectionTitle>"LX Music 自定义音源 (多源独立沙箱)"</SectionTitle>
-                <Card>
-                    <Pad>
+            <GlassSettingsGroup title="LX Music 自定义音源 (多源独立沙箱)">
                         <Stack>
                             {move || {
                                 let active_ids = state.settings.get().effective_lx_source_ids();
@@ -536,12 +535,9 @@ pub fn SourcesPage() -> impl IntoView {
                                 }
                             }}
                         </Stack>
-                    </Pad>
-                </Card>
+            </GlassSettingsGroup>
 
-                <SectionTitle>"导入自定义音源"</SectionTitle>
-                <Card>
-                    <Pad>
+            <GlassSettingsGroup title="导入自定义音源">
                         <Stack>
                             <Row label="从 URL 导入" hint="输入公开托管的 .js 音源脚本链接" wide=true>
                                 <Cluster>
@@ -601,12 +597,9 @@ pub fn SourcesPage() -> impl IntoView {
                                 </Cluster>
                             </Stack>
                         </Stack>
-                    </Pad>
-                </Card>
+            </GlassSettingsGroup>
 
-                <SectionTitle>"已保存的自定义音源 (支持多选并存与优先级排序)"</SectionTitle>
-                <Card>
-                    <Pad>
+            <GlassSettingsGroup title="已保存的自定义音源 (支持多选并存与优先级排序)">
                         {move || {
                             let all_list = state.lx_sources.get();
                             let active_ids = state.settings.get().effective_lx_source_ids();
@@ -796,9 +789,7 @@ pub fn SourcesPage() -> impl IntoView {
                                 }.into_any()
                             }
                         }}
-                    </Pad>
-                </Card>
-            </Stack>
-        </Pad>
+            </GlassSettingsGroup>
+        </GlassScreen>
     }
 }

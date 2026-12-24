@@ -3,7 +3,12 @@ package com.aria.music.ui.theme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import com.glassdesign.theme.GlassEffectsTier
 import com.glassdesign.theme.GlassLocale
@@ -11,6 +16,17 @@ import com.glassdesign.theme.GlassTheme
 import com.glassdesign.theme.ThemeMode
 
 val LocalAriaDarkTheme = compositionLocalOf { true }
+
+@Stable
+class AriaGlassPreferences(
+    initialTier: GlassEffectsTier = GlassEffectsTier.Auto,
+    initialTransparency: Float = 0.55f,
+) {
+    var effectsTier by mutableStateOf(initialTier)
+    var transparency by mutableFloatStateOf(initialTransparency.coerceIn(0f, 1f))
+}
+
+val LocalAriaGlassPreferences = compositionLocalOf<AriaGlassPreferences?> { null }
 
 fun normalizeAccentKey(raw: String): String = when (raw.trim().lowercase()) {
     "blue", "#0a84ff" -> "blue"

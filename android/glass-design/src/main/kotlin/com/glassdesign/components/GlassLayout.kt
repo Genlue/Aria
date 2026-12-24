@@ -85,7 +85,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.glassdesign.glass.GlassBackdropStage
+import com.glassdesign.glass.LocalAdaptiveGlassContentColor
 import com.glassdesign.glass.LocalCrystalBackdrop
+import com.glassdesign.glass.rememberAdaptiveGlassContentColor
+import com.glassdesign.glass.LocalInsideGlassSurface
 import com.glassdesign.glass.NativeBackdropBlur
 import com.glassdesign.glass.SurfaceKind
 import com.glassdesign.glass.glassCapsuleShape
@@ -163,6 +166,8 @@ fun GlassCard(
         cornerK = GlassTheme.optics.opticsFor(SurfaceKind.Panel).cornerK,
         smoothTrack = GlassTheme.optics.cornerTrackSmooth,
     )
+    // Solid card: never claims to be a glass surface to its children, so glass controls inside
+    // a normal GlassCard keep full blur/refraction instead of nested-glass degradation.
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -171,8 +176,9 @@ fun GlassCard(
             .border(0.5.dp, colors.lineSoft, shape)
             .padding(contentPadding),
         verticalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s5),
-        content = content,
-    )
+    ) {
+        content()
+    }
 }
 
 @Composable
@@ -192,8 +198,11 @@ fun GlassPanel(
             )
             .padding(contentPadding),
         verticalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s4),
-        content = content,
-    )
+    ) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalInsideGlassSurface provides true) {
+            content()
+        }
+    }
 }
 
 @Composable
@@ -205,9 +214,16 @@ fun GlassCapsule(
     content: @Composable RowScope.() -> Unit,
 ) {
     val pressState = rememberLiquidPressState()
+    var capsuleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val adaptiveFg = rememberAdaptiveGlassContentColor(
+        backdrop = LocalCrystalBackdrop.current,
+        targetCoords = capsuleCoords,
+        fallback = GlassTheme.colors.textPrimary,
+    )
     Row(
         modifier = modifier
             .defaultMinSize(minHeight = minHeight)
+            .onGloballyPositioned { capsuleCoords = it }
             .interactiveHighlight(state = pressState, shape = glassCapsuleShape())
             .glassSurface(
                 surface = SurfaceKind.Capsule,
@@ -217,7 +233,11 @@ fun GlassCapsule(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s2),
     ) {
-        CompositionLocalProvider(LocalToolbarCapsuleMode provides true) {
+        CompositionLocalProvider(
+            LocalToolbarCapsuleMode provides true,
+            LocalInsideGlassSurface provides true,
+            LocalAdaptiveGlassContentColor provides adaptiveFg,
+        ) {
             content()
         }
     }
@@ -500,33 +520,21 @@ fun GlassFloatingCapsule(
     val resolvedTier = GlassTheme.resolvedTier
     val intensity = GlassTheme.optics.glassIntensity.coerceIn(0.2f, 1.4f)
     val pressState = rememberLiquidPressState()
-    val shape: Shape = if (circle) {
-        CircleShape
-    } else {
-        glassCapsuleShape()
-    }
+    // Unified droplet capsule curve: `circle` keeps sizing semantics (square bounds -> exact circle
+    // from the same droplet algorithm) and never forks into CircleShape vs superellipse shapes.
+    val shape: Shape = glassCapsuleShape()
     val tint = if (backdrop != null && resolvedTier != ResolvedGlassTier.SolidFallback) {
         colors.glassRgb.copy(alpha = if (isDark) 0.44f else 0.52f)
     } else {
         colors.surfaceControlSolid.copy(alpha = 0.92f)
     }
     val glassMod = if (backdrop != null && resolvedTier != ResolvedGlassTier.SolidFallback) {
-        Modifier.restrainedLiquidGlass(
+        Modifier.glassSurface(
+            surface = com.glassdesign.glass.SurfaceKind.Capsule,
+            shape = shape,
             backdrop = backdrop,
-            shape = { shape },
-            tint = tint,
-            blurRadius = 6.dp,
-            refractionHeight = 12.dp,
-            refractionAmount = 18.dp,
-            intensity = intensity,
-            fullRefraction = resolvedTier == ResolvedGlassTier.FullRefraction,
-            isDark = isDark,
-            shadow = Shadow(
-                radius = 14.dp,
-                offset = DpOffset(0.dp, 3.dp),
-                color = Color.Black.copy(alpha = if (isDark) 0.28f else 0.12f),
-                alpha = 0.6f,
-            ),
+            cornerRadius = height * 0.5f,
+            elevationShadow = true,
         )
     } else {
         Modifier.liquidGlassSurface(

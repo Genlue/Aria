@@ -829,8 +829,7 @@ fn GeneralSettingsTab(state: PlayerState, dl_dir: RwSignal<String>) -> impl Into
 
     view! {
         <Stack>
-            <SectionTitle>"播放与音源"</SectionTitle>
-            <Card>
+        <GlassSettingsGroup title="播放与音源">
                 <Row label="首选音质" hint="在线播放与下载默认音质">
                     <Select
                         options=quality_opts
@@ -912,10 +911,9 @@ fn GeneralSettingsTab(state: PlayerState, dl_dir: RwSignal<String>) -> impl Into
                         <span class="aria-muted">"曲 / 页"</span>
                     </Cluster>
                 </Row>
-            </Card>
+        </GlassSettingsGroup>
 
-            <SectionTitle>"下载路径"</SectionTitle>
-            <Card>
+        <GlassSettingsGroup title="下载路径">
                 <Row label="下载目录" hint="留空使用系统音乐/下载默认目录" wide=true>
                     <Cluster class="aria-settings-actions">
                         <Fill>
@@ -946,7 +944,7 @@ fn GeneralSettingsTab(state: PlayerState, dl_dir: RwSignal<String>) -> impl Into
                         />
                     </Cluster>
                 </Row>
-            </Card>
+        </GlassSettingsGroup>
         </Stack>
     }
 }
@@ -1074,8 +1072,7 @@ fn StorageSettingsTab(
 
     view! {
         <Stack>
-            <SectionTitle>"缓存位置"</SectionTitle>
-            <Card>
+        <GlassSettingsGroup title="缓存位置">
                 <Row
                     label="缓存存放目录"
                     hint="更换位置时会把普通缓存与收藏/歌单下载缓存整体迁移过去，无需重新下载；留空表示使用默认应用数据目录"
@@ -1155,10 +1152,9 @@ fn StorageSettingsTab(
                         </Pad>
                     })
                 }}
-            </Card>
+        </GlassSettingsGroup>
 
-            <SectionTitle>"收藏与歌单下载缓存（独立无上限）"</SectionTitle>
-            <Card>
+        <GlassSettingsGroup title="收藏与歌单下载缓存（独立无上限）">
                 <Row
                     label="开启收藏/歌单下载缓存"
                     hint="收藏或加入歌单的歌曲以独立歌曲文件缓存在本地，无容量上限、不自动清理，播放时直接调用文件免解析；仅在取消收藏且不在任何歌单时自动删除"
@@ -1260,10 +1256,9 @@ fn StorageSettingsTab(
                         </Pad>
                     })
                 }}
-            </Card>
+        </GlassSettingsGroup>
 
-            <SectionTitle>"普通缓存策略"</SectionTitle>
-            <Card>
+        <GlassSettingsGroup title="普通缓存策略">
                 <Row
                     label="自动缓存听过的歌曲"
                     hint="普通在线试听的歌曲与歌词自动保存到本地缓存，再次播放免重新解析、瞬时起播"
@@ -1333,10 +1328,9 @@ fn StorageSettingsTab(
                         })
                     />
                 </Row>
-            </Card>
+        </GlassSettingsGroup>
 
-            <SectionTitle>"普通缓存占用与清理"</SectionTitle>
-            <Card>
+        <GlassSettingsGroup title="普通缓存占用与清理">
                 <Pad>
                     <Stack>
                         {move || {
@@ -1557,7 +1551,7 @@ fn StorageSettingsTab(
                         />
                     </Cluster>
                 </Pad>
-            </Card>
+        </GlassSettingsGroup>
         </Stack>
     }
 }
@@ -1575,129 +1569,105 @@ fn AppearanceSettingsTab(state: PlayerState) -> impl IntoView {
         .map(|&(label, hex)| SwatchItem::new(hex, label))
         .collect();
 
-    // 玻璃效果档位由 GlassDesign 存在 localStorage（glass-design:effects），
-    // 这里只维护一份镜像信号驱动 Segmented，刷新时用 effects() 回读。
-    let glass_effect = RwSignal::new(effects());
+    // 玻璃效果档位与全局通透度已直接委托 GlassDesign v1.0.0 的 <GlassEffectsSetting />。
 
     view! {
         <Stack>
-            <SectionTitle>"主题与侧栏"</SectionTitle>
-            <Card>
-                <Row label="主题外观" hint="自适应 Liquid Glass 折射与调色板">
-                    <Segmented
-                        options=theme_opts
-                        value=Signal::derive(move || state.settings.get().theme_mode)
-                        label="主题外观"
-                        on_change=Callback::new(move |m| {
+            <GlassSettingsGroup title="主题、玻璃与侧栏" description="主题模式、强调色、全局通透度曲线与窗口控件">
+            <Row label="主题外观" hint="自适应 Liquid Glass 折射与调色板">
+                <Segmented
+                    options=theme_opts
+                    value=Signal::derive(move || state.settings.get().theme_mode)
+                    label="主题外观"
+                    on_change=Callback::new(move |m| {
+                        let mut next = state.settings.get_untracked();
+                        next.theme_mode = m;
+                        state.apply_settings(next);
+                    })
+                />
+            </Row>
+            <Row label="强调色" hint="全局高亮与选中状态主色">
+                <Cluster class="aria-settings-actions">
+                    <Swatches
+                        items=swatches
+                        selected=Signal::derive(move || {
+                            normalize_accent_static(&state.settings.get().accent_color).to_string()
+                        })
+                        label="强调色"
+                        on_select=Callback::new(move |hex| {
                             let mut next = state.settings.get_untracked();
-                            next.theme_mode = m;
+                            next.accent_color = hex;
                             state.apply_settings(next);
                         })
                     />
-                </Row>
-                <Row label="强调色" hint="全局高亮与选中状态主色">
-                    <Cluster class="aria-settings-actions">
-                        <Swatches
-                            items=swatches
-                            selected=Signal::derive(move || {
-                                normalize_accent_static(&state.settings.get().accent_color).to_string()
-                            })
-                            label="强调色"
-                            on_select=Callback::new(move |hex| {
-                                let mut next = state.settings.get_untracked();
-                                next.accent_color = hex;
-                                state.apply_settings(next);
-                            })
-                        />
-                        {move || {
-                            let label = accent_label_static(&state.settings.get().accent_color);
-                            view! { <Badge label=label variant=BadgeVariant::Neutral /> }
-                        }}
-                    </Cluster>
-                </Row>
-                <Row label="侧边栏背景" hint="随深浅模式与强调色自动切换磨砂渐变，或使用纯净中性窗格">
-                    <Segmented
-                        options=vec![
-                            SegmentedOption::new("accent", "随强调色"),
-                            SegmentedOption::new("neutral", "纯净中性"),
-                        ]
-                        value=Signal::derive(move || {
-                            if state.settings.get().nav_bg_style == "neutral" {
-                                "neutral".to_string()
-                            } else {
-                                "accent".to_string()
-                            }
-                        })
-                        label="侧边栏背景"
-                        on_change=Callback::new(move |style: String| {
-                            let mut next = state.settings.get_untracked();
-                            next.nav_bg_style = if style == "neutral" {
-                                "neutral".to_string()
-                            } else {
-                                "accent".to_string()
-                            };
-                            state.apply_settings(next);
-                        })
-                    />
-                </Row>
-                <Row label="窗口控件样式" hint="可选左上角 macOS 红绿灯，或右上角自绘全局液态玻璃三控件胶囊">
-                    <Segmented
-                        options=vec![
-                            SegmentedOption::new("traffic_lights", "红绿灯（左上）"),
-                            SegmentedOption::new("windows", "Windows 胶囊（右上）"),
-                        ]
-                        value=Signal::derive(move || {
-                            if state.settings.get().window_controls_style == "windows" {
-                                "windows".to_string()
-                            } else {
-                                "traffic_lights".to_string()
-                            }
-                        })
-                        label="窗口控件样式"
-                        on_change=Callback::new(move |style: String| {
-                            let mut next = state.settings.get_untracked();
-                            next.window_controls_style = if style == "windows" {
-                                "windows".to_string()
-                            } else {
-                                "traffic_lights".to_string()
-                            };
-                            state.apply_settings(next);
-                        })
-                    />
-                </Row>
-                <Row
-                    label="玻璃效果"
-                    hint="完整效果保留 SVG 折射；仅模糊关闭折射只留背景模糊；性能优先改用不透明表面，适合低配设备"
-                >
-                    <Segmented
-                        options=vec![
-                            SegmentedOption::new("auto", "完整效果"),
-                            SegmentedOption::new("blur", "仅模糊"),
-                            SegmentedOption::new("solid", "性能优先"),
-                        ]
-                        value=Signal::derive(move || glass_effect.get().as_str().to_string())
-                        label="玻璃效果"
-                        on_change=Callback::new(move |mode: String| {
-                            // 非法值保持原状，由 GlassDesign 的稳定值解析统一判断。
-                            if let Some(next) = GlassEffects::from_value(&mode) {
-                                glass_effect.set(next);
-                                save_effects_preference(next);
-                            }
-                        })
-                    />
-                </Row>
-            </Card>
+                    {move || {
+                        let label = accent_label_static(&state.settings.get().accent_color);
+                        view! { <Badge label=label variant=BadgeVariant::Neutral /> }
+                    }}
+                </Cluster>
+            </Row>
+            <Row label="侧边栏背景" hint="随深浅模式与强调色自动切换磨砂渐变，或使用纯净中性窗格">
+                <Segmented
+                    options=vec![
+                        SegmentedOption::new("accent", "随强调色"),
+                        SegmentedOption::new("neutral", "纯净中性"),
+                    ]
+                    value=Signal::derive(move || {
+                        if state.settings.get().nav_bg_style == "neutral" {
+                            "neutral".to_string()
+                        } else {
+                            "accent".to_string()
+                        }
+                    })
+                    label="侧边栏背景"
+                    on_change=Callback::new(move |style: String| {
+                        let mut next = state.settings.get_untracked();
+                        next.nav_bg_style = if style == "neutral" {
+                            "neutral".to_string()
+                        } else {
+                            "accent".to_string()
+                        };
+                        state.apply_settings(next);
+                    })
+                />
+            </Row>
+            <Row label="窗口控件样式" hint="可选左上角 macOS 红绿灯，或右上角自绘全局液态玻璃三控件胶囊">
+                <Segmented
+                    options=vec![
+                        SegmentedOption::new("traffic_lights", "红绿灯（左上）"),
+                        SegmentedOption::new("windows", "Windows 胶囊（右上）"),
+                    ]
+                    value=Signal::derive(move || {
+                        if state.settings.get().window_controls_style == "windows" {
+                            "windows".to_string()
+                        } else {
+                            "traffic_lights".to_string()
+                        }
+                    })
+                    label="窗口控件样式"
+                    on_change=Callback::new(move |style: String| {
+                        let mut next = state.settings.get_untracked();
+                        next.window_controls_style = if style == "windows" {
+                            "windows".to_string()
+                        } else {
+                            "traffic_lights".to_string()
+                        };
+                        state.apply_settings(next);
+                    })
+                />
+            </Row>
+            <GlassEffectsSetting />
+        </GlassSettingsGroup>
 
-            <SectionTitle>"歌词排版与动效"</SectionTitle>
-            <Card>
-                <Row label="显示双语歌词翻译" hint="自动匹配并展示外文歌词翻译">
-                    <Switch
-                        checked=Signal::derive(move || state.settings.get().show_translation)
-                        label="显示歌词翻译"
-                        on_change=Callback::new(move |v| {
-                            let mut next = state.settings.get_untracked();
-                            next.show_translation = v;
-                            state.apply_settings(next);
+        <GlassSettingsGroup title="歌词排版与动效">
+            <Row label="显示双语歌词翻译" hint="自动匹配并展示外文歌词翻译">
+                <Switch
+                    checked=Signal::derive(move || state.settings.get().show_translation)
+                    label="显示歌词翻译"
+                    on_change=Callback::new(move |v| {
+                        let mut next = state.settings.get_untracked();
+                        next.show_translation = v;
+                        state.apply_settings(next);
                         })
                     />
                 </Row>
@@ -1911,10 +1881,9 @@ fn AppearanceSettingsTab(state: PlayerState) -> impl IntoView {
                         />
                     </Cluster>
                 </Row>
-            </Card>
+        </GlassSettingsGroup>
 
-            <SectionTitle>"沉浸播放背景"</SectionTitle>
-            <Card>
+        <GlassSettingsGroup title="沉浸播放背景">
                 <Row label="封面显示形态" hint="沉浸播放页的专辑封面样式，选择后会记住并在下次启动时保持">
                     <Segmented
                         options=vec![
@@ -2024,7 +1993,7 @@ fn AppearanceSettingsTab(state: PlayerState) -> impl IntoView {
                         </span>
                     </div>
                 </Row>
-            </Card>
+            </GlassSettingsGroup>
         </Stack>
     }
 }
@@ -2470,8 +2439,7 @@ fn BackupSettingsTab(
 
     view! {
         <Stack>
-            <SectionTitle>"备份范围与恢复策略"</SectionTitle>
-            <Card>
+        <GlassSettingsGroup title="备份范围与恢复策略">
                 <Pad>
                     <Stack>
                         <Cluster class="aria-settings-actions" between=true>
@@ -2583,10 +2551,9 @@ fn BackupSettingsTab(
                         />
                     </Stack>
                 </Row>
-            </Card>
+        </GlassSettingsGroup>
 
-            <SectionTitle>"本地 JSON 导入与导出"</SectionTitle>
-            <Card>
+        <GlassSettingsGroup title="本地 JSON 导入与导出">
                 <Row label="导出备份文件" hint="将上方勾选的数据打包为标准 JSON 文件下载保存">
                     <Button
                         label="导出 JSON 文件"
@@ -2703,10 +2670,9 @@ fn BackupSettingsTab(
                         }}
                     </Stack>
                 </Pad>
-            </Card>
+        </GlassSettingsGroup>
 
-            <SectionTitle>"坚果云 / WebDAV 云同步"</SectionTitle>
-            <Card>
+        <GlassSettingsGroup title="坚果云 / WebDAV 云同步">
                 <Pad>
                     <Stack>
                         <Cluster class="aria-settings-actions" between=true>
@@ -2884,7 +2850,7 @@ fn BackupSettingsTab(
                         }}
                     </Stack>
                 </Pad>
-            </Card>
+        </GlassSettingsGroup>
         </Stack>
     }
 }
@@ -2893,8 +2859,7 @@ fn BackupSettingsTab(
 fn AboutSettingsTab(state: PlayerState) -> impl IntoView {
     view! {
         <Stack>
-            <SectionTitle>"版本与软件更新"</SectionTitle>
-            <Card>
+        <GlassSettingsGroup title="版本与软件更新">
                 <Row
                     label="当前客户端版本"
                     hint="通过 GitHub Releases 检测最新 Setup 安装包并支持一键在线升级"
@@ -3008,10 +2973,9 @@ fn AboutSettingsTab(state: PlayerState) -> impl IntoView {
                         }.into_any()
                     }
                 }}
-            </Card>
+        </GlassSettingsGroup>
 
-            <SectionTitle>"全局快捷键"</SectionTitle>
-            <Card>
+        <GlassSettingsGroup title="全局快捷键">
                 <Row label="播放 / 暂停">
                     <span class="aria-kbd">"Space"</span>
                 </Row>
@@ -3045,7 +3009,7 @@ fn AboutSettingsTab(state: PlayerState) -> impl IntoView {
                         <span class="aria-kbd">"Alt + →"</span>
                     </Cluster>
                 </Row>
-            </Card>
+        </GlassSettingsGroup>
         </Stack>
     }
 }

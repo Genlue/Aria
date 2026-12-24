@@ -350,266 +350,293 @@ fn App() -> impl IntoView {
         finish_dock_drag(true, ev.pointer_id());
     };
 
-    view! {
-        <AppShell nav_hidden=Signal::derive(move || state.nav_hidden.get()) class="aria-shell">
-            <Toolbar>
-                <ToolbarChrome>
-                    // 红绿灯已提升至 AppShell 最顶层（.aria-window-lights），Windows 样式时控件位于右上角，此处按需占位
-                    {move || (!is_win_controls()).then(|| view! { <div class="aria-lights-spacer" aria-hidden="true"></div> })}
-                    <Capsule size=CapsuleSize::Round class="l-chrome__toggle">
-                        {move || {
-                            let hidden = state.nav_hidden.get();
-                            let (icon, label, variant) = if hidden {
-                                (IconName::PANEL_RIGHT, "展开侧边栏", IconButtonVariant::Plain)
-                            } else {
-                                (IconName::PANEL_LEFT, "收起侧边栏", IconButtonVariant::On)
-                            };
-                            view! {
-                                <IconButton
-                                    icon=icon
-                                    label=label
-                                    variant=variant
-                                    on_click=Callback::new(move |_| state.nav_hidden.update(|v| *v = !*v))
-                                />
-                            }
-                        }}
-                    </Capsule>
-                </ToolbarChrome>
+    let command_palette_open = RwSignal::new(false);
+    let command_actions = Signal::derive(move || {
+        let playing = state.playing.get();
+        vec![
+            GlassCommandAction::new("nav:discover", "前往发现音乐").icon(IconName::COMPASS),
+            GlassCommandAction::new("nav:search", "前往聚合搜索").icon(IconName::SEARCH),
+            GlassCommandAction::new("nav:favorites", "前往我的收藏").icon(IconName::HEART),
+            GlassCommandAction::new("nav:playlists", "前往自建歌单").icon(IconName::ALBUM),
+            GlassCommandAction::new("nav:local", "前往本地与下载").icon(IconName::HARD_DRIVE),
+            GlassCommandAction::new("nav:sources", "前往音源管理").icon(IconName::PUZZLE),
+            GlassCommandAction::new("nav:settings", "前往设置").icon(IconName::SETTINGS),
+            GlassCommandAction::new("play:toggle", if playing { "暂停播放" } else { "开始播放" })
+                .icon(if playing { IconName::PAUSE } else { IconName::PLAY })
+                .shortcut("Space"),
+            GlassCommandAction::new("play:prev", "上一首").icon(media_icons::SKIP_BACK).shortcut("Ctrl+←"),
+            GlassCommandAction::new("play:next", "下一首").icon(media_icons::SKIP_FORWARD).shortcut("Ctrl+→"),
+            GlassCommandAction::new("ui:eq", "打开均衡器").icon(IconName::SLIDERS),
+            GlassCommandAction::new("ui:now_playing", "切换沉浸播放").icon(media_icons::MUSIC),
+        ]
+    });
+    let on_command_execute = Callback::new(move |id: String| match id.as_str() {
+        "nav:discover" => state.navigate_to(AppPage::Discover),
+        "nav:search" => state.navigate_to(AppPage::Search),
+        "nav:favorites" => state.navigate_to(AppPage::Favorites),
+        "nav:playlists" => state.navigate_to(AppPage::Playlists),
+        "nav:local" => state.navigate_to(AppPage::Local),
+        "nav:sources" => state.navigate_to(AppPage::Sources),
+        "nav:settings" => state.navigate_to(AppPage::Settings),
+        "play:toggle" => state.toggle_play(),
+        "play:prev" => state.play_prev(),
+        "play:next" => state.play_next(),
+        "ui:eq" => state.eq_open.set(true),
+        "ui:now_playing" => state.now_playing_open.update(|v| *v = !*v),
+        _ => {}
+    });
 
-                <ToolbarLead>
-                    <NavPair
-                        can_back=Signal::derive(move || state.can_go_back())
-                        can_forward=Signal::derive(move || state.can_go_forward())
-                        on_back=Callback::new(move |_| state.go_back())
-                        on_forward=Callback::new(move |_| state.go_forward())
-                    />
-                </ToolbarLead>
+    let active_title = Signal::derive(move || match state.active_page.get() {
+        AppPage::Discover => "发现音乐".to_string(),
+        AppPage::Search => "聚合搜索".to_string(),
+        AppPage::Favorites => "我的收藏".to_string(),
+        AppPage::Playlists => "自建歌单".to_string(),
+        AppPage::Local => "本地与下载".to_string(),
+        AppPage::Sources => "音源管理".to_string(),
+        AppPage::Settings => "设置".to_string(),
+    });
 
-                <ToolbarPills>
-                    <Capsule size=CapsuleSize::Md>
-                        {move || {
-                            let page = state.active_page.get();
-                            let placeholder = match page {
-                                AppPage::Discover => "搜索榜单 / 热门歌单",
-                                AppPage::Search => "聚合搜索歌曲 / 歌手",
-                                AppPage::Favorites => "搜索我的收藏",
-                                AppPage::Playlists => "搜索当前歌单曲目",
-                                AppPage::Local => "搜索本地 / 已下载",
-                                AppPage::Sources => "搜索自定义音源",
-                                AppPage::Settings => "搜索设置项",
-                            };
-                            let is_global_search = page == AppPage::Search;
-                            view! {
-                                <div
-                                    on:keydown=move |ev: web_sys::KeyboardEvent| {
-                                        if ev.key() == "Enter" && !ev.is_composing() && is_global_search {
-                                            state.search_trigger.update(|n| *n += 1);
-                                        }
-                                    }
-                                >
-                                    <SearchField
-                                        value=Signal::derive(move || {
-                                            if is_global_search {
-                                                state.search_query.get()
-                                            } else {
-                                                state.page_search_query.get()
-                                            }
-                                        })
-                                        placeholder=placeholder
-                                        on_input=Callback::new(move |v| {
-                                            if is_global_search {
-                                                state.search_query.set(v);
-                                            } else {
-                                                state.page_search_query.set(v);
-                                            }
-                                        })
-                                    />
-                                </div>
-                            }
-                        }}
-                    </Capsule>
+    let chrome_slot: ChildrenFn = std::sync::Arc::new(move || {
+        view! {
+            // 红绿灯已提升至最顶层（.aria-window-lights），Windows 样式时控件位于右上角，此处按需占位
+            {move || (!is_win_controls()).then(|| view! { <div class="aria-lights-spacer" aria-hidden="true"></div> })}
+        }
+        .into_any()
+    });
 
-                    <Capsule size=CapsuleSize::Round>
-                        <ThemeToggle
-                            on_change=Callback::new(move |mode: ThemeMode| {
-                                let mut next = state.settings.get_untracked();
-                                next.theme_mode = mode.as_str().to_string();
-                                state.apply_settings(next);
-                            })
-                        />
-                    </Capsule>
+    let toolbar_lead_slot: ChildrenFn = std::sync::Arc::new(move || {
+        view! {
+            <NavPair
+                can_back=Signal::derive(move || state.can_go_back())
+                can_forward=Signal::derive(move || state.can_go_forward())
+                on_back=Callback::new(move |_| state.go_back())
+                on_forward=Callback::new(move |_| state.go_forward())
+            />
+        }
+        .into_any()
+    });
 
-                    <Capsule size=CapsuleSize::Round>
-                        <IconButton
-                            icon=IconName::SLIDERS
-                            label="均衡器"
-                            on_click=Callback::new(move |_| state.eq_open.set(true))
-                        />
-                    </Capsule>
-                    {move || is_win_controls().then(|| view! { <div class="aria-wincontrols-spacer" aria-hidden="true"></div> })}
-                </ToolbarPills>
-            </Toolbar>
-
-            <NavColumn>
-                <div class="aria-nav-brand">
-                    {move || {
-                        let ver = state.app_version.get();
-                        let sub = if ver.is_empty() {
-                            "Music Player".to_string()
-                        } else {
-                            format!("v{ver}")
-                        };
-                        view! {
-                            <NavInfo
-                                avatar="favicon.ico"
-                                app_icon=true
-                                title="Aria"
-                                subtitle=sub
-                                on_click=Callback::new(move |_| state.navigate_to(AppPage::Discover))
-                            />
-                        }
-                    }}
-                </div>
-
-                <NavGroup>
-                    <NavSection label="在线音乐" />
-                    <NavItem
-                        icon=IconName::COMPASS
-                        label="发现音乐"
-                        selected=Signal::derive(move || state.active_page.get() == AppPage::Discover && !state.now_playing_open.get())
-                        on_click=Callback::new(move |_| state.navigate_to(AppPage::Discover))
-                    />
-                    <NavItem
-                        icon=IconName::SEARCH
-                        label="聚合搜索"
-                        selected=Signal::derive(move || state.active_page.get() == AppPage::Search && !state.now_playing_open.get())
-                        on_click=Callback::new(move |_| state.navigate_to(AppPage::Search))
-                    />
-                </NavGroup>
-
-                <NavGroup>
-                    <NavSection label="我的音乐" />
-                    {move || {
-                        let fav_count = state.favorites.with(|f| f.len() as u32);
-                        view! {
-                            <NavItem
-                                icon=IconName::HEART
-                                label="我的收藏"
-                                count=fav_count
-                                selected=Signal::derive(move || state.active_page.get() == AppPage::Favorites && !state.now_playing_open.get())
-                                on_click=Callback::new(move |_| state.navigate_to(AppPage::Favorites))
-                            />
-                        }
-                    }}
-                    {move || {
-                        let pl_count = state.playlists.with(|p| p.len() as u32);
-                        view! {
-                            <NavItem
-                                icon=IconName::ALBUM
-                                label="自建歌单"
-                                count=pl_count
-                                selected=Signal::derive(move || {
-                                    if state.active_page.get() != AppPage::Playlists || state.now_playing_open.get() {
-                                        return false;
-                                    }
-                                    let sel_id = state.selected_playlist_id.get();
-                                    !sel_id.as_deref().is_some_and(|id| {
-                                        state.playlists.with(|pls| pls.iter().any(|p| p.pinned && p.id == id))
-                                    })
-                                })
-                                on_click=Callback::new(move |_| state.navigate_to(AppPage::Playlists))
-                            />
-                        }
-                    }}
-                    <NavItem
-                        icon=IconName::HARD_DRIVE
-                        label="本地与下载"
-                        selected=Signal::derive(move || state.active_page.get() == AppPage::Local && !state.now_playing_open.get())
-                        on_click=Callback::new(move |_| state.navigate_to(AppPage::Local))
-                    />
-                </NavGroup>
-
+    let toolbar_actions_slot: ChildrenFn = std::sync::Arc::new(move || {
+        view! {
+            <Capsule size=CapsuleSize::Md>
                 {move || {
-                    let pinned = state.playlists.with(|pls| {
-                        pls.iter().filter(|p| p.pinned).cloned().collect::<Vec<_>>()
-                    });
-                    (!pinned.is_empty()).then(|| {
-                        view! {
-                            <NavGroup>
-                                <NavSection label="快捷歌单" />
-                                {pinned.into_iter().map(|pl| {
-                                    let pid_sel = pl.id.clone();
-                                    let pid_nav = pl.id.clone();
-                                    let pid_ctx = pl.id.clone();
-                                    let count = pl.tracks.len() as u32;
-                                    view! {
-                                        <div
-                                            on:contextmenu=move |ev: web_sys::MouseEvent| {
-                                                ev.prevent_default();
-                                                ev.stop_propagation();
-                                                ctx_menu.open_playlist(
-                                                    pid_ctx.clone(),
-                                                    ev.client_x() as f64,
-                                                    ev.client_y() as f64,
-                                                );
-                                            }
-                                        >
-                                            <NavItem
-                                                icon=IconName::PIN
-                                                label=pl.name
-                                                count=count
-                                                selected=Signal::derive(move || {
-                                                    state.active_page.get() == AppPage::Playlists
-                                                        && state.selected_playlist_id.get().as_deref() == Some(pid_sel.as_str())
-                                                        && !state.now_playing_open.get()
-                                                })
-                                                on_click=Callback::new(move |_| state.navigate_to_playlist(pid_nav.clone()))
-                                            />
-                                        </div>
+                    let page = state.active_page.get();
+                    let placeholder = match page {
+                        AppPage::Discover => "搜索榜单 / 热门歌单",
+                        AppPage::Search => "聚合搜索歌曲 / 歌手",
+                        AppPage::Favorites => "搜索我的收藏",
+                        AppPage::Playlists => "搜索当前歌单曲目",
+                        AppPage::Local => "搜索本地 / 已下载",
+                        AppPage::Sources => "搜索自定义音源",
+                        AppPage::Settings => "搜索设置项",
+                    };
+                    let is_global_search = page == AppPage::Search;
+                    view! {
+                        <div
+                            on:keydown=move |ev: web_sys::KeyboardEvent| {
+                                if ev.key() == "Enter" && !ev.is_composing() && is_global_search {
+                                    state.search_trigger.update(|n| *n += 1);
+                                }
+                            }
+                        >
+                            <SearchField
+                                value=Signal::derive(move || {
+                                    if is_global_search {
+                                        state.search_query.get()
+                                    } else {
+                                        state.page_search_query.get()
                                     }
-                                }).collect_view()}
-                            </NavGroup>
-                        }
-                    })
-                }}
-
-                <NavGroup>
-                    <NavSection label="扩展与系统" />
-                    <NavItem
-                        icon=IconName::PUZZLE
-                        label="音源管理"
-                        selected=Signal::derive(move || state.active_page.get() == AppPage::Sources && !state.now_playing_open.get())
-                        on_click=Callback::new(move |_| state.navigate_to(AppPage::Sources))
-                    />
-                    <NavItem
-                        icon=IconName::SETTINGS
-                        label="设置"
-                        selected=Signal::derive(move || state.active_page.get() == AppPage::Settings && !state.now_playing_open.get())
-                        on_click=Callback::new(move |_| state.navigate_to(AppPage::Settings))
-                    />
-                </NavGroup>
-            </NavColumn>
-
-            <Main>
-                {move || match state.active_page.get() {
-                    AppPage::Playlists => view! { <PlaylistsPage /> }.into_any(),
-                    AppPage::Settings => view! { <SettingsPage /> }.into_any(),
-                    page => view! {
-                        <ScrollArea>
-                            {match page {
-                                AppPage::Discover => view! { <DiscoverPage /> }.into_any(),
-                                AppPage::Search => view! { <SearchPage /> }.into_any(),
-                                AppPage::Favorites => view! { <FavoritesPage /> }.into_any(),
-                                AppPage::Local => view! { <LocalPage /> }.into_any(),
-                                AppPage::Sources => view! { <SourcesPage /> }.into_any(),
-                                AppPage::Playlists | AppPage::Settings => unreachable!(),
-                            }}
-                        </ScrollArea>
+                                })
+                                placeholder=placeholder
+                                on_input=Callback::new(move |v| {
+                                    if is_global_search {
+                                        state.search_query.set(v);
+                                    } else {
+                                        state.page_search_query.set(v);
+                                    }
+                                })
+                            />
+                        </div>
                     }
-                    .into_any(),
                 }}
-                <div class="c-topveil"></div>
+            </Capsule>
 
+            <Capsule size=CapsuleSize::Round>
+                <IconButton
+                    icon=IconName::SPARKLES
+                    label="命令面板 (Ctrl+K)"
+                    on_click=Callback::new(move |_| command_palette_open.set(true))
+                />
+            </Capsule>
+
+            <Capsule size=CapsuleSize::Round>
+                <ThemeToggle
+                    on_change=Callback::new(move |mode: ThemeMode| {
+                        let mut next = state.settings.get_untracked();
+                        next.theme_mode = mode.as_str().to_string();
+                        state.apply_settings(next);
+                    })
+                />
+            </Capsule>
+
+            <Capsule size=CapsuleSize::Round>
+                <IconButton
+                    icon=IconName::SLIDERS
+                    label="均衡器"
+                    on_click=Callback::new(move |_| state.eq_open.set(true))
+                />
+            </Capsule>
+            {move || is_win_controls().then(|| view! { <div class="aria-wincontrols-spacer" aria-hidden="true"></div> })}
+        }
+        .into_any()
+    });
+
+    let sidebar_slot: ChildrenFn = std::sync::Arc::new(move || {
+        view! {
+            <div class="aria-nav-brand">
+                {move || {
+                    let ver = state.app_version.get();
+                    let sub = if ver.is_empty() {
+                        "Music Player".to_string()
+                    } else {
+                        format!("v{ver}")
+                    };
+                    view! {
+                        <NavInfo
+                            avatar="favicon.ico"
+                            app_icon=true
+                            title="Aria"
+                            subtitle=sub
+                            on_click=Callback::new(move |_| state.navigate_to(AppPage::Discover))
+                        />
+                    }
+                }}
+            </div>
+
+            <NavGroup>
+                <NavSection label="在线音乐" />
+                <NavItem
+                    icon=IconName::COMPASS
+                    label="发现音乐"
+                    selected=Signal::derive(move || state.active_page.get() == AppPage::Discover && !state.now_playing_open.get())
+                    on_click=Callback::new(move |_| state.navigate_to(AppPage::Discover))
+                />
+                <NavItem
+                    icon=IconName::SEARCH
+                    label="聚合搜索"
+                    selected=Signal::derive(move || state.active_page.get() == AppPage::Search && !state.now_playing_open.get())
+                    on_click=Callback::new(move |_| state.navigate_to(AppPage::Search))
+                />
+            </NavGroup>
+
+            <NavGroup>
+                <NavSection label="我的音乐" />
+                {move || {
+                    let fav_count = state.favorites.with(|f| f.len() as u32);
+                    view! {
+                        <NavItem
+                            icon=IconName::HEART
+                            label="我的收藏"
+                            count=fav_count
+                            selected=Signal::derive(move || state.active_page.get() == AppPage::Favorites && !state.now_playing_open.get())
+                            on_click=Callback::new(move |_| state.navigate_to(AppPage::Favorites))
+                        />
+                    }
+                }}
+                {move || {
+                    let pl_count = state.playlists.with(|p| p.len() as u32);
+                    view! {
+                        <NavItem
+                            icon=IconName::ALBUM
+                            label="自建歌单"
+                            count=pl_count
+                            selected=Signal::derive(move || {
+                                if state.active_page.get() != AppPage::Playlists || state.now_playing_open.get() {
+                                    return false;
+                                }
+                                let sel_id = state.selected_playlist_id.get();
+                                !sel_id.as_deref().is_some_and(|id| {
+                                    state.playlists.with(|pls| pls.iter().any(|p| p.pinned && p.id == id))
+                                })
+                            })
+                            on_click=Callback::new(move |_| state.navigate_to(AppPage::Playlists))
+                        />
+                    }
+                }}
+                <NavItem
+                    icon=IconName::HARD_DRIVE
+                    label="本地与下载"
+                    selected=Signal::derive(move || state.active_page.get() == AppPage::Local && !state.now_playing_open.get())
+                    on_click=Callback::new(move |_| state.navigate_to(AppPage::Local))
+                />
+            </NavGroup>
+
+            {move || {
+                let pinned = state.playlists.with(|pls| {
+                    pls.iter().filter(|p| p.pinned).cloned().collect::<Vec<_>>()
+                });
+                (!pinned.is_empty()).then(|| {
+                    view! {
+                        <NavGroup>
+                            <NavSection label="快捷歌单" />
+                            {pinned.into_iter().map(|pl| {
+                                let pid_sel = pl.id.clone();
+                                let pid_nav = pl.id.clone();
+                                let pid_ctx = pl.id.clone();
+                                let count = pl.tracks.len() as u32;
+                                view! {
+                                    <div
+                                        on:contextmenu=move |ev: web_sys::MouseEvent| {
+                                            ev.prevent_default();
+                                            ev.stop_propagation();
+                                            ctx_menu.open_playlist(
+                                                pid_ctx.clone(),
+                                                ev.client_x() as f64,
+                                                ev.client_y() as f64,
+                                            );
+                                        }
+                                    >
+                                        <NavItem
+                                            icon=IconName::PIN
+                                            label=pl.name
+                                            count=count
+                                            selected=Signal::derive(move || {
+                                                state.active_page.get() == AppPage::Playlists
+                                                    && state.selected_playlist_id.get().as_deref() == Some(pid_sel.as_str())
+                                                    && !state.now_playing_open.get()
+                                            })
+                                            on_click=Callback::new(move |_| state.navigate_to_playlist(pid_nav.clone()))
+                                        />
+                                    </div>
+                                }
+                            }).collect_view()}
+                        </NavGroup>
+                    }
+                })
+            }}
+
+            <NavGroup>
+                <NavSection label="扩展与系统" />
+                <NavItem
+                    icon=IconName::PUZZLE
+                    label="音源管理"
+                    selected=Signal::derive(move || state.active_page.get() == AppPage::Sources && !state.now_playing_open.get())
+                    on_click=Callback::new(move |_| state.navigate_to(AppPage::Sources))
+                />
+                <NavItem
+                    icon=IconName::SETTINGS
+                    label="设置"
+                    selected=Signal::derive(move || state.active_page.get() == AppPage::Settings && !state.now_playing_open.get())
+                    on_click=Callback::new(move |_| state.navigate_to(AppPage::Settings))
+                />
+            </NavGroup>
+        }
+        .into_any()
+    });
+
+    let bottom_bar_slot: ChildrenFn = std::sync::Arc::new(move || {
+        view! {
+            <GlassBottomBar class="aria-bottom-bar">
                 <div
                     class="aria-player-dock"
                     node_ref=dock_ref
@@ -702,7 +729,43 @@ fn App() -> impl IntoView {
                         })
                     />
                 </div>
-            </Main>
+            </GlassBottomBar>
+        }
+        .into_any()
+    });
+
+    view! {
+        <div class="aria-shell-root aria-shell">
+            <GlassFrameworkApp
+                title=active_title
+                nav_hidden=Signal::derive(move || state.nav_hidden.get())
+                on_nav_hidden_change=Callback::new(move |v| state.nav_hidden.set(v))
+                chrome=chrome_slot
+                toolbar_lead=toolbar_lead_slot
+                toolbar_actions=toolbar_actions_slot
+                sidebar=sidebar_slot
+                bottom_bar=bottom_bar_slot
+                bottom_auto_minimize=false
+            >
+                {move || match state.active_page.get() {
+                    AppPage::Discover => view! { <DiscoverPage /> }.into_any(),
+                    AppPage::Search => view! { <SearchPage /> }.into_any(),
+                    AppPage::Favorites => view! { <FavoritesPage /> }.into_any(),
+                    AppPage::Playlists => view! { <PlaylistsPage /> }.into_any(),
+                    AppPage::Local => view! { <LocalPage /> }.into_any(),
+                    AppPage::Sources => view! { <SourcesPage /> }.into_any(),
+                    AppPage::Settings => view! { <SettingsPage /> }.into_any(),
+                }}
+            </GlassFrameworkApp>
+
+            <GlassCommandPalette
+                open=command_palette_open
+                on_open_change=Callback::new(move |v| command_palette_open.set(v))
+                on_close=Callback::new(move |_| command_palette_open.set(false))
+                actions=command_actions
+                placeholder="输入命令或页面名称 (Ctrl+K)..."
+                on_execute=on_command_execute
+            />
 
             // 沉浸播放页抽屉（z-index: 60）：拉起时插入在红绿灯次一层
             <NowPlayingView />
@@ -756,7 +819,7 @@ fn App() -> impl IntoView {
             <PlaylistPickerDialog />
             <FallbackPickerDialog />
             <ContextMenuHost />
-        </AppShell>
+        </div>
     }
 }
 

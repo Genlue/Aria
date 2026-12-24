@@ -69,11 +69,12 @@ import com.aria.music.ui.liquidglass.LiquidGlassTextField
 import com.aria.music.ui.liquidglass.LocalLiquidContentPadding
 import com.aria.music.ui.liquidglass.rememberLayerBackdrop
 import com.aria.music.ui.theme.LocalAriaDarkTheme
+import com.glassdesign.components.GlassSettingsGroup
 import com.glassdesign.tokens.GlassGeneratedTokens
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SourcesScreen(state: AriaUiState, vm: AriaViewModel) {
+fun SourcesScreen(state: AriaUiState, vm: AriaViewModel, onBack: (() -> Unit)? = null) {
     val context = LocalContext.current
     val isDark = LocalAriaDarkTheme.current
     val contentInsets = LocalLiquidContentPadding.current
@@ -420,6 +421,7 @@ fun SourcesScreen(state: AriaUiState, vm: AriaViewModel) {
             title = "自定义音源",
             subtitle = "LX v2 多音源顺延调度",
             backdrop = backdrop,
+            onBack = onBack,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .onGloballyPositioned { topBarHeightPx = it.size.height }
@@ -437,14 +439,21 @@ private fun SquircleGlassSection(
     contentPadding: PaddingValues = PaddingValues(GlassGeneratedTokens.Spacing.s7),
     content: @Composable ColumnScope.() -> Unit
 ) {
-    LiquidGlassSection(
-        modifier = modifier,
-        title = title,
-        subtitle = subtitle,
-        cornerRadius = cornerRadius,
-        contentPadding = contentPadding,
-        content = content,
-    )
+    if (title != null) {
+        GlassSettingsGroup(
+            title = title,
+            modifier = modifier,
+            description = subtitle,
+            content = content,
+        )
+    } else {
+        LiquidGlassSection(
+            modifier = modifier,
+            cornerRadius = cornerRadius,
+            contentPadding = contentPadding,
+            content = content,
+        )
+    }
 }
 
 @Composable

@@ -24,6 +24,9 @@ public struct GlassParsedIcon: @unchecked Sendable {
 public enum GlassIconParser {
     private static let lock = NSLock()
     private static var cache: [String: GlassParsedIcon] = [:]
+    private static var customCache: [String: GlassParsedIcon] = [:]
+    private static var customCacheOrder: [String] = []
+    private static let maxCustomCacheEntries = 256
 
     /// Look up and parse a built-in or media icon key via Rust FFI, caching the result.
     public static func icon(forKey key: String) -> GlassParsedIcon? {
@@ -41,6 +44,40 @@ public enum GlassIconParser {
 
         lock.lock()
         cache[key] = parsed
+        lock.unlock()
+        return parsed
+    }
+
+    /// Validate, parse, and cache a runtime custom SVG icon fragment (path data or safe SVG markup).
+    /// Checks the verified cache first to avoid re-running the SVG sanitizer on repeated renders.
+    public static func customIcon(forRaw raw: String) -> GlassParsedIcon? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        lock.lock()
+        if let cached = customCache[trimmed] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+
+        guard GlassResourceManager.isSafeSvgFragment(trimmed) else {
+            return nil
+        }
+
+        let markup = trimmed.hasPrefix("<") ? trimmed : "<path d=\"\(trimmed)\"/>"
+        let parsed = parse(svgMarkup: markup)
+        guard !parsed.isEmpty else { return nil }
+
+        lock.lock()
+        if customCache[trimmed] == nil {
+            if customCacheOrder.count >= maxCustomCacheEntries, let oldest = customCacheOrder.first {
+                customCacheOrder.removeFirst()
+                customCache.removeValue(forKey: oldest)
+            }
+            customCacheOrder.append(trimmed)
+            customCache[trimmed] = parsed
+        }
         lock.unlock()
         return parsed
     }
@@ -757,6 +794,7 @@ public enum GlassSFSymbolMapper {
 /// falling back to the Rust `glass-core` 24×24 SVG parser for custom keys.
 public struct GlassIcon: View {
     @Environment(\.glassTheme) private var theme
+    @Environment(\.glassResources) private var resources
 
     private enum Source {
         case key(String)
@@ -800,14 +838,55 @@ public struct GlassIcon: View {
         return .semibold
     }
 
+    @ViewBuilder
+    private func renderParsedIcon(_ parsed: GlassParsedIcon) -> some View {
+        let scale = size / 24.0
+        let baseStroke = strokeWidth ?? theme.iconStrokeWidth
+        let effectiveStroke = baseStroke * pow(max(scale, 0.25), 0.30)
+        let transform = CGAffineTransform(scaleX: scale, y: scale)
+        let scaledStroke = parsed.strokePath.applying(transform)
+        let scaledFill = parsed.fillPath.applying(transform)
+
+        let canvas = Canvas(opaque: false) { context, _ in
+            if !scaledFill.isEmpty {
+                context.fill(scaledFill, with: .foreground)
+            }
+            if !scaledStroke.isEmpty {
+                context.stroke(
+                    scaledStroke,
+                    with: .foreground,
+                    style: StrokeStyle(
+                        lineWidth: effectiveStroke,
+                        lineCap: .round,
+                        lineJoin: .round
+                    )
+                )
+            }
+        }
+        // When `color` is nil, inherit environment foreground style (so native sidebar List tint/accent applies).
+        Group {
+            if let color {
+                canvas.foregroundStyle(color)
+            } else {
+                canvas
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+
     public var body: some View {
         switch source {
         case let .key(key):
-            if let sfName = GlassSFSymbolMapper.symbolName(for: key) {
+            if let customRaw = resources.resolveCustomIcon(key),
+               let parsedCustom = GlassIconParser.customIcon(forRaw: customRaw) {
+                renderParsedIcon(parsedCustom)
+            } else if let sfName = GlassSFSymbolMapper.symbolName(for: key) {
                 let image = Image(systemName: sfName)
-                    .font(.system(size: size * 0.90, weight: symbolWeight))
+                    .font(.system(size: size * 0.88, weight: symbolWeight))
+                    .imageScale(.medium)
                     .symbolRenderingMode(.monochrome)
-                    .frame(width: size, height: size)
+                    .frame(width: size, height: size, alignment: .center)
                     .accessibilityHidden(true)
 
                 if let color {
@@ -816,32 +895,7 @@ public struct GlassIcon: View {
                     image
                 }
             } else if let parsed = GlassIconParser.icon(forKey: key) {
-                let scale = size / 24.0
-                let baseStroke = strokeWidth ?? theme.iconStrokeWidth
-                let effectiveStroke = baseStroke * pow(max(scale, 0.25), 0.30)
-                let transform = CGAffineTransform(scaleX: scale, y: scale)
-                let scaledStroke = parsed.strokePath.applying(transform)
-                let scaledFill = parsed.fillPath.applying(transform)
-
-                Canvas(opaque: false) { context, _ in
-                    if !scaledFill.isEmpty {
-                        context.fill(scaledFill, with: .foreground)
-                    }
-                    if !scaledStroke.isEmpty {
-                        context.stroke(
-                            scaledStroke,
-                            with: .foreground,
-                            style: StrokeStyle(
-                                lineWidth: effectiveStroke,
-                                lineCap: .round,
-                                lineJoin: .round
-                            )
-                        )
-                    }
-                }
-                .foregroundStyle(color ?? .primary)
-                .frame(width: size, height: size)
-                .accessibilityHidden(true)
+                renderParsedIcon(parsed)
             } else {
                 Image(systemName: "questionmark.square.dashed")
                     .font(.system(size: size * 0.85, weight: .regular))

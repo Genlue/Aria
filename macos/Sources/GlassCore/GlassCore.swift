@@ -938,3 +938,529 @@ public final class GlassOverlayStack {
         return entries.contains { !$0.closing && isDescendant(ancestor: ancestor, candidate: $0.id) }
     }
 }
+
+// MARK: - GlassDesign v1.0.0 Parity Additions (Calendar, Selection, Table, Tree, Color)
+
+public struct FfiDate: Equatable, Hashable, Sendable {
+    public var year: Int32
+    public var month: UInt32
+    public var day: UInt32
+
+    public init(year: Int32, month: UInt32, day: UInt32) {
+        self.year = year
+        self.month = month
+        self.day = day
+    }
+}
+
+public struct FfiDatePair: Equatable, Hashable, Sendable {
+    public var start: FfiDate
+    public var end: FfiDate
+
+    public init(start: FfiDate, end: FfiDate) {
+        self.start = start
+        self.end = end
+    }
+}
+
+public struct FfiCalendarCell: Equatable, Hashable, Sendable, Identifiable {
+    public var year: Int32
+    public var month: UInt32
+    public var day: UInt32
+    public var key: String
+    public var inMonth: Bool
+    public var id: String { key }
+
+    public init(year: Int32, month: UInt32, day: UInt32, key: String, inMonth: Bool) {
+        self.year = year
+        self.month = month
+        self.day = day
+        self.key = key
+        self.inMonth = inMonth
+    }
+}
+
+public enum FfiSelectionMode: Equatable, Hashable, Sendable {
+    case none
+    case single
+    case multiple
+}
+
+public struct FfiSelectionResult: Equatable, Hashable, Sendable {
+    public var selected: [String]
+    public var anchor: String?
+    public var changed: Bool
+
+    public init(selected: [String], anchor: String?, changed: Bool) {
+        self.selected = selected
+        self.anchor = anchor
+        self.changed = changed
+    }
+}
+
+public enum FfiSortDir: Equatable, Hashable, Sendable {
+    case asc
+    case desc
+}
+
+public struct FfiSortSpec: Equatable, Hashable, Sendable {
+    public var key: String
+    public var dir: FfiSortDir
+
+    public init(key: String, dir: FfiSortDir) {
+        self.key = key
+        self.dir = dir
+    }
+}
+
+public struct FfiDataRow: Equatable, Hashable, Sendable {
+    public var id: String
+    public var cells: [String]
+
+    public init(id: String, cells: [String]) {
+        self.id = id
+        self.cells = cells
+    }
+}
+
+public struct FfiTreeInputNode: Equatable, Hashable, Sendable {
+    public var id: String
+    public var parentId: String?
+    public var label: String
+    public var icon: String?
+    public var badge: String?
+    public var disabled: Bool
+    public var loading: Bool
+    public var errorMessage: String?
+
+    public init(id: String, parentId: String?, label: String, icon: String?, badge: String?, disabled: Bool, loading: Bool, errorMessage: String?) {
+        self.id = id
+        self.parentId = parentId
+        self.label = label
+        self.icon = icon
+        self.badge = badge
+        self.disabled = disabled
+        self.loading = loading
+        self.errorMessage = errorMessage
+    }
+}
+
+public enum FfiTreeRowKind: Equatable, Hashable, Sendable {
+    case node
+    case loading
+    case error(message: String)
+}
+
+public struct FfiFlatTreeRow: Equatable, Hashable, Sendable, Identifiable {
+    public var key: String
+    public var label: String
+    public var icon: String?
+    public var badge: String?
+    public var disabled: Bool
+    public var branch: Bool
+    public var expanded: Bool
+    public var depth: UInt32
+    public var level: UInt32
+    public var parent: String?
+    public var firstChild: String?
+    public var kind: FfiTreeRowKind
+    public var id: String { key }
+
+    public init(key: String, label: String, icon: String?, badge: String?, disabled: Bool, branch: Bool, expanded: Bool, depth: UInt32, level: UInt32, parent: String?, firstChild: String?, kind: FfiTreeRowKind) {
+        self.key = key
+        self.label = label
+        self.icon = icon
+        self.badge = badge
+        self.disabled = disabled
+        self.branch = branch
+        self.expanded = expanded
+        self.depth = depth
+        self.level = level
+        self.parent = parent
+        self.firstChild = firstChild
+        self.kind = kind
+    }
+}
+
+public struct FfiColorResult: Equatable, Hashable, Sendable {
+    public var h: Double
+    public var s: Double
+    public var v: Double
+    public var a: Double
+    public var rgba: FfiRgba
+    public var hex: String
+    public var hexRgb: String
+    public var alphaPct: Int32
+
+    public init(h: Double, s: Double, v: Double, a: Double, rgba: FfiRgba, hex: String, hexRgb: String, alphaPct: Int32) {
+        self.h = h
+        self.s = s
+        self.v = v
+        self.a = a
+        self.rgba = rgba
+        self.hex = hex
+        self.hexRgb = hexRgb
+        self.alphaPct = alphaPct
+    }
+}
+
+public extension GlassColorEngine {
+    static func fromHsv(h: Double, s: Double, v: Double, a: Double = 1.0) -> FfiColorResult {
+        let hh = ((h.truncatingRemainder(dividingBy: 360.0)) + 360.0).truncatingRemainder(dividingBy: 360.0)
+        let ss = min(max(s, 0.0), 1.0)
+        let vv = min(max(v, 0.0), 1.0)
+        let aa = min(max(a, 0.0), 1.0)
+        let c = vv * ss
+        let x = c * (1.0 - abs(((hh / 60.0).truncatingRemainder(dividingBy: 2.0)) - 1.0))
+        let m = vv - c
+        let (r1, g1, b1): (Double, Double, Double)
+        switch hh {
+        case 0..<60: (r1, g1, b1) = (c, x, 0)
+        case 60..<120: (r1, g1, b1) = (x, c, 0)
+        case 120..<180: (r1, g1, b1) = (0, c, x)
+        case 180..<240: (r1, g1, b1) = (0, x, c)
+        case 240..<300: (r1, g1, b1) = (x, 0, c)
+        default: (r1, g1, b1) = (c, 0, x)
+        }
+        let r = UInt8(((r1 + m) * 255.0).rounded().clamped(to: 0...255))
+        let g = UInt8(((g1 + m) * 255.0).rounded().clamped(to: 0...255))
+        let b = UInt8(((b1 + m) * 255.0).rounded().clamped(to: 0...255))
+        let aByte = UInt8((aa * 255.0).rounded().clamped(to: 0...255))
+        let hexRgb = String(format: "#%02x%02x%02x", r, g, b)
+        let hex = aByte == 255 ? hexRgb : String(format: "#%02x%02x%02x%02x", r, g, b, aByte)
+        return FfiColorResult(
+            h: hh,
+            s: ss,
+            v: vv,
+            a: aa,
+            rgba: FfiRgba(r: r, g: g, b: b, a: aa),
+            hex: hex,
+            hexRgb: hexRgb,
+            alphaPct: Int32((aa * 100.0).rounded())
+        )
+    }
+
+    static func fromHex(_ text: String) -> FfiColorResult? {
+        guard let rgba = parseHex(text) else { return nil }
+        let r = Double(rgba.r) / 255.0
+        let g = Double(rgba.g) / 255.0
+        let b = Double(rgba.b) / 255.0
+        let maxV = max(r, g, b)
+        let minV = min(r, g, b)
+        let delta = maxV - minV
+        var h: Double = 0
+        if delta > 1e-6 {
+            if maxV == r {
+                h = 60.0 * (((g - b) / delta).truncatingRemainder(dividingBy: 6.0))
+            } else if maxV == g {
+                h = 60.0 * (((b - r) / delta) + 2.0)
+            } else {
+                h = 60.0 * (((r - g) / delta) + 4.0)
+            }
+            if h < 0 { h += 360.0 }
+        }
+        let s = maxV <= 1e-6 ? 0.0 : delta / maxV
+        let aByte = UInt8((rgba.a * 255.0).rounded().clamped(to: 0...255))
+        let hexRgb = String(format: "#%02x%02x%02x", rgba.r, rgba.g, rgba.b)
+        let hex = aByte == 255 ? hexRgb : String(format: "#%02x%02x%02x%02x", rgba.r, rgba.g, rgba.b, aByte)
+        return FfiColorResult(
+            h: h,
+            s: s,
+            v: maxV,
+            a: rgba.a,
+            rgba: rgba,
+            hex: hex,
+            hexRgb: hexRgb,
+            alphaPct: Int32((rgba.a * 100.0).rounded())
+        )
+    }
+}
+
+private extension Double {
+    func clamped(to range: ClosedRange<Double>) -> Double {
+        Swift.min(Swift.max(self, range.lowerBound), range.upperBound)
+    }
+}
+
+public enum GlassCalendarEngine {
+    public static func isLeapYear(_ year: Int) -> Bool {
+        (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+    }
+
+    public static func daysInMonth(year: Int, month: Int) -> Int {
+        switch month {
+        case 1, 3, 5, 7, 8, 10, 12: return 31
+        case 4, 6, 9, 11: return 30
+        case 2: return isLeapYear(year) ? 29 : 28
+        default: return 30
+        }
+    }
+
+    private static func daysFromCivil(year y0: Int, month m0: Int, day d: Int) -> Int64 {
+        let y = Int64(y0) - (m0 <= 2 ? 1 : 0)
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yoe = y - era * 400
+        let m = Int64(m0)
+        let doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + Int64(d) - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        return era * 146097 + doe - 719468
+    }
+
+    private static func civilFromDays(_ z0: Int64) -> FfiDate {
+        let z = z0 + 719468
+        let era = (z >= 0 ? z : z - 146096) / 146097
+        let doe = z - era * 146097
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+        var y = yoe + era * 400
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        let mp = (5 * doy + 2) / 153
+        let d = doy - (153 * mp + 2) / 5 + 1
+        let m = mp + (mp < 10 ? 3 : -9)
+        if m <= 2 { y += 1 }
+        return FfiDate(year: Int32(y), month: UInt32(m), day: UInt32(d))
+    }
+
+    public static func addDays(to date: FfiDate, delta: Int) -> FfiDate {
+        let days = daysFromCivil(year: Int(date.year), month: Int(date.month), day: Int(date.day))
+        return civilFromDays(days + Int64(delta))
+    }
+
+    public static func addMonths(to date: FfiDate, delta: Int) -> FfiDate {
+        let total = Int(date.year) * 12 + (Int(date.month) - 1) + delta
+        let y = total >= 0 ? total / 12 : ((total - 11) / 12)
+        let m = ((total % 12) + 12) % 12 + 1
+        let d = min(Int(date.day), daysInMonth(year: y, month: m))
+        return FfiDate(year: Int32(y), month: UInt32(m), day: UInt32(d))
+    }
+
+    public static func weekdayMonday(_ date: FfiDate) -> Int {
+        let days = daysFromCivil(year: Int(date.year), month: Int(date.month), day: Int(date.day))
+        return Int(((days + 3) % 7 + 7) % 7)
+    }
+
+    public static func parseDate(_ raw: String) -> FfiDate? {
+        let parts = raw.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "-")
+        guard parts.count == 3,
+              let y = Int(parts[0]),
+              let m = Int(parts[1]), (1...12).contains(m),
+              let d = Int(parts[2]), (1...daysInMonth(year: y, month: m)).contains(d) else {
+            return nil
+        }
+        return FfiDate(year: Int32(y), month: UInt32(m), day: UInt32(d))
+    }
+
+    public static func formatDate(_ date: FfiDate) -> String {
+        String(format: "%04d-%02d-%02d", date.year, date.month, date.day)
+    }
+
+    public static func grid42(year: Int, month: Int) -> [FfiCalendarCell] {
+        let clampedMonth = max(1, min(12, month))
+        let first = FfiDate(year: Int32(year), month: UInt32(clampedMonth), day: 1)
+        let leading = weekdayMonday(first)
+        let start = addDays(to: first, delta: -leading)
+        return (0..<42).map { i in
+            let d = addDays(to: start, delta: i)
+            return FfiCalendarCell(
+                year: d.year,
+                month: d.month,
+                day: d.day,
+                key: formatDate(d),
+                inMonth: Int(d.year) == year && Int(d.month) == clampedMonth
+            )
+        }
+    }
+
+    public static func orderedPair(_ a: FfiDate, _ b: FfiDate) -> FfiDatePair {
+        let da = (Int(a.year), Int(a.month), Int(a.day))
+        let db = (Int(b.year), Int(b.month), Int(b.day))
+        return da <= db ? FfiDatePair(start: a, end: b) : FfiDatePair(start: b, end: a)
+    }
+
+    public static func parseTime(_ raw: String) -> UInt32? {
+        let parts = raw.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":")
+        guard parts.count == 2 || parts.count == 3,
+              let h = Int(parts[0]), (0...23).contains(h),
+              let m = Int(parts[1]), (0...59).contains(m) else {
+            return nil
+        }
+        let s: Int
+        if parts.count == 3 {
+            guard let sv = Int(parts[2]), (0...59).contains(sv) else { return nil }
+            s = sv
+        } else {
+            s = 0
+        }
+        return UInt32(h * 3600 + m * 60 + s)
+    }
+
+    public static func formatTime(seconds: UInt32, showSeconds: Bool) -> String {
+        let clamped = seconds % 86400
+        let h = clamped / 3600
+        let m = (clamped % 3600) / 60
+        let s = clamped % 60
+        return showSeconds ? String(format: "%02u:%02u:%02u", h, m, s) : String(format: "%02u:%02u", h, m)
+    }
+
+    public static func snapTime(seconds: UInt32, stepSeconds: UInt32) -> UInt32 {
+        let step = max(1, stepSeconds)
+        let rounded = ((Double(seconds) / Double(step)).rounded()) * Double(step)
+        return UInt32(max(0, min(86399, Int(rounded))))
+    }
+
+    public static func crossesMidnight(start: String, end: String) -> Bool {
+        guard let s = parseTime(start), let e = parseTime(end) else { return false }
+        return e < s
+    }
+}
+
+public enum GlassSelectionEngine {
+    public static func click(
+        mode: FfiSelectionMode,
+        selected: [String],
+        anchor: String?,
+        id: String,
+        order: [String],
+        toggle: Bool,
+        range: Bool
+    ) -> FfiSelectionResult {
+        switch mode {
+        case .none:
+            return FfiSelectionResult(selected: selected, anchor: anchor, changed: false)
+        case .single:
+            if toggle && selected.contains(id) {
+                return FfiSelectionResult(selected: [], anchor: nil, changed: true)
+            }
+            let changed = selected != [id]
+            return FfiSelectionResult(selected: [id], anchor: id, changed: changed)
+        case .multiple:
+            if range, let anchor, let aIdx = order.firstIndex(of: anchor), let bIdx = order.firstIndex(of: id) {
+                let lo = min(aIdx, bIdx)
+                let hi = max(aIdx, bIdx)
+                let next = Array(order[lo...hi])
+                return FfiSelectionResult(selected: next, anchor: anchor, changed: next != selected)
+            }
+            if toggle {
+                var next = selected
+                if let idx = next.firstIndex(of: id) {
+                    next.remove(at: idx)
+                } else {
+                    next.append(id)
+                }
+                return FfiSelectionResult(selected: next, anchor: id, changed: true)
+            }
+            return FfiSelectionResult(selected: [id], anchor: id, changed: selected != [id])
+        }
+    }
+
+    public static func selectAll(order: [String], anchor: String? = nil) -> FfiSelectionResult {
+        FfiSelectionResult(selected: order, anchor: anchor ?? order.last, changed: true)
+    }
+}
+
+public enum GlassTableEngine {
+    public static func cycleSort(current: FfiSortSpec?, key: String, server: Bool) -> FfiSortSpec? {
+        guard let cur = current, cur.key == key else {
+            return FfiSortSpec(key: key, dir: .asc)
+        }
+        switch cur.dir {
+        case .asc: return FfiSortSpec(key: key, dir: .desc)
+        case .desc: return server ? FfiSortSpec(key: key, dir: .asc) : nil
+        }
+    }
+
+    public static func sortedIndices(
+        rows: [FfiDataRow],
+        columnKeys: [String],
+        spec: FfiSortSpec?
+    ) -> [Int] {
+        let indices = Array(rows.indices)
+        guard let spec, let colIdx = columnKeys.firstIndex(of: spec.key) else {
+            return indices
+        }
+        return indices.sorted { ia, ib in
+            let a = colIdx < rows[ia].cells.count ? rows[ia].cells[colIdx] : ""
+            let b = colIdx < rows[ib].cells.count ? rows[ib].cells[colIdx] : ""
+            let ord: ComparisonResult
+            if let na = Double(a), let nb = Double(b) {
+                ord = na < nb ? .orderedAscending : (na > nb ? .orderedDescending : .orderedSame)
+            } else {
+                ord = a.localizedStandardCompare(b)
+            }
+            if ord == .orderedSame { return ia < ib }
+            return spec.dir == .asc ? (ord == .orderedAscending) : (ord == .orderedDescending)
+        }
+    }
+}
+
+public enum GlassTreeEngine {
+    public static func flatten(
+        nodes: [FfiTreeInputNode],
+        expandedIds: Set<String>,
+        loadingLabel: String
+    ) -> [FfiFlatTreeRow] {
+        var childrenByParent: [String?: [FfiTreeInputNode]] = [:]
+        for n in nodes {
+            childrenByParent[n.parentId, default: []].append(n)
+        }
+        var out: [FfiFlatTreeRow] = []
+        func visit(_ list: [FfiTreeInputNode], depth: UInt32) {
+            for n in list {
+                let kids = childrenByParent[n.id] ?? []
+                let isBranch = !kids.isEmpty || n.loading || n.errorMessage != nil
+                let isExpanded = expandedIds.contains(n.id)
+                out.append(FfiFlatTreeRow(
+                    key: n.id,
+                    label: n.label,
+                    icon: n.icon,
+                    badge: n.badge,
+                    disabled: n.disabled,
+                    branch: isBranch,
+                    expanded: isExpanded,
+                    depth: depth,
+                    level: depth + 1,
+                    parent: n.parentId,
+                    firstChild: kids.first?.id,
+                    kind: .node
+                ))
+                if isExpanded {
+                    if n.loading {
+                        out.append(FfiFlatTreeRow(
+                            key: "\(n.id)::loading",
+                            label: loadingLabel,
+                            icon: nil,
+                            badge: nil,
+                            disabled: true,
+                            branch: false,
+                            expanded: false,
+                            depth: depth + 1,
+                            level: depth + 2,
+                            parent: n.id,
+                            firstChild: nil,
+                            kind: .loading
+                        ))
+                    } else if let err = n.errorMessage {
+                        out.append(FfiFlatTreeRow(
+                            key: "\(n.id)::error",
+                            label: err,
+                            icon: nil,
+                            badge: nil,
+                            disabled: true,
+                            branch: false,
+                            expanded: false,
+                            depth: depth + 1,
+                            level: depth + 2,
+                            parent: n.id,
+                            firstChild: nil,
+                            kind: .error(message: err)
+                        ))
+                    } else {
+                        visit(kids, depth: depth + 1)
+                    }
+                }
+            }
+        }
+        visit(childrenByParent[nil] ?? [], depth: 0)
+        return out
+    }
+}
+

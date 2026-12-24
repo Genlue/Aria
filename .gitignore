@@ -8,6 +8,8 @@ Thumbs.db
 android/.gradle/
 android/build/
 android/app/build/
+android/glass-core-ffi/build/
+android/glass-design/build/
 android/app/src/main/jniLibs/
 android/local.properties
 android/keystore.properties

@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -33,6 +34,9 @@ import com.glassdesign.theme.GlassColors
 import com.glassdesign.theme.GlassEffectsTier
 import com.glassdesign.theme.GlassTheme
 import com.glassdesign.theme.LocalGlassBackdrop
+import com.glassdesign.glass.apple.AppleGlassShaderInstance
+import com.glassdesign.glass.apple.GlassTransparencyCurves
+import com.glassdesign.glass.apple.appleGlassSurface
 import com.glassdesign.theme.ResolvedGlassTier
 import com.glassdesign.theme.resolveGlassTier
 import com.glassdesign.tokens.GlassGeneratedTokens
@@ -41,6 +45,7 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.colorControls
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
@@ -49,6 +54,7 @@ import com.kyant.capsule.Continuity
 import com.kyant.capsule.continuities.G2Continuity
 import com.kyant.capsule.continuities.G2ContinuityProfile
 import com.kyant.capsule.continuities.lerp
+import android.os.Build
 import kotlin.math.abs
 
 /**
@@ -133,10 +139,7 @@ internal fun createGlassShape(
 internal fun createGlassCapsuleShape(
     cornerK: Double = GlassGeneratedTokens.Radii.CORNER_K.toDouble(),
     smoothTrack: Boolean = true,
-): Shape = BottomBarSquircleShape(
-    corner = CornerSize(50),
-    smoothing = if (smoothTrack) 0.6f else 0f,
-)
+): Shape = GlassDropletCapsuleShape()
 
 @Composable
 fun glassShape(
@@ -170,7 +173,7 @@ fun glassCapsuleShape(
     cornerK: Double = GlassGeneratedTokens.Radii.CORNER_K.toDouble(),
     smoothTrack: Boolean = GlassTheme.optics.cornerTrackSmooth,
 ): Shape = remember(cornerK, smoothTrack) {
-    createGlassCapsuleShape(cornerK = cornerK, smoothTrack = smoothTrack)
+    GlassDropletCapsuleShape()
 }
 
 /**
@@ -196,6 +199,9 @@ fun GlassBackdropStage(
     // Layer 0 (leaf wallpaper only): safe for in-page elements inside `backgroundContent`.
     val wallpaperBackdrop = rememberLayerBackdrop()
     val wallpaperCrystalBackdrop = rememberCrystalLayerBackdrop()
+    // Stage Crystal layer (wallpaper + scrolling page content) for Crystal-based floating overlays,
+    // so floating tabs/docks refract live scrolling content rather than only the static wallpaper.
+    val stageCrystalBackdrop = rememberCrystalLayerBackdrop()
     // Layer 1 (wallpaper + scrolling page content): sampled directly by `overlayContent`
     // in a single pass without secondary veil re-recording.
     val stageBackdrop = rememberLayerBackdrop()
@@ -205,7 +211,12 @@ fun GlassBackdropStage(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (needsBackdrop) Modifier.layerBackdrop(stageBackdrop) else Modifier),
+                    .then(if (needsBackdrop) Modifier.layerBackdrop(stageBackdrop) else Modifier)
+                    .crystalBackdropSource(
+                        backdrop = stageCrystalBackdrop,
+                        enabled = needsBackdrop,
+                        staticKey = null,
+                    ),
             ) {
                 Box(
                     modifier = Modifier
@@ -232,7 +243,7 @@ fun GlassBackdropStage(
             }
             CompositionLocalProvider(
                 LocalGlassBackdrop provides if (needsBackdrop) stageBackdrop else null,
-                LocalCrystalBackdrop provides wallpaperCrystalBackdrop,
+                LocalCrystalBackdrop provides if (needsBackdrop) stageCrystalBackdrop else null,
             ) {
                 overlayContent()
             }
@@ -309,6 +320,7 @@ fun Modifier.restrainedLiquidGlass(
     isDark: Boolean = true,
     highlight: Highlight? = if (isDark) Highlight.Default else null,
     shadow: Shadow? = null,
+    saturate: Float? = null,
 ): Modifier {
     if (backdrop == null) return this
     val clampedIntensity = intensity.coerceIn(0f, 1.5f)
@@ -316,7 +328,11 @@ fun Modifier.restrainedLiquidGlass(
         backdrop = backdrop,
         shape = shape,
         effects = {
-            vibrancy()
+            if (saturate != null) {
+                colorControls(0f, saturate.coerceIn(0.5f, 3.0f), 1f)
+            } else {
+                vibrancy()
+            }
             val blurPx = blurRadius.toPx() * clampedIntensity
             if (blurPx > 0.5f) {
                 blur(blurPx)
@@ -340,17 +356,17 @@ fun Modifier.restrainedLiquidGlass(
             if (tint.isSpecified) {
                 drawRect(tint)
             }
-            // In light mode, replace heavy default specular bloom with a delicate hairline rim
-            // and subtle neutral contour so glass stays crisp and airy instead of chalky.
-            if (!isDark && highlight == null && size.width > 1f && size.height > 1f) {
+            if (size.width > 1f && size.height > 1f) {
                 val outline = shape().createOutline(size, layoutDirection, this)
+                // SwiftUI 27 material signature: bright specular top sheen + restrained darkened outer rim
+                // so glass separates from complex backgrounds without a milky coating.
                 drawOutline(
                     outline = outline,
                     brush = Brush.verticalGradient(
-                        0.0f to Color.White.copy(alpha = 0.40f),
-                        0.30f to Color.Transparent,
+                        0.0f to Color.White.copy(alpha = if (isDark) 0.46f else 0.55f),
+                        0.24f to Color.White.copy(alpha = 0.06f),
                         0.72f to Color.Transparent,
-                        1.0f to Color.White.copy(alpha = 0.14f),
+                        1.0f to Color.White.copy(alpha = if (isDark) 0.16f else 0.18f),
                         startY = 0f,
                         endY = size.height,
                     ),
@@ -358,12 +374,49 @@ fun Modifier.restrainedLiquidGlass(
                 )
                 drawOutline(
                     outline = outline,
-                    color = Color.Black.copy(alpha = 0.065f),
-                    style = Stroke(width = 0.5.dp.toPx()),
+                    color = Color.Black.copy(alpha = if (isDark) 0.30f else 0.09f),
+                    style = Stroke(width = 0.6.dp.toPx()),
                 )
             }
         },
     )
+}
+
+internal fun computeGlassBlurDp(
+    baseBlurDp: Float,
+    tierBlur: Float,
+    defaultTierBlur: Float,
+    blurK: Double,
+): Float {
+    val tierScale = if (defaultTierBlur > 0.1f) (tierBlur / defaultTierBlur).coerceIn(0f, 3f) else 1f
+    return (baseBlurDp * tierScale * (0.75f + 0.25f * blurK.toFloat().coerceIn(0f, 3f))).coerceIn(4f, 24f)
+}
+
+internal fun computeGlassRefractionDp(
+    baseBandDp: Float,
+    baseAmountDp: Float,
+    opticsBand: Double,
+    defaultBand: Double,
+    opticsAmount: Double,
+    defaultAmount: Double,
+): Pair<Float, Float> {
+    val bandScale = if (defaultBand > 0.01) (opticsBand / defaultBand).coerceIn(0.0, 2.5) else 1.0
+    val amountScale = if (defaultAmount > 0.01) (opticsAmount / defaultAmount).coerceIn(0.0, 2.5) else 1.0
+    val band = if (baseBandDp <= 0f) 0f else (baseBandDp * bandScale.toFloat()).coerceIn(0f, 32f)
+    val amount = if (baseAmountDp <= 0f) 0f else (baseAmountDp * amountScale.toFloat()).coerceIn(0f, 40f)
+    return band to amount
+}
+
+internal fun computeGlassCoatingAlpha(
+    baseAlpha: Float,
+    tierAlpha: Float,
+    glassIntensity: Float,
+    coatingOptics: Double = 0.2,
+): Float {
+    val intensityFactor = 0.65f + 0.35f * glassIntensity.coerceIn(0.2f, 1.4f)
+    val coatingFactor = (0.85f + 0.3f * coatingOptics.coerceIn(0.0, 1.0)).toFloat()
+    return (baseAlpha * (0.85f + 0.15f * tierAlpha.coerceIn(0f, 1f)) * intensityFactor * coatingFactor)
+        .coerceIn(0.16f, 0.38f)
 }
 
 /**
@@ -392,10 +445,12 @@ fun Modifier.glassSurface(
         SurfaceKind.Thumb,
     ),
     effectsTierOverride: GlassEffectsTier? = null,
+    tint: Color? = null,
 ): Modifier {
     val colors = GlassTheme.colors
     val registry = GlassTheme.optics
     val baseTier = GlassTheme.resolvedTier
+    val isNested = LocalInsideGlassSurface.current
     val effectiveTier = if (effectsTierOverride != null) {
         resolveGlassTier(
             effectsTier = effectsTierOverride,
@@ -425,7 +480,16 @@ fun Modifier.glassSurface(
         }
     }
 
-    if (effectiveTier == ResolvedGlassTier.SolidFallback || backdrop == null) {
+    if (isNested) {
+        val thinFill = tint?.copy(alpha = if (colors.isDark) 0.14f else 0.12f)
+            ?: colors.surfaceControl.copy(alpha = if (colors.isDark) 0.18f else 0.16f)
+        return this
+            .clip(resolvedShape)
+            .background(thinFill, resolvedShape)
+            .border(0.5.dp, colors.lineSoft, resolvedShape)
+    }
+
+    if (effectiveTier == ResolvedGlassTier.SolidFallback || (backdrop == null && crystalBackdrop == null)) {
         val isTranslucentWindowFallback = effectiveTier != ResolvedGlassTier.SolidFallback && backdrop == null
         val solidColor = when (surface) {
             SurfaceKind.Chrome -> colors.surfaceContent
@@ -446,9 +510,9 @@ fun Modifier.glassSurface(
         }
         if (isTranslucentWindowFallback) {
             val fallbackAlpha = when (surface) {
-                SurfaceKind.Sheet -> if (colors.isDark) 0.86f else 0.84f
-                SurfaceKind.Menu -> if (colors.isDark) 0.84f else 0.82f
-                else -> if (colors.isDark) 0.74f else 0.72f
+                SurfaceKind.Sheet -> if (colors.isDark) 0.94f else 0.92f
+                SurfaceKind.Menu -> if (colors.isDark) 0.88f else 0.86f
+                else -> if (colors.isDark) 0.78f else 0.76f
             }
             return this
                 .then(
@@ -474,7 +538,8 @@ fun Modifier.glassSurface(
     val isDark = colors.isDark
     val intensity = registry.glassIntensity.coerceIn(0.2f, 1.4f)
 
-    // Balanced blur radii for clear foreground readability without muddy over-blur.
+    val defaultOptics = remember(surface) { GlassCoreBridge.opticsForSurface(surface.toFfi()) }
+    val defaultTierSpec = remember(surface) { GlassCoreBridge.tierForSurface(surface.toFfi()) }
     val baseBlurDp = when (surface) {
         SurfaceKind.Capsule -> 6.dp
         SurfaceKind.Dock, SurfaceKind.Thumb -> 8.dp
@@ -483,11 +548,14 @@ fun Modifier.glassSurface(
         SurfaceKind.Menu -> 12.dp
         SurfaceKind.Sheet -> 16.dp
     }
-    val blurDp = (baseBlurDp.value * (0.65f + 0.35f * optics.blurK.toFloat()))
-        .coerceIn(4f, 20f).dp
+    val blurDp = computeGlassBlurDp(
+        baseBlurDp = baseBlurDp.value,
+        tierBlur = tierSpec.blur.toFloat(),
+        defaultTierBlur = defaultTierSpec.blur.toFloat(),
+        blurK = optics.blurK,
+    ).dp
 
-    // Restrained edge refraction band & displacement.
-    val bandDp = when (surface) {
+    val baseBandDp = when (surface) {
         SurfaceKind.Capsule -> 12.dp
         SurfaceKind.Dock -> 18.dp
         SurfaceKind.Thumb -> 10.dp
@@ -495,7 +563,7 @@ fun Modifier.glassSurface(
         SurfaceKind.Sheet -> 16.dp
         SurfaceKind.Chrome -> 0.dp
     }
-    val amountDp = when (surface) {
+    val baseAmountDp = when (surface) {
         SurfaceKind.Capsule -> 18.dp
         SurfaceKind.Dock -> 22.dp
         SurfaceKind.Thumb -> 14.dp
@@ -503,24 +571,32 @@ fun Modifier.glassSurface(
         SurfaceKind.Sheet -> 20.dp
         SurfaceKind.Chrome -> 0.dp
     }
+    val (bandVal, amountVal) = computeGlassRefractionDp(
+        baseBandDp = baseBandDp.value,
+        baseAmountDp = baseAmountDp.value,
+        opticsBand = optics.band,
+        defaultBand = defaultOptics.band,
+        opticsAmount = optics.amount,
+        defaultAmount = defaultOptics.amount,
+    )
+    val bandDp = bandVal.dp
+    val amountDp = amountVal.dp
 
-    // Legible neutral surface tint so icons and typography maintain strong contrast.
-    val tierAlpha = GlassCoreBridge.computeTierAlpha(
-        tier = tierSpec,
+    // Single global transparency slider mapped through per-surface scenario curves (AppleGlass
+    // faceFill veil alpha AND BlurOnly coating tint both consume this exact curve value).
+    val curveVeilAlpha = GlassTransparencyCurves.veilAlpha(
+        kind = surface,
+        transparency = registry.transparency,
         isDark = isDark,
-        intensity = registry.glassIntensity.toDouble(),
-    ).toFloat()
-    val baseTintAlpha = when (surface) {
-        SurfaceKind.Capsule -> if (isDark) 0.44f else 0.52f
-        SurfaceKind.Dock -> if (isDark) 0.40f else 0.46f
-        SurfaceKind.Toast -> if (isDark) 0.56f else 0.64f
-        SurfaceKind.Menu -> if (isDark) 0.62f else 0.68f
-        SurfaceKind.Sheet -> if (isDark) 0.58f else 0.64f
-        SurfaceKind.Panel -> if (isDark) 0.48f else 0.54f
-        SurfaceKind.Thumb -> if (isDark) 0.24f else 0.30f
-        SurfaceKind.Chrome -> if (isDark) 0.48f else 0.54f
+    )
+    val tintAlpha = GlassTransparencyCurves.applyCoatingModulation(curveVeilAlpha, optics.coating)
+    val effectiveSurfaceTint = if (tint != null) {
+        tint.copy(alpha = tintAlpha)
+    } else {
+        colors.glassRgb.copy(alpha = tintAlpha)
     }
-    val tintAlpha = (baseTintAlpha * (0.78f + 0.22f * tierAlpha)).coerceIn(0.20f, 0.78f)
+    val saturate = (tierSpec.saturate.toFloat() * (optics.vibrancy / defaultOptics.vibrancy).toFloat().coerceIn(0.5f, 1.5f))
+        .coerceIn(0.8f, 2.6f)
 
     val shadowSpec = if (elevationShadow && registry.shadowMultiplier > 0.01f) {
         val radiusDp = when (surface) {
@@ -545,10 +621,82 @@ fun Modifier.glassSurface(
         null
     }
 
+    val crystalLayerBackdrop = crystalBackdrop as? CrystalLayerBackdrop
+    val canUseAppleGlass = isFullRefraction &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        crystalLayerBackdrop != null
+    val appleShaderInstance = remember(surface, canUseAppleGlass) {
+        if (canUseAppleGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            AppleGlassShaderInstance.createOrNull()
+        } else {
+            null
+        }
+    }
+    if (appleShaderInstance != null && crystalLayerBackdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val isThumb = surface == SurfaceKind.Thumb
+        // Neutral veil aligned with SwiftUI 27 & Windows svg_lens calibration (zero blue cast).
+        val isSheetOrPanel = surface == SurfaceKind.Sheet || surface == SurfaceKind.Panel || surface == SurfaceKind.Menu
+        // True AppleGlass-17 faceFill tint (NOT heavy milky frosted paint!):
+        // Dark:  nearly clear neutral smoked tint (0.04 on capsules/dock, 0.42 on sheets/panels)
+        // Light: whisper crisp white glass (0.20 on capsules/dock, 0.52 on sheets/panels)
+        val defaultVeil = when {
+            isThumb && isDark -> Color(210f / 255f, 214f / 255f, 222f / 255f, 1f)
+            isThumb -> Color(248f / 255f, 248f / 255f, 250f / 255f, 1f)
+            isSheetOrPanel && isDark -> Color(30f / 255f, 32f / 255f, 36f / 255f, 1f)
+            isSheetOrPanel -> Color(255f / 255f, 255f / 255f, 255f / 255f, 1f)
+            else -> Color(255f / 255f, 255f / 255f, 255f / 255f, 1f)
+        }
+        val veilColor = tint ?: defaultVeil
+        val effectiveVeilAlpha = when {
+            isThumb -> if (isDark) 0.12f else 0.10f
+            tint != null -> tint.alpha
+            surface == SurfaceKind.Sheet -> if (isDark) 0.42f else 0.52f
+            surface == SurfaceKind.Menu -> if (isDark) 0.36f else 0.44f
+            surface == SurfaceKind.Panel -> if (isDark) 0.28f else 0.36f
+            surface == SurfaceKind.Toast -> if (isDark) 0.30f else 0.38f
+            // Capsules, Dock, Chrome: true AppleGlass-17 clear lens (0.00 Dark / 0.20 Light!)
+            else -> if (isDark) 0.04f else 0.20f
+        }
+        val kindCode = when {
+            isThumb -> 3f
+            surface.defaultUsesCapsule() || shape is GlassDropletCapsuleShape -> 1f
+            else -> 0f
+        }
+        val edgeFill = colors.wallpaperStops.firstOrNull() ?: colors.surfaceWindow
+        return this.appleGlassSurface(
+            shaderInstance = appleShaderInstance,
+            shape = resolvedShape,
+            crystalBackdrop = crystalLayerBackdrop,
+            isDark = isDark,
+            veilAlpha = effectiveVeilAlpha,
+            veilColor = veilColor,
+            capsuleCorner = surface.defaultUsesCapsule() || shape is GlassDropletCapsuleShape,
+            fallbackCornerRadius = cornerRadius,
+            elevationShadow = shadowSpec != null,
+            shadowElevation = shadowSpec?.radius ?: 0.dp,
+            shadowColor = Color.Black.copy(alpha = if (isDark) 0.24f else 0.12f),
+            edgeFillColor = edgeFill,
+            kindCode = kindCode,
+        )
+    }
+
+    if (backdrop == null && crystalBackdrop != null) {
+        return this.liquidGlass(
+            backdrop = crystalBackdrop,
+            shape = resolvedShape,
+            blurRadius = blurDp,
+            refractionHeight = bandDp,
+            refractionAmount = amountDp,
+            tint = effectiveSurfaceTint,
+            vibrancySaturation = saturate,
+            drawShadow = elevationShadow,
+        )
+    }
+
     return this.restrainedLiquidGlass(
         backdrop = backdrop,
         shape = { resolvedShape },
-        tint = colors.glassRgb.copy(alpha = tintAlpha),
+        tint = effectiveSurfaceTint,
         blurRadius = blurDp,
         refractionHeight = bandDp,
         refractionAmount = amountDp,
@@ -556,5 +704,30 @@ fun Modifier.glassSurface(
         fullRefraction = isFullRefraction,
         isDark = isDark,
         shadow = shadowSpec,
+        saturate = saturate,
     )
+}
+
+/**
+ * Glass surface container built on [glassSurface] that also marks its subtree as inside glass
+ * (preventing nested glass children from double-blurring). Use instead of bare `Modifier.glassSurface`
+ * when placing composable content inside the surface.
+ */
+@Composable
+fun GlassSurfaceBox(
+    modifier: Modifier = Modifier,
+    surface: SurfaceKind = SurfaceKind.Panel,
+    shape: Shape? = null,
+    backdrop: Backdrop? = GlassTheme.backdrop,
+    contentAlignment: Alignment = Alignment.TopStart,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    Box(
+        modifier = modifier.glassSurface(surface = surface, shape = shape, backdrop = backdrop),
+        contentAlignment = contentAlignment,
+    ) {
+        CompositionLocalProvider(LocalInsideGlassSurface provides true) {
+            content()
+        }
+    }
 }

@@ -68,6 +68,7 @@ import com.glassdesign.ffi.GlassCoreBridge
 import com.glassdesign.glass.SurfaceKind
 import com.glassdesign.glass.glassAsymmetricShape
 import com.glassdesign.glass.glassShape
+import com.glassdesign.glass.LocalInsideGlassSurface
 import com.glassdesign.glass.glassSurface
 import com.glassdesign.icons.GlassIcon
 import com.glassdesign.theme.GlassTheme
@@ -150,12 +151,16 @@ fun GlassDialog(
                     fontSize = GlassGeneratedTokens.Typography.fs13,
                 )
             }
-            content()
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s3, Alignment.End),
-                content = actions,
-            )
+            CompositionLocalProvider(LocalInsideGlassSurface provides true) {
+                content()
+            }
+            CompositionLocalProvider(LocalInsideGlassSurface provides true) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s3, Alignment.End),
+                    content = actions,
+                )
+            }
         }
     }
 }
@@ -177,9 +182,17 @@ fun GlassSheet(
     if (!open) return
 
     if (widthClass == WindowWidthSizeClass.Compact) {
+        val sheetShape = glassAsymmetricShape(
+            topStart = GlassGeneratedTokens.Radii.xl,
+            topEnd = GlassGeneratedTokens.Radii.xl,
+            bottomEnd = 0.dp,
+            bottomStart = 0.dp,
+        )
         ModalBottomSheet(
             onDismissRequest = onDismiss,
-            containerColor = colors.surfaceElevated,
+            shape = sheetShape,
+            containerColor = colors.surfaceElevated.copy(alpha = if (colors.isDark) 0.90f else 0.92f),
+            scrimColor = colors.scrim,
         ) {
             Column(
                 modifier = modifier
@@ -307,8 +320,11 @@ fun GlassDrawer(
                 .padding(GlassGeneratedTokens.Spacing.s7)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s4),
-            content = content,
-        )
+        ) {
+            CompositionLocalProvider(LocalInsideGlassSurface provides true) {
+                content()
+            }
+        }
     }
 }
 
@@ -343,12 +359,20 @@ fun GlassMenu(
     val displayed = activeSubmenu?.children ?: items
 
     if (widthClass == WindowWidthSizeClass.Compact) {
+        val menuSheetShape = glassAsymmetricShape(
+            topStart = GlassGeneratedTokens.Radii.xl,
+            topEnd = GlassGeneratedTokens.Radii.xl,
+            bottomEnd = 0.dp,
+            bottomStart = 0.dp,
+        )
         ModalBottomSheet(
             onDismissRequest = {
                 activeSubmenu = null
                 onDismiss()
             },
-            containerColor = colors.surfaceElevated,
+            shape = menuSheetShape,
+            containerColor = colors.surfaceElevated.copy(alpha = if (colors.isDark) 0.90f else 0.92f),
+            scrimColor = colors.scrim,
         ) {
             Column(
                 modifier = Modifier
@@ -407,6 +431,7 @@ fun GlassMenu(
                 .glassSurface(surface = SurfaceKind.Menu, backdrop = null)
                 .padding(4.dp),
         ) {
+            CompositionLocalProvider(LocalInsideGlassSurface provides true) {
             if (activeSubmenu != null) {
                 Row(
                     modifier = Modifier
@@ -438,6 +463,7 @@ fun GlassMenu(
                         }
                     },
                 )
+            }
             }
         }
     }
@@ -549,9 +575,17 @@ fun GlassPopover(
         trigger()
         if (open) {
             if (widthClass == WindowWidthSizeClass.Compact) {
+                val popSheetShape = glassAsymmetricShape(
+                    topStart = GlassGeneratedTokens.Radii.xl,
+                    topEnd = GlassGeneratedTokens.Radii.xl,
+                    bottomEnd = 0.dp,
+                    bottomStart = 0.dp,
+                )
                 ModalBottomSheet(
                     onDismissRequest = onDismiss,
-                    containerColor = colors.surfaceElevated,
+                    shape = popSheetShape,
+                    containerColor = colors.surfaceElevated.copy(alpha = if (colors.isDark) 0.90f else 0.92f),
+                    scrimColor = colors.scrim,
                 ) {
                     Column(
                         modifier = Modifier
@@ -573,7 +607,11 @@ fun GlassPopover(
                         .glassSurface(surface = SurfaceKind.Panel, backdrop = null)
                         .padding(GlassGeneratedTokens.Spacing.s5),
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s3), content = content)
+                    Column(verticalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s3)) {
+                        CompositionLocalProvider(LocalInsideGlassSurface provides true) {
+                            content()
+                        }
+                    }
                 }
             }
         }
@@ -652,7 +690,9 @@ fun GlassExpandCard(
                         onClick = { setOpen(false) },
                     )
                 }
-                content()
+                CompositionLocalProvider(LocalInsideGlassSurface provides true) {
+                    content()
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s3, Alignment.End),

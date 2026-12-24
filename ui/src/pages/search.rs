@@ -82,168 +82,156 @@ pub fn SearchPage() -> impl IntoView {
         results.with_untracked(|list| list.iter().find(|t| t.key() == key).cloned())
     };
 
-    view! {
-        <Pad>
+    let render_results = move |()| {
+        view! {
             <Stack>
-                <SectionTitle>"聚合搜索"</SectionTitle>
+                <TrackList
+                    items=track_items
+                    active_id=MaybeProp::derive(move || state.current_track.get().map(|t| t.key()))
+                    is_playing=Signal::derive(move || state.playing.get())
+                    on_play=Callback::new(move |key: String| {
+                        let list = results.get_untracked();
+                        if let Some(idx) = list.iter().position(|t| t.key() == key) {
+                            state.play_tracks(list, idx);
+                        }
+                    })
+                    on_like=Callback::new(move |key: String| {
+                        if let Some(t) = find_track(&key) {
+                            state.toggle_favorite(t);
+                        }
+                    })
+                    on_add_queue=Callback::new(move |key: String| {
+                        if let Some(t) = find_track(&key) {
+                            state.add_to_queue(t);
+                        }
+                    })
+                    on_more=Callback::new(move |key: String| {
+                        if let Some(t) = find_track(&key) {
+                            state.playlist_picker_track.set(Some(t));
+                        }
+                    })
+                    on_context_menu=Callback::new(move |(key, x, y): (String, f64, f64)| {
+                        let list = results.get_untracked();
+                        if let Some(idx) = list.iter().position(|t| t.key() == key) {
+                            let track = list[idx].clone();
+                            ctx_menu.open_track(track, x, y, Some((list, idx)), None, None);
+                        }
+                    })
+                    empty_text="没有找到相关歌曲"
+                />
 
-                <Card>
-                    <Pad>
-                        <Stack>
-                            <Cluster>
-                                <Fill>
-                                    <Field
-                                        value=Signal::derive(move || state.search_query.get())
-                                        placeholder="搜索歌曲、歌手、专辑（按回车搜索）"
-                                        icon=IconName::SEARCH
-                                        label="搜索音乐"
-                                        on_input=Callback::new(move |v| state.search_query.set(v))
-                                        on_enter=Callback::new(move |v: String| {
-                                            state.search_query.set(v.clone());
-                                            page.set(1);
-                                            run_search(v, source.get_untracked(), 1);
-                                        })
-                                    />
-                                </Fill>
-                                <Button
-                                    label="搜索"
-                                    icon=IconName::SEARCH
-                                    variant=ButtonVariant::Primary
-                                    on_click=Callback::new(move |_| {
-                                        page.set(1);
-                                        run_search(state.search_query.get_untracked(), source.get_untracked(), 1);
-                                    })
-                                />
-                            </Cluster>
+                {move || {
+                    let tot = total.get();
+                    let total_pages = tot.div_ceil(PAGE_LIMIT).max(1);
+                    (tot > PAGE_LIMIT).then(|| view! {
+                        <Cluster end=true>
+                            <Pagination
+                                page=Signal::derive(move || page.get())
+                                total_pages=total_pages
+                                on_change=Callback::new(move |p: u32| {
+                                    page.set(p);
+                                    run_search(state.search_query.get_untracked(), source.get_untracked(), p);
+                                })
+                            />
+                        </Cluster>
+                    })
+                }}
+            </Stack>
+        }
+    };
 
-                            <Cluster between=true>
-                                <Tabs
-                                    tabs=source_tabs
-                                    value=Signal::derive(move || source.get())
-                                    label="搜索音源"
-                                    on_change=Callback::new(move |s: String| {
-                                        source.set(s.clone());
-                                        page.set(1);
-                                        let kw = state.search_query.get_untracked();
-                                        if !kw.trim().is_empty() {
-                                            run_search(kw, s, 1);
-                                        }
-                                    })
-                                />
-                                <Show when=move || has_searched.get()>
-                                    {move || view! {
-                                        <Badge
-                                            label=format!("共 {} 条结果", total.get())
-                                            variant=BadgeVariant::Neutral
-                                        />
-                                    }}
-                                </Show>
-                            </Cluster>
+    view! {
+        <GlassScreen
+            heading="聚合搜索"
+            description="支持网易云、酷我、酷狗、QQ 音乐聚合检索"
+        >
+            <GlassSettingsGroup title="搜索">
+                <Stack>
+                    <Cluster>
+                        <Fill>
+                            <Field
+                                value=Signal::derive(move || state.search_query.get())
+                                placeholder="搜索歌曲、歌手、专辑（按回车搜索）"
+                                icon=IconName::SEARCH
+                                label="搜索音乐"
+                                on_input=Callback::new(move |v| state.search_query.set(v))
+                                on_enter=Callback::new(move |v: String| {
+                                    state.search_query.set(v.clone());
+                                    page.set(1);
+                                    run_search(v, source.get_untracked(), 1);
+                                })
+                            />
+                        </Fill>
+                        <Button
+                            label="搜索"
+                            icon=IconName::SEARCH
+                            variant=ButtonVariant::Primary
+                            on_click=Callback::new(move |_| {
+                                page.set(1);
+                                run_search(state.search_query.get_untracked(), source.get_untracked(), 1);
+                            })
+                        />
+                    </Cluster>
 
-                            <div class="aria-chips">
-                                <span class="aria-muted">"热门搜索："</span>
-                                {HOT_KEYWORDS.iter().map(|&kw| {
-                                    view! {
-                                        <Chip
-                                            label=kw
-                                            size=Size::Sm
-                                            on_click=Callback::new(move |_| {
-                                                state.search_query.set(kw.to_string());
-                                                page.set(1);
-                                                run_search(kw.to_string(), source.get_untracked(), 1);
-                                            })
-                                        />
-                                    }
-                                }).collect_view()}
-                            </div>
-                        </Stack>
-                    </Pad>
-                </Card>
-
-                <Card>
-                    <Pad>
-                        <Show
-                            when=move || !loading.get()
-                            fallback=|| view! {
-                                <Center>
-                                    <Cluster>
-                                        <Spinner label="正在搜索" />
-                                        <span class="aria-muted">"正在检索多平台音源..."</span>
-                                    </Cluster>
-                                </Center>
-                            }
-                        >
-                            {move || {
-                                if !has_searched.get() && results.with(|r| r.is_empty()) {
-                                    view! {
-                                        <Empty
-                                            icon=IconName::SEARCH
-                                            title="输入关键词开始搜索"
-                                            desc="支持网易云、酷我、酷狗、QQ 音乐聚合检索"
-                                        />
-                                    }.into_any()
-                                } else {
-                                    view! {
-                                        <Stack>
-                                            <TrackList
-                                                items=track_items
-                                                active_id=MaybeProp::derive(move || state.current_track.get().map(|t| t.key()))
-                                                is_playing=Signal::derive(move || state.playing.get())
-                                                on_play=Callback::new(move |key: String| {
-                                                    let list = results.get_untracked();
-                                                    if let Some(idx) = list.iter().position(|t| t.key() == key) {
-                                                        state.play_tracks(list, idx);
-                                                    }
-                                                })
-                                                on_like=Callback::new(move |key: String| {
-                                                    if let Some(t) = find_track(&key) {
-                                                        state.toggle_favorite(t);
-                                                    }
-                                                })
-                                                on_add_queue=Callback::new(move |key: String| {
-                                                    if let Some(t) = find_track(&key) {
-                                                        state.add_to_queue(t);
-                                                    }
-                                                })
-                                                on_more=Callback::new(move |key: String| {
-                                                    if let Some(t) = find_track(&key) {
-                                                        state.playlist_picker_track.set(Some(t));
-                                                    }
-                                                })
-                                                on_context_menu=Callback::new(move |(key, x, y): (String, f64, f64)| {
-                                                    let list = results.get_untracked();
-                                                    if let Some(idx) = list.iter().position(|t| t.key() == key) {
-                                                        let track = list[idx].clone();
-                                                        ctx_menu.open_track(track, x, y, Some((list, idx)), None, None);
-                                                    }
-                                                })
-                                                empty_text="没有找到相关歌曲"
-                                            />
-
-                                            {move || {
-                                                let tot = total.get();
-                                                let total_pages = tot.div_ceil(PAGE_LIMIT).max(1);
-                                                (tot > PAGE_LIMIT).then(|| view! {
-                                                    <Cluster end=true>
-                                                        <Pagination
-                                                            page=Signal::derive(move || page.get())
-                                                            total_pages=total_pages
-                                                            on_change=Callback::new(move |p: u32| {
-                                                                page.set(p);
-                                                                run_search(state.search_query.get_untracked(), source.get_untracked(), p);
-                                                            })
-                                                        />
-                                                    </Cluster>
-                                                })
-                                            }}
-                                        </Stack>
-                                    }.into_any()
+                    <Cluster between=true>
+                        <Tabs
+                            tabs=source_tabs
+                            value=Signal::derive(move || source.get())
+                            label="搜索音源"
+                            on_change=Callback::new(move |s: String| {
+                                source.set(s.clone());
+                                page.set(1);
+                                let kw = state.search_query.get_untracked();
+                                if !kw.trim().is_empty() {
+                                    run_search(kw, s, 1);
                                 }
+                            })
+                        />
+                        <Show when=move || has_searched.get()>
+                            {move || view! {
+                                <Badge
+                                    label=format!("共 {} 条结果", total.get())
+                                    variant=BadgeVariant::Neutral
+                                />
                             }}
                         </Show>
-                    </Pad>
-                </Card>
-            </Stack>
-        </Pad>
+                    </Cluster>
+
+                    <div class="aria-chips">
+                        <span class="aria-muted">"热门搜索："</span>
+                        {HOT_KEYWORDS.iter().map(|&kw| {
+                            view! {
+                                <Chip
+                                    label=kw
+                                    size=Size::Sm
+                                    on_click=Callback::new(move |_| {
+                                        state.search_query.set(kw.to_string());
+                                        page.set(1);
+                                        run_search(kw.to_string(), source.get_untracked(), 1);
+                                    })
+                                />
+                            }
+                        }).collect_view()}
+                    </div>
+                </Stack>
+            </GlassSettingsGroup>
+
+            <GlassSettingsGroup title="搜索结果">
+                <GlassLoadable
+                    state=Signal::derive_local(move || {
+                        if loading.get() {
+                            GlassLoadableState::Loading
+                        } else if !has_searched.get() && results.with(|r| r.is_empty()) {
+                            GlassLoadableState::Empty
+                        } else {
+                            GlassLoadableState::Ready(())
+                        }
+                    })
+                    empty_title="输入关键词开始搜索"
+                    empty_desc="支持网易云、酷我、酷狗、QQ 音乐聚合检索"
+                    children=render_results
+                />
+            </GlassSettingsGroup>
+        </GlassScreen>
     }
 }

@@ -105,11 +105,17 @@ import com.aria.music.ui.liquidglass.rememberInteractiveHighlightState
 import com.aria.music.ui.liquidglass.rememberLayerBackdrop
 import com.glassdesign.components.GlassCollapsibleSearchBar
 import com.glassdesign.components.GlassDivider
+import com.glassdesign.components.GlassEffectsSetting
+import com.glassdesign.components.GlassNavEntry
+import com.glassdesign.components.GlassNavigationStack
+import com.glassdesign.components.GlassSettingsGroup
 import com.glassdesign.components.rememberGlassCollapsibleCapsuleState
 import com.glassdesign.glass.glassShape
+import com.glassdesign.theme.GlassEffectsTier
 import com.glassdesign.theme.GlassTheme
 import com.glassdesign.tokens.GlassGeneratedTokens
 import com.aria.music.ui.theme.LocalAriaDarkTheme
+import com.aria.music.ui.theme.LocalAriaGlassPreferences
 import com.aria.music.ui.theme.accentColorLabel
 import com.aria.music.ui.theme.normalizeAccentKey
 import com.aria.music.ui.theme.resolveAccentColor
@@ -136,6 +142,7 @@ private data class SettingsSearchEntry(
 
 private val SETTINGS_SEARCH_ENTRIES = listOf(
     SettingsSearchEntry(SettingsCategory.AUDIO, "默认音质", "播放音质与下载音质偏好", "128k 320k flac 无损 Hi-Res 母带 音质"),
+    SettingsSearchEntry(SettingsCategory.AUDIO, "自定义音源管理", "导入、排序与测试 LX v2 自定义音源", "音源 LX 脚本 js 自定义 插件"),
     SettingsSearchEntry(SettingsCategory.AUDIO, "默认搜索音源", "聚合搜索默认平台", "音源 网易云 QQ 酷我 酷狗 搜索"),
     SettingsSearchEntry(SettingsCategory.AUDIO, "均衡器", "10 段 EQ 音效调节", "EQ 均衡器 音效 频段"),
     SettingsSearchEntry(SettingsCategory.AUDIO, "列表每页数量", "搜索与分页列表单页曲目数", "分页 20 50 100 200 数量"),
@@ -171,6 +178,7 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
     val wideScreen = LocalConfiguration.current.screenWidthDp >= 1000
     var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.AUDIO.ordinal) }
     var settingsQuery by rememberSaveable { mutableStateOf("") }
+    var showSourcesScreen by rememberSaveable { mutableStateOf(false) }
     val tabRowState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -242,6 +250,16 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
         statusBarTop + (if (wideScreen) 64.dp else 112.dp)
     }
 
+    val navPath = if (showSourcesScreen) listOf(GlassNavEntry("sources", "自定义音源管理")) else emptyList()
+    GlassNavigationStack(
+        path = navPath,
+        onPop = { showSourcesScreen = false },
+        rootTitle = "设置",
+        modifier = Modifier.fillMaxSize(),
+    ) { currentEntry ->
+        if (currentEntry?.id == "sources") {
+            SourcesScreen(state = state, vm = vm, onBack = { showSourcesScreen = false })
+        } else {
     Box(modifier = Modifier.fillMaxSize().imePadding()) {
         if (settings == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -313,6 +331,7 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
                     onInspectedBackup = { inspectedBackup = it },
                     onPickCacheDir = { cacheDirPickerLauncher.launch(null) },
                     onPickDownloadDir = { downloadDirPickerLauncher.launch(settings.downloadDir.takeIf { it.isNotBlank() }?.let(Uri::parse)) },
+                onOpenSources = { showSourcesScreen = true },
                     onExport = {
                         if (hasAnyScope) exportLauncher.launch("aria-backup.json")
                         else vm.showToast("请至少选择一项需要导出的内容")
@@ -486,6 +505,8 @@ fun SettingsScreen(state: AriaUiState, vm: AriaViewModel) {
             )
         }
     }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -563,6 +584,7 @@ private fun SettingsCategoryList(
     onInspectedBackup: (FfiBackupInspectResult?) -> Unit,
     onPickCacheDir: () -> Unit,
     onPickDownloadDir: () -> Unit,
+    onOpenSources: () -> Unit,
     onExport: () -> Unit,
     onImport: () -> Unit,
     onConfirm: (String, () -> Unit) -> Unit
@@ -573,7 +595,7 @@ private fun SettingsCategoryList(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         when (category) {
-            SettingsCategory.AUDIO -> audioSettings(settings, vm, onPickDownloadDir)
+            SettingsCategory.AUDIO -> audioSettings(state, settings, vm, onPickDownloadDir, onOpenSources)
             SettingsCategory.STORAGE -> storageSettings(state, settings, vm, onPickCacheDir, onConfirm)
             SettingsCategory.APPEARANCE -> appearanceSettings(settings, vm)
             SettingsCategory.BACKUP -> backupSettings(
@@ -609,22 +631,45 @@ private fun SettingsCategoryList(
 }
 
 private fun androidx.compose.foundation.lazy.LazyListScope.audioSettings(
+    state: AriaUiState,
     settings: FfiAppSettings,
     vm: AriaViewModel,
-    onPickDownloadDir: () -> Unit
+    onPickDownloadDir: () -> Unit,
+    onOpenSources: () -> Unit,
 ) {
     item {
-        LiquidGlassSection(title = "音质与默认音源", subtitle = "播放音质与搜索默认来源") {
+        GlassSettingsGroup(title = "音质与默认音源", description = "播放音质与搜索默认来源") {
             SettingsChips(QUALITIES, settings.quality, label = "默认音质") { vm.saveSettings(settings.copy(quality = it)) }
             LiquidGlassDivider()
             SettingsChips(SOURCES, settings.defaultSource, label = "默认搜索音源") { vm.saveSettings(settings.copy(defaultSource = it)) }
             LiquidGlassDivider()
-                    Text("默认搜索音源：${sourceLabel(settings.defaultSource)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("默认搜索音源：${sourceLabel(settings.defaultSource)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             LiquidGlassButton(onClick = { vm.setShowEqSheet(true) }) { Text("打开均衡器 (${settings.eqPreset.uppercase()})") }
         }
     }
     item {
-        LiquidGlassSection(title = "列表与下载") {
+        val activeIds = settings.activeLxSourceIds?.takeIf { it.isNotEmpty() } ?: settings.activeLxSourceId?.let { listOf(it) } ?: emptyList()
+        GlassSettingsGroup(
+            title = "自定义音源 (LX Music v2)",
+            description = "已导入 ${state.lxSources.size} 个音源 · 当前启用 ${activeIds.size} 个",
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = if (activeIds.isEmpty()) "点击进入导入、排序与测试自定义音源" else "按优先级顺延调度，失败自动切换备用源",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f).padding(end = 12.dp),
+                )
+                LiquidGlassButton(onClick = onOpenSources) { Text("管理音源") }
+            }
+        }
+    }
+    item {
+        GlassSettingsGroup(title = "列表与下载") {
             SettingsChips(PAGE_SIZES.map { it.toString() to "${it} 条" }, settings.pageSize.toString(), label = "列表每页数量", hint = "用于搜索结果及支持分页的列表") {
                 vm.saveSettings(settings.copy(pageSize = it.toUInt()))
             }
@@ -649,7 +694,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.storageSettings(
     onConfirm: (String, () -> Unit) -> Unit
 ) {
     item {
-        LiquidGlassSection(title = "普通缓存", subtitle = "在线试听音频与歌词缓存") {
+        GlassSettingsGroup(title = "普通缓存", description = "在线试听音频与歌词缓存") {
             SettingsSwitch("启用普通缓存", "关闭后不再写入新的试听缓存", settings.cacheEnabled) { vm.saveSettings(settings.copy(cacheEnabled = it)) }
             LiquidGlassDivider()
             SettingsSwitch("预缓存下一首", "播放当前歌曲时提前缓存下一首", settings.prefetchNext, settings.cacheEnabled) { vm.saveSettings(settings.copy(prefetchNext = it)) }
@@ -667,7 +712,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.storageSettings(
     }
     item {
         val cs = state.cacheStats
-        LiquidGlassSection(title = "存储占用与清理") {
+        GlassSettingsGroup(title = "存储占用与清理") {
             Text("在线试听缓存：${cs?.audioCount ?: 0} 首 (${formatBytes((cs?.audioBytes ?: 0UL).toLong())})", style = MaterialTheme.typography.bodySmall)
             Text("歌词缓存：${cs?.lyricCount ?: 0} 首 (${formatBytes((cs?.lyricBytes ?: 0UL).toLong())})", style = MaterialTheme.typography.bodySmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -680,7 +725,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.storageSettings(
     }
     item {
         val fc = state.favoriteCache
-        LiquidGlassSection(title = "收藏歌曲提前缓存") {
+        GlassSettingsGroup(title = "收藏歌曲提前缓存") {
             SettingsSwitch("自动提前缓存已收藏/喜欢歌曲", "以真实音乐文件保存；切换音源、取消收藏或不足45秒将自动清除", fc.enabled) { vm.setAutoCacheFavorites(it) }
             LiquidGlassDivider()
             Text("缓存路径：${fc.displayPath}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -711,8 +756,23 @@ private fun androidx.compose.foundation.lazy.LazyListScope.storageSettings(
 
 private fun androidx.compose.foundation.lazy.LazyListScope.appearanceSettings(settings: FfiAppSettings, vm: AriaViewModel) {
     item {
-        LiquidGlassSection(title = "外观主题", subtitle = "切换明暗风格与强调色") {
+        val glassPrefs = LocalAriaGlassPreferences.current
+        GlassSettingsGroup(title = "外观主题与玻璃", description = "切换明暗风格、强调色与全局通透度曲线") {
             SettingsChips(THEME_MODES, settings.themeMode) { vm.saveSettings(settings.copy(themeMode = it)) }
+            LiquidGlassDivider()
+            if (glassPrefs != null) {
+                GlassEffectsSetting(
+                    effectsTier = glassPrefs.effectsTier,
+                    onEffectsTierChange = { glassPrefs.effectsTier = it },
+                    transparency = glassPrefs.transparency,
+                    onTransparencyChange = { glassPrefs.transparency = it },
+                )
+            } else {
+                GlassEffectsSetting(
+                    effectsTier = GlassTheme.effectsTier,
+                    onEffectsTierChange = {},
+                )
+            }
             LiquidGlassDivider()
             val activeAccentKey = normalizeAccentKey(settings.accentColor)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -750,7 +810,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.appearanceSettings(se
         }
     }
     item {
-        LiquidGlassSection(title = "歌词排版", subtitle = "设置会实时预览，停止拖动后保存") {
+        GlassSettingsGroup(title = "歌词排版", description = "设置会实时预览，停止拖动后保存") {
             SettingsSwitch("显示双语翻译歌词", null, settings.showTranslation) { vm.saveSettings(settings.copy(showTranslation = it)) }
             LiquidGlassDivider()
             SettingsSlider("歌词字号", settings.lyricFontSize.toFloat(), "${settings.lyricFontSize.toInt()}sp", 16f..40f, onChange = { v -> vm.previewSettings { it.copy(lyricFontSize = v.toDouble()) } }, onFinished = { vm.persistCurrentSettings() })
@@ -799,7 +859,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.backupSettings(
 ) {
     item {
         val quickCount = state.playlists.count { it.pinned }
-        LiquidGlassSection(title = "云同步与备份对象", subtitle = "选择导出、上传或恢复的数据模块") {
+        GlassSettingsGroup(title = "云同步与备份对象", description = "选择导出、上传或恢复的数据模块") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -840,7 +900,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.backupSettings(
         }
     }
     item {
-        LiquidGlassSection(title = "WebDAV 云同步", subtitle = "坚果云兼容 · 支持上传、预览与拉取恢复") {
+        GlassSettingsGroup(title = "WebDAV 云同步", description = "坚果云兼容 · 支持上传、预览与拉取恢复") {
             LiquidGlassTextField(value = webdavUrl, onValueChange = onWebdavUrl, label = "服务器地址", placeholder = "https://dav.jianguoyun.com/dav/", singleLine = true, modifier = Modifier.fillMaxWidth())
             LiquidGlassTextField(value = webdavUser, onValueChange = onWebdavUser, label = "用户名（邮箱）", singleLine = true, modifier = Modifier.fillMaxWidth())
             LiquidGlassTextField(value = webdavPass, onValueChange = onWebdavPass, label = "应用专用密码", visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -908,7 +968,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.backupSettings(
 @OptIn(ExperimentalLayoutApi::class)
 private fun androidx.compose.foundation.lazy.LazyListScope.aboutSettings(state: AriaUiState, vm: AriaViewModel) {
     item {
-        LiquidGlassSection(title = "快捷键与操作") {
+        GlassSettingsGroup(title = "快捷键与操作") {
             Text("返回键：收起播放页或关闭当前弹层", style = MaterialTheme.typography.bodyMedium)
             Text("播放页 Aa：打开歌词排版设置", style = MaterialTheme.typography.bodyMedium)
             Text("均衡器：在「常规与音频」中打开", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -916,7 +976,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.aboutSettings(state: 
     }
     item {
         val curVer = state.appVersion.ifBlank { "1.6.7" }
-        LiquidGlassSection(title = "软件更新与关于") {
+        GlassSettingsGroup(title = "软件更新与关于") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 AriaBrandBadge(size = 44.dp)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

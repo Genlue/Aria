@@ -8,6 +8,8 @@ struct MainWindowView: View {
     @Environment(\.glassTheme) private var theme
     @State private var editingSidebarPlaylist: UserPlaylist? = nil
     @State private var deletingSidebarPlaylist: UserPlaylist? = nil
+    @State private var commandPalettePresented = false
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     // B 的非线性 + A 的弹跳融合弹簧（.spring(response: 0.355, dampingFraction: 0.85)）
     @State private var morphProgress: CGFloat = 0
@@ -29,30 +31,35 @@ struct MainWindowView: View {
         @Bindable var bindable = state
 
         ZStack {
-            NavigationSplitView {
-                sidebar
-            } detail: {
-                ZStack(alignment: .bottom) {
-                    detailContent
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(theme.colors.surfaceWindow)
-                        .glassScrollEdgeStyle(.soft, for: .top)
-                        .safeAreaInset(edge: .bottom, spacing: 0) {
-                            Color.clear
-                                .frame(height: 92)
-                                .allowsHitTesting(false)
-                        }
-                        .modifier(ImmersiveBackgroundDepthModifier(progress: morphProgress))
+            GlassFrameworkApp(
+                title: state.nowPlayingOpen ? "" : state.selectedPage.title,
+                theme: theme,
+                columnVisibility: $columnVisibility,
+                sidebar: {
+                    sidebar
+                },
+                detail: {
+                    ZStack(alignment: .bottom) {
+                        detailContent
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(theme.colors.surfaceWindow)
+                            .glassScrollEdgeStyle(.soft, for: .top)
+                            .safeAreaInset(edge: .bottom, spacing: 0) {
+                                Color.clear
+                                    .frame(height: 92)
+                                    .allowsHitTesting(false)
+                            }
+                            .modifier(ImmersiveBackgroundDepthModifier(progress: morphProgress))
 
-                    PlayerBarView(
-                        morphProgress: morphProgress,
-                        onDragChanged: { dy in
-                            handleMorphDragChanged(deltaY: dy, startFromOpen: false, rootHeight: rootSize.height)
-                        },
-                        onDragEnded: { dy, predictedDy in
-                            handleMorphDragEnded(deltaY: dy, predictedDeltaY: predictedDy, startFromOpen: false, rootHeight: rootSize.height)
-                        }
-                    )
+                        PlayerBarView(
+                            morphProgress: morphProgress,
+                            onDragChanged: { dy in
+                                handleMorphDragChanged(deltaY: dy, startFromOpen: false, rootHeight: rootSize.height)
+                            },
+                            onDragEnded: { dy, predictedDy in
+                                handleMorphDragEnded(deltaY: dy, predictedDeltaY: predictedDy, startFromOpen: false, rootHeight: rootSize.height)
+                            }
+                        )
                         .background(
                             GeometryReader { barGeo in
                                 Color.clear.preference(
@@ -64,8 +71,9 @@ struct MainWindowView: View {
                         .padding(.horizontal, GlassSpacing.s8)
                         .padding(.bottom, GlassSpacing.s6)
                     }
-                    .navigationTitle(state.nowPlayingOpen ? "" : state.selectedPage.title)
-                    .toolbar {
+                },
+                toolbar: {
+                    GlassToolbarGroup(placement: .navigation, sharedBackgroundVisible: true) {
                         if !state.nowPlayingOpen {
                             ToolbarItemGroup(placement: .navigation) {
                                 Button {
@@ -86,7 +94,20 @@ struct MainWindowView: View {
                             }
                         }
                     }
+                    GlassToolbarGroup(placement: .primaryAction, sharedBackgroundVisible: true) {
+                        if !state.nowPlayingOpen {
+                            ToolbarItem(placement: .primaryAction) {
+                                Button {
+                                    commandPalettePresented = true
+                                } label: {
+                                    Image(systemName: "sparkles")
+                                }
+                                .help("命令面板 (⌘K)")
+                            }
+                        }
+                    }
                 }
+            )
             .searchable(text: $bindable.searchQuery, placement: .toolbar, prompt: "搜索歌曲、歌手或专辑")
             .onSubmit(of: .search) {
                 state.performSearch()
@@ -166,6 +187,12 @@ struct MainWindowView: View {
             animateMorph(to: open)
         }
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: state.toastMessage)
+        .glassCommandPalette(
+            isPresented: $commandPalettePresented,
+            actions: commandPaletteActions,
+            placeholder: "输入命令或页面名称 (⌘K)…",
+            onExecute: executeCommand
+        )
         .sheet(item: $bindable.playlistPickerTrack) { track in
             PlaylistPickerSheet(track: track)
                 .environment(state)
@@ -255,6 +282,39 @@ struct MainWindowView: View {
         isDraggingMorph = false
         state.nowPlayingOpen = shouldOpen
         animateMorph(to: shouldOpen)
+    }
+
+    private var commandPaletteActions: [GlassCommandAction] {
+        [
+            GlassCommandAction(id: "nav:discover", title: "前往发现音乐", systemImage: "safari"),
+            GlassCommandAction(id: "nav:search", title: "前往搜索", systemImage: "magnifyingglass"),
+            GlassCommandAction(id: "nav:favorites", title: "前往我的收藏", systemImage: "heart"),
+            GlassCommandAction(id: "nav:playlists", title: "前往自建歌单", systemImage: "music.note.list"),
+            GlassCommandAction(id: "nav:local", title: "前往本地与下载", systemImage: "internaldrive"),
+            GlassCommandAction(id: "nav:sources", title: "前往音源管理", systemImage: "puzzlepiece.extension"),
+            GlassCommandAction(id: "nav:settings", title: "前往设置", systemImage: "gearshape"),
+            GlassCommandAction(id: "play:toggle", title: state.isPlaying ? "暂停播放" : "开始播放", shortcut: "Space", systemImage: state.isPlaying ? "pause.fill" : "play.fill"),
+            GlassCommandAction(id: "play:prev", title: "上一首", shortcut: "⌘←", systemImage: "backward.fill"),
+            GlassCommandAction(id: "play:next", title: "下一首", shortcut: "⌘→", systemImage: "forward.fill"),
+            GlassCommandAction(id: "ui:now_playing", title: "切换沉浸播放", systemImage: "music.note"),
+        ]
+    }
+
+    private func executeCommand(_ id: String) {
+        switch id {
+        case "nav:discover": state.navigateTo(.discover)
+        case "nav:search": state.navigateTo(.search)
+        case "nav:favorites": state.navigateTo(.favorites)
+        case "nav:playlists": state.navigateTo(.playlists)
+        case "nav:local": state.navigateTo(.local)
+        case "nav:sources": state.navigateTo(.sources)
+        case "nav:settings": state.navigateTo(.settings)
+        case "play:toggle": state.togglePlay()
+        case "play:prev": state.playPrev()
+        case "play:next": state.playNext()
+        case "ui:now_playing": state.nowPlayingOpen.toggle()
+        default: break
+        }
     }
 
     private var quickPlaylists: [UserPlaylist] {

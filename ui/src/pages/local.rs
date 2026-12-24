@@ -124,141 +124,146 @@ pub fn LocalPage() -> impl IntoView {
     };
 
     view! {
-        <Pad>
-            <Stack>
-                <StickyBar
-                    actions=Box::new(move || view! {
-                        <Button
-                            label="播放全部"
-                            icon=IconName::PLAY
-                            variant=ButtonVariant::Primary
-                            size=Size::Sm
-                            disabled=Signal::derive(move || displayed.with(|l| l.is_empty()))
-                            on_click=Callback::new(move |_| {
-                                let list = displayed.get_untracked();
-                                state.play_tracks(list, 0);
-                            })
-                        />
-                    }.into_any())
-                >
-                    <Tabs
-                        tabs=vec![
-                            TabItem::new("local", "本地音乐"),
-                            TabItem::new("downloads", "已下载歌曲"),
-                        ]
-                        value=Signal::derive(move || tab.get())
-                        label="本地与下载"
-                        on_change=Callback::new(move |t| tab.set(t))
+        <GlassScreen
+            heading="本地与下载"
+            description="管理本地扫描目录与已下载的无损曲目"
+        >
+            <StickyBar
+                actions=Box::new(move || view! {
+                    <Button
+                        label="播放全部"
+                        icon=IconName::PLAY
+                        variant=ButtonVariant::Primary
+                        size=Size::Sm
+                        disabled=Signal::derive(move || displayed.with(|l| l.is_empty()))
+                        on_click=Callback::new(move |_| {
+                            let list = displayed.get_untracked();
+                            state.play_tracks(list, 0);
+                        })
                     />
-                </StickyBar>
+                }.into_any())
+            >
+                <Tabs
+                    tabs=vec![
+                        TabItem::new("local", "本地音乐"),
+                        TabItem::new("downloads", "已下载歌曲"),
+                    ]
+                    value=Signal::derive(move || tab.get())
+                    label="本地与下载"
+                    on_change=Callback::new(move |t| tab.set(t))
+                />
+            </StickyBar>
 
-                <Show when=move || tab.get() == "local">
-                    <Card>
-                        <Pad>
-                            <Stack>
-                                <Cluster>
-                                    <Fill>
-                                        <Field
-                                            value=folder_input
-                                            placeholder="输入本地文件夹路径，例如 C:\\Music"
-                                            icon=IconName::FOLDER_SEARCH
-                                            label="本地音乐文件夹"
-                                            on_input=Callback::new(move |v| folder_input.set(v))
-                                            on_enter=Callback::new(move |_| scan_now())
-                                        />
-                                    </Fill>
-                                    {move || view! {
-                                        <Button
-                                            label=if scanning.get() { "扫描中..." } else { "扫描文件夹" }
-                                            icon=IconName::FOLDER_OPEN
-                                            variant=ButtonVariant::Primary
-                                            disabled=Signal::derive(move || scanning.get())
-                                            on_click=Callback::new(move |_| scan_now())
-                                        />
-                                    }}
-                                </Cluster>
+            <Show when=move || tab.get() == "local">
+                <GlassSettingsGroup title="扫描本地目录">
+                    <Stack>
+                        <Cluster>
+                            <Fill>
+                                <Field
+                                    value=folder_input
+                                    placeholder="输入本地文件夹路径，例如 C:\\Music"
+                                    icon=IconName::FOLDER_SEARCH
+                                    label="本地音乐文件夹"
+                                    on_input=Callback::new(move |v| folder_input.set(v))
+                                    on_enter=Callback::new(move |_| scan_now())
+                                />
+                            </Fill>
+                            {move || view! {
+                                <Button
+                                    label=if scanning.get() { "扫描中..." } else { "扫描文件夹" }
+                                    icon=IconName::FOLDER_OPEN
+                                    variant=ButtonVariant::Primary
+                                    disabled=Signal::derive(move || scanning.get())
+                                    on_click=Callback::new(move |_| scan_now())
+                                />
+                            }}
+                        </Cluster>
 
-                                {move || {
-                                    let folders = state.settings.get().local_folders;
-                                    (!folders.is_empty()).then(|| view! {
-                                        <div class="aria-chips">
-                                            <span class="aria-muted">"已添加目录："</span>
-                                            {folders.into_iter().map(|f| {
-                                                let folder_rm = f.clone();
-                                                view! {
-                                                    <Chip
-                                                        label=f
-                                                        size=Size::Sm
-                                                        icon=IconName::FOLDER
-                                                        removable=true
-                                                        on_remove=Callback::new(move |_| {
-                                                            let target = folder_rm.clone();
-                                                            spawn_local(async move {
-                                                                if let Ok(updated) = tauri_bridge::local_remove_folder(&target).await {
-                                                                    state.settings.set(updated);
-                                                                    if let Ok(all) = tauri_bridge::local_list_tracks().await {
-                                                                        local_tracks.set(all);
-                                                                    }
-                                                                    toast("已移除本地目录");
-                                                                }
-                                                            });
-                                                        })
-                                                    />
-                                                }
-                                            }).collect_view()}
-                                        </div>
-                                    })
-                                }}
-                            </Stack>
-                        </Pad>
-                    </Card>
-                </Show>
+                        {move || {
+                            let folders = state.settings.get().local_folders;
+                            (!folders.is_empty()).then(|| view! {
+                                <div class="aria-chips">
+                                    <span class="aria-muted">"已添加目录："</span>
+                                    {folders.into_iter().map(|f| {
+                                        let folder_rm = f.clone();
+                                        view! {
+                                            <Chip
+                                                label=f
+                                                size=Size::Sm
+                                                icon=IconName::FOLDER
+                                                removable=true
+                                                on_remove=Callback::new(move |_| {
+                                                    let target = folder_rm.clone();
+                                                    spawn_local(async move {
+                                                        if let Ok(updated) = tauri_bridge::local_remove_folder(&target).await {
+                                                            state.settings.set(updated);
+                                                            if let Ok(all) = tauri_bridge::local_list_tracks().await {
+                                                                local_tracks.set(all);
+                                                            }
+                                                            toast("已移除本地目录");
+                                                        }
+                                                    });
+                                                })
+                                            />
+                                        }
+                                    }).collect_view()}
+                                </div>
+                            })
+                        }}
+                    </Stack>
+                </GlassSettingsGroup>
+            </Show>
 
-                <Card>
-                    <Pad>
-                        <TrackList
-                            items=items
-                            active_id=MaybeProp::derive(move || state.current_track.get().map(|t| t.key()))
-                            is_playing=Signal::derive(move || state.playing.get())
-                            on_play=Callback::new(move |key: String| {
-                                let list = displayed.get_untracked();
-                                if let Some(idx) = list.iter().position(|t| t.key() == key) {
-                                    state.play_tracks(list, idx);
-                                }
-                            })
-                            on_like=Callback::new(move |key: String| {
-                                if let Some(t) = find_track(&key) {
-                                    state.toggle_favorite(t);
-                                }
-                            })
-                            on_add_queue=Callback::new(move |key: String| {
-                                if let Some(t) = find_track(&key) {
-                                    state.add_to_queue(t);
-                                }
-                            })
-                            on_more=Callback::new(move |key: String| {
-                                if let Some(t) = find_track(&key) {
-                                    state.playlist_picker_track.set(Some(t));
-                                }
-                            })
-                            on_context_menu=Callback::new(move |(key, x, y): (String, f64, f64)| {
-                                let list = displayed.get_untracked();
-                                if let Some(idx) = list.iter().position(|t| t.key() == key) {
-                                    let track = list[idx].clone();
-                                    ctx_menu.open_track(track, x, y, Some((list, idx)), None, None);
-                                }
-                            })
-                            empty_text="暂无本地或已下载曲目"
-                        />
-                        <ListPaginationBar
-                            page=page
-                            total_items=total_items
-                            page_size=page_size
-                            scroll_top=true
-                        />
-                    </Pad>
-                </Card>
-            </Stack>
-        </Pad>
+            <GlassSettingsGroup
+                title=MaybeProp::derive(move || {
+                    if tab.get() == "downloads" {
+                        Some("已下载歌曲".to_string())
+                    } else {
+                        Some("本地曲目".to_string())
+                    }
+                })
+            >
+                <TrackList
+                    items=items
+                    active_id=MaybeProp::derive(move || state.current_track.get().map(|t| t.key()))
+                    is_playing=Signal::derive(move || state.playing.get())
+                    on_play=Callback::new(move |key: String| {
+                        let list = displayed.get_untracked();
+                        if let Some(idx) = list.iter().position(|t| t.key() == key) {
+                            state.play_tracks(list, idx);
+                        }
+                    })
+                    on_like=Callback::new(move |key: String| {
+                        if let Some(t) = find_track(&key) {
+                            state.toggle_favorite(t);
+                        }
+                    })
+                    on_add_queue=Callback::new(move |key: String| {
+                        if let Some(t) = find_track(&key) {
+                            state.add_to_queue(t);
+                        }
+                    })
+                    on_more=Callback::new(move |key: String| {
+                        if let Some(t) = find_track(&key) {
+                            state.playlist_picker_track.set(Some(t));
+                        }
+                    })
+                    on_context_menu=Callback::new(move |(key, x, y): (String, f64, f64)| {
+                        let list = displayed.get_untracked();
+                        if let Some(idx) = list.iter().position(|t| t.key() == key) {
+                            let track = list[idx].clone();
+                            ctx_menu.open_track(track, x, y, Some((list, idx)), None, None);
+                        }
+                    })
+                    empty_text="暂无本地或已下载曲目"
+                />
+                <ListPaginationBar
+                    page=page
+                    total_items=total_items
+                    page_size=page_size
+                    scroll_top=true
+                />
+            </GlassSettingsGroup>
+        </GlassScreen>
     }
 }

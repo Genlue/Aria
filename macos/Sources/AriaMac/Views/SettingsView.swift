@@ -1,4 +1,5 @@
 import AppKit
+import GlassDesign
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -336,8 +337,11 @@ struct SettingsView: View {
     // MARK: - 常规与音频
 
     private var generalAndAudioSection: some View {
-        Form {
-            Section("音频与搜索") {
+        GlassScreen(
+            heading: "常规与音频",
+            description: "默认播放音质、搜索平台、均衡器、菜单栏图标与下载目录"
+        ) {
+            GlassSettingsGroup(title: "音频与搜索") {
                 Picker("优先音质", selection: settingBinding(\.quality)) {
                     Text("标准 (128k)").tag("128k")
                     Text("高品 (320k)").tag("320k")
@@ -360,7 +364,7 @@ struct SettingsView: View {
                     Text("200 首").tag(UInt32(200))
                 }
                 Text("用于搜索结果及支持分页的列表")
-                    .font(.caption)
+                    .font(GlassTypography.caption)
                     .foregroundStyle(.secondary)
 
                 Button {
@@ -370,7 +374,7 @@ struct SettingsView: View {
                         Label("均衡器", systemImage: "slider.horizontal.3")
                         Spacer()
                         Text(state.eqPreset == "flat" ? "默认" : state.eqPreset)
-                            .font(.caption)
+                            .font(GlassTypography.caption)
                             .foregroundStyle(.secondary)
                         Image(systemName: "chevron.right")
                             .font(.caption2)
@@ -382,7 +386,7 @@ struct SettingsView: View {
             }
             .id("audio")
 
-            Section("菜单栏快捷图标") {
+            GlassSettingsGroup(title: "菜单栏快捷图标") {
                 Toggle("在菜单栏显示快捷图标", isOn: settingBinding(\.showMenuBarIcon))
 
                 if state.settings.showMenuBarIcon {
@@ -396,13 +400,13 @@ struct SettingsView: View {
             }
             .id("menubar")
 
-            Section("下载") {
-                HStack(spacing: 10) {
+            GlassSettingsGroup(title: "下载") {
+                HStack(spacing: GlassSpacing.s3) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("下载目录")
-                            .font(.subheadline)
+                            .font(GlassTypography.bodyMedium)
                         Text(state.settings.downloadDir)
-                            .font(.caption)
+                            .font(GlassTypography.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -412,11 +416,11 @@ struct SettingsView: View {
                     Button("选择下载目录") {
                         pickDownloadDirectory()
                     }
-                    .buttonStyle(.bordered)
+                    .glassButtonStyle()
                     Button("打开目录") {
                         openDownloadDirectory()
                     }
-                    .buttonStyle(.bordered)
+                    .glassButtonStyle()
                 }
             }
             .id("download")
@@ -426,8 +430,11 @@ struct SettingsView: View {
     // MARK: - 外观与歌词
 
     private var appearanceAndLyricsSection: some View {
-        Form {
-            Section("外观") {
+        GlassScreen(
+            heading: "外观与歌词",
+            description: "主题模式、强调色、沉浸播放背景与歌词排版"
+        ) {
+            GlassSettingsGroup(title: "外观") {
                 Picker("主题模式", selection: settingBinding(\.themeMode)) {
                     Text("深色").tag("dark")
                     Text("浅色").tag("light")
@@ -470,7 +477,7 @@ struct SettingsView: View {
             }
             .id("appearance")
 
-            Section("歌词排版与景深") {
+            GlassSettingsGroup(title: "歌词排版与景深") {
                 Picker("歌词对齐方式", selection: Binding(
                     get: { state.settings.lyricAlign == "center" ? "center" : "left" },
                     set: { settingBinding(\.lyricAlign).wrappedValue = $0 }
@@ -503,7 +510,7 @@ struct SettingsView: View {
                 Button("恢复默认歌词外观") {
                     restoreDefaultLyricAppearance()
                 }
-                .buttonStyle(.bordered)
+                .glassButtonStyle()
             }
             .id("lyrics")
         }

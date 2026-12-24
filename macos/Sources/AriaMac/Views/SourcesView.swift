@@ -1,118 +1,109 @@
 import AppKit
+import GlassDesign
 import SwiftUI
 import UniformTypeIdentifiers
 
 struct SourcesView: View {
     @Environment(AriaAppState.self) private var state
+    @Environment(\.glassTheme) private var theme
     @State private var urlInput = ""
     @State private var scriptText = ""
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                Text("自定义音源 (LX Music v2)")
-                    .font(.largeTitle.bold())
-
-                GroupBox("导入自定义音源 (.js)") {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack(spacing: 10) {
-                            TextField("输入 .js 音源链接…", text: $urlInput)
-                                .textFieldStyle(.roundedBorder)
-                            Button {
-                                let url = urlInput.trimmingCharacters(in: .whitespacesAndNewlines)
-                                guard !url.isEmpty else { return }
-                                state.importLxFromUrl(url)
-                                urlInput = ""
-                            } label: {
-                                if state.isImportingLxSource {
-                                    HStack(spacing: 6) {
-                                        ProgressView()
-                                            .controlSize(.small)
-                                        Text("导入中…")
-                                    }
-                                } else {
-                                    Text("URL 导入")
-                                }
+        GlassScreen(
+            heading: "自定义音源 (LX Music v2)",
+            description: "支持原生 JavaScriptCore 沙盒运行，与 Windows 端 lx-runtime 完全兼容"
+        ) {
+            GlassSettingsGroup(title: "导入自定义音源 (.js)") {
+                HStack(spacing: GlassSpacing.s3) {
+                    TextField("输入 .js 音源链接…", text: $urlInput)
+                        .textFieldStyle(.roundedBorder)
+                    Button {
+                        let url = urlInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !url.isEmpty else { return }
+                        state.importLxFromUrl(url)
+                        urlInput = ""
+                    } label: {
+                        if state.isImportingLxSource {
+                            HStack(spacing: 6) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("导入中…")
                             }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(
-                                urlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                    || state.isImportingLxSource
-                            )
-
-                            Button("选择本地 .js 文件") { pickLocalScript() }
-                                .buttonStyle(.bordered)
-                        }
-
-                        ZStack(alignment: .topLeading) {
-                            TextEditor(text: $scriptText)
-                                .font(.system(.caption, design: .monospaced))
-                                .scrollContentBackground(.hidden)
-                                .padding(6)
-
-                            if scriptText.isEmpty {
-                                Text("在此粘贴 LX Music v2 自定义音源脚本 (.js)…")
-                                    .font(.system(.caption, design: .monospaced))
-                                    .foregroundStyle(.tertiary)
-                                    .padding(.horizontal, 11)
-                                    .padding(.vertical, 10)
-                                    .allowsHitTesting(false)
-                            }
-                        }
-                        .frame(height: 120)
-                        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(.quaternary))
-
-                        HStack {
-                            Text("支持原生 JavaScriptCore 沙盒运行，与 Windows 端 lx-runtime 完全兼容")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Button("从文本导入") {
-                                state.importLxFromText(scriptText)
-                                scriptText = ""
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(scriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        } else {
+                            Text("URL 导入")
                         }
                     }
-                    .padding(8)
+                    .glassButtonStyle(prominent: true)
+                    .disabled(
+                        urlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || state.isImportingLxSource
+                    )
+
+                    Button("选择本地 .js 文件") { pickLocalScript() }
+                        .glassButtonStyle()
                 }
 
-                GroupBox {
-                    if state.lxSources.isEmpty {
-                        Text("暂未导入自定义音源")
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                    } else {
-                        VStack(spacing: 12) {
-                            ForEach(Array(state.lxSources.enumerated()), id: \.element.id) { index, src in
-                                sourceRow(src, index: index)
-                                if index < state.lxSources.count - 1 {
-                                    Divider()
-                                }
-                            }
-                        }
-                        .padding(8)
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $scriptText)
+                        .font(.system(.caption, design: .monospaced))
+                        .scrollContentBackground(.hidden)
+                        .padding(GlassSpacing.s2)
+
+                    if scriptText.isEmpty {
+                        Text("在此粘贴 LX Music v2 自定义音源脚本 (.js)…")
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(theme.colors.textTertiary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 10)
+                            .allowsHitTesting(false)
                     }
-                } label: {
+                }
+                .frame(height: 120)
+                .background(theme.colors.surfaceControl, in: RoundedRectangle(cornerRadius: theme.radii.xs, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: theme.radii.xs, style: .continuous).stroke(theme.colors.lineSoft, lineWidth: GlassMetrics.hairline))
+
+                HStack {
+                    Text("通过 URL、本地文件或脚本内容导入")
+                        .font(GlassTypography.caption)
+                        .foregroundStyle(theme.colors.textSecondary)
+                    Spacer()
+                    Button("从文本导入") {
+                        state.importLxFromText(scriptText)
+                        scriptText = ""
+                    }
+                    .glassButtonStyle(prominent: true)
+                    .disabled(scriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+
+            GlassSettingsGroup(title: "已导入音源 (\(state.lxSources.count))") {
+                if !state.settings.effectiveLxSourceIds.isEmpty {
                     HStack {
-                        Text("已导入音源 (\(state.lxSources.count))")
                         Spacer()
-                        if !state.settings.effectiveLxSourceIds.isEmpty {
-                            Button("全部停用") {
-                                state.disableAllLxSources()
+                        Button("全部停用") {
+                            state.disableAllLxSources()
+                        }
+                        .glassButtonStyle()
+                        .controlSize(.small)
+                    }
+                }
+
+                if state.lxSources.isEmpty {
+                    Text("暂未导入自定义音源")
+                        .foregroundStyle(theme.colors.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    VStack(spacing: GlassSpacing.s3) {
+                        ForEach(Array(state.lxSources.enumerated()), id: \.element.id) { index, src in
+                            sourceRow(src, index: index)
+                            if index < state.lxSources.count - 1 {
+                                Divider()
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
                         }
                     }
                 }
             }
-            .padding(.horizontal, 24)
-            .padding(.bottom, 24)
-            .padding(.top, 16)
         }
     }
 

@@ -1,4 +1,5 @@
 import AppKit
+import GlassDesign
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -97,23 +98,16 @@ struct FavoritesView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("我喜欢的音乐")
-                            .font(.largeTitle.bold())
-                        Text(isFiltering ? "匹配 \(filtered.count) / \(state.favorites.count) 首" : "共 \(state.favorites.count) 首")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Spacer(minLength: 12)
-
+        GlassScreen(
+            heading: "我喜欢的音乐",
+            description: isFiltering ? "匹配 \(filtered.count) / \(state.favorites.count) 首" : "共 \(state.favorites.count) 首"
+        ) {
+            GlassSettingsGroup(title: "筛选与操作") {
+                HStack(spacing: GlassSpacing.s3) {
                     HStack(spacing: 6) {
                         TextField("筛选收藏…", text: $filterText)
                             .textFieldStyle(.roundedBorder)
-                            .frame(width: 185)
+                            .frame(maxWidth: 220)
                         if !filterText.isEmpty {
                             Button {
                                 filterText = ""
@@ -141,17 +135,19 @@ struct FavoritesView: View {
                     .labelsHidden()
                     .frame(width: 118)
 
+                    Spacer()
+
                     Button {
                         state.playTracks(filtered, startAt: 0)
                     } label: {
                         Label("播放全部", systemImage: "play.fill")
                     }
-                    .buttonStyle(.borderedProminent)
+                    .glassButtonStyle(prominent: true)
                     .disabled(filtered.isEmpty)
                 }
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: GlassSpacing.s2) {
                         ForEach(SourceFilterOption.allCases) { option in
                             let selected = sourceFilter == option
                             let count = option == .all
@@ -182,41 +178,35 @@ struct FavoritesView: View {
                     }
                 }
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 16)
 
-            if state.favorites.isEmpty {
-                ContentUnavailableView(
-                    "暂无收藏歌曲",
-                    systemImage: "heart",
-                    description: Text("点击歌曲右侧红心即可加入收藏")
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if filtered.isEmpty {
-                ContentUnavailableView {
-                    Label("没有匹配的收藏歌曲", systemImage: "magnifyingglass")
-                } description: {
-                    Text("尝试修改筛选关键词或切换音源平台")
-                } actions: {
-                    Button("清除筛选") {
-                        filterText = ""
-                        sourceFilter = .all
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List {
-                    ForEach(Array(filtered.enumerated()), id: \.offset) { idx, track in
-                        TrackRowView(track: track, index: idx) {
-                            state.playTracks(filtered, startAt: idx)
+            GlassSettingsGroup(title: "收藏曲目") {
+                if state.favorites.isEmpty {
+                    GlassLoadable(
+                        state: GlassLoadableState<[Track]>.empty,
+                        emptyTitle: "暂无收藏歌曲",
+                        emptyDescription: "点击歌曲右侧红心即可加入收藏"
+                    ) { _ in EmptyView() }
+                } else if filtered.isEmpty {
+                    GlassLoadable(
+                        state: GlassLoadableState<[Track]>.empty,
+                        emptyTitle: "没有匹配的收藏歌曲",
+                        emptyDescription: "尝试修改筛选关键词或切换音源平台",
+                        onRetry: {
+                            filterText = ""
+                            sourceFilter = .all
+                        }
+                    ) { _ in EmptyView() }
+                } else {
+                    LazyVStack(spacing: 2) {
+                        ForEach(Array(filtered.enumerated()), id: \.offset) { idx, track in
+                            TrackRowView(track: track, index: idx) {
+                                state.playTracks(filtered, startAt: idx)
+                            }
                         }
                     }
                 }
-                .listStyle(.inset)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 

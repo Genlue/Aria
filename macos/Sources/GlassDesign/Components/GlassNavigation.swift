@@ -105,21 +105,22 @@ public struct GlassTabs: View {
             HStack(spacing: GlassSpacing.s2) {
                 ForEach(tabs) { tab in
                     let isSelected = (tab.id == selection)
+                    let fgColor = isSelected ? colors.textOnAccent : colors.textSecondary
                     HStack(spacing: GlassSpacing.s2) {
                         if let iconKey = tab.iconKey {
-                            GlassIcon(iconKey, size: 13, color: isSelected ? colors.textPrimary : colors.textSecondary)
+                            GlassIcon(iconKey, size: 13, color: fgColor)
                         }
                         Text(tab.label)
                             .font(GlassTypography.callout)
-                            .fontWeight(isSelected ? .medium : .regular)
-                            .foregroundStyle(isSelected ? colors.textPrimary : colors.textSecondary)
+                            .fontWeight(isSelected ? .semibold : .regular)
+                            .foregroundStyle(fgColor)
                             .lineLimit(1)
 
                         if closable {
                             Button {
                                 onClose?(tab.id)
                             } label: {
-                                GlassIcon(GlassGeneratedTokens.IconKey.x, size: 11, color: colors.textTertiary)
+                                GlassIcon(GlassGeneratedTokens.IconKey.x, size: 11, color: isSelected ? colors.textOnAccent.opacity(0.8) : colors.textTertiary)
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(GlassLocalization.format(theme.strings.removeFmt, ["name": tab.label]))
@@ -127,12 +128,13 @@ public struct GlassTabs: View {
                     }
                     .padding(.horizontal, GlassSpacing.s4)
                     .frame(height: 26)
+                    .zIndex(1)
                     .background {
                         if isSelected {
                             Capsule()
-                                .fill(colors.surfaceControlSolid)
-                                .glassMorphID(tab.id, in: tabNamespace)
-                                .shadow(color: .black.opacity(colors.isDark ? 0.25 : 0.07), radius: 2, y: 1)
+                                .fill(colors.accent.opacity(0.92))
+                                .matchedGeometryEffect(id: tab.id, in: tabNamespace)
+                                .zIndex(0)
                         }
                     }
                     .contentShape(Capsule())
@@ -145,7 +147,7 @@ public struct GlassTabs: View {
                 }
             }
             .padding(3)
-            .background(colors.surfaceWell, in: Capsule())
+            .background(colors.surfaceWell, in: GlassLiquidCapsuleShape())
         }
     }
 }
@@ -305,12 +307,17 @@ public struct GlassNavDock: View {
     }
 
     public var body: some View {
+        dockStack
+            .padding(6)
+            .glassSurface(.dock, in: Capsule(), interactive: true)
+    }
+
+    private var dockStack: some View {
         let colors = theme.colors
         let isVertical = (orientation != .bottom)
         let stackLayout = isVertical ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
 
-        GlassEffectGroup(spacing: 6) {
-            stackLayout {
+        return stackLayout {
                 ForEach(items) { item in
                     let isSelected = (item.id == selection)
 
@@ -323,14 +330,16 @@ public struct GlassNavDock: View {
                             GlassIcon(
                                 item.iconKey,
                                 size: 17,
-                                color: isSelected ? colors.accent : colors.textPrimary
+                                color: isSelected ? colors.textOnAccent : colors.textPrimary
                             )
                             .frame(width: GlassMetrics.dockButtonSize, height: GlassMetrics.dockButtonSize)
+                            .zIndex(1)
                             .background {
                                 if isSelected {
                                     Circle()
-                                        .fill(colors.accentSoft)
-                                        .glassMorphID("dock-\(item.id)", in: dockNamespace)
+                                        .fill(colors.accent.opacity(0.92))
+                                        .matchedGeometryEffect(id: "dock-selection", in: dockNamespace)
+                                        .zIndex(0)
                                 }
                             }
 
@@ -358,9 +367,6 @@ public struct GlassNavDock: View {
                     }
                 }
             }
-            .padding(6)
-            .glassSurface(.dock, in: Capsule(), interactive: true)
-        }
     }
 }
 

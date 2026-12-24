@@ -54,6 +54,8 @@ import com.aria.music.ui.liquidglass.LiquidGlassSearchBar
 import com.aria.music.ui.liquidglass.LocalLiquidContentPadding
 import com.aria.music.ui.liquidglass.rememberLayerBackdrop
 import com.glassdesign.components.GlassCard
+import com.glassdesign.components.GlassLoadable
+import com.glassdesign.components.GlassLoadableState
 import com.glassdesign.theme.GlassTheme
 import com.glassdesign.tokens.GlassGeneratedTokens
 
@@ -85,90 +87,51 @@ fun SearchScreen(state: AriaUiState, vm: AriaViewModel) {
 
     Box(modifier = Modifier.fillMaxSize()) {
         LiquidGlassPageStage(backdrop = backdrop) {
-            when {
-                state.isSearching -> Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = topClearance, bottom = bottomPad, start = 32.dp, end = 32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+            val searchLoadState: GlassLoadableState<List<uniffi.aria_uniffi.FfiTrack>> = when {
+                state.isSearching -> GlassLoadableState.Loading
+                state.searchResults.isEmpty() -> GlassLoadableState.Empty
+                else -> GlassLoadableState.Ready(state.searchResults)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (state.isSearching || state.searchResults.isEmpty()) Modifier.padding(top = topClearance, bottom = bottomPad, start = 24.dp, end = 24.dp) else Modifier),
+                contentAlignment = Alignment.Center,
+            ) {
+                GlassLoadable(
+                    state = searchLoadState,
+                    modifier = Modifier.fillMaxSize(),
+                    emptyTitle = "输入关键词后点击搜索",
+                    emptyDescription = "支持跨平台搜索歌曲、歌手与专辑",
+                ) { results ->
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = startPad, top = topClearance + 4.dp, bottom = bottomPad + 16.dp)
                     ) {
-                        LiquidGlassProgressBar(modifier = Modifier.widthIn(max = 220.dp))
-                        Text(
-                            text = "正在检索曲库...",
-                            fontSize = GlassGeneratedTokens.Typography.fs13,
-                            color = colors.textSecondary
-                        )
-                    }
-                }
-
-                state.searchResults.isEmpty() -> Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = topClearance, bottom = bottomPad, start = 24.dp, end = 24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    GlassCard(
-                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 28.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            LiquidGlassBadgeIcon(
-                                icon = Icons.Rounded.Search,
-                                tint = colors.accent,
-                                size = 44.dp
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "输入关键词后点击搜索",
-                                fontSize = GlassGeneratedTokens.Typography.fs15,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.textPrimary
-                            )
-                            Text(
-                                text = "支持跨平台搜索歌曲、歌手与专辑",
-                                fontSize = GlassGeneratedTokens.Typography.fs12,
-                                color = colors.textSecondary
+                        val currentKey = state.currentTrack?.trackKey()
+                        itemsIndexed(
+                            items = results,
+                            key = { idx, t -> "${t.trackKey()}_$idx" },
+                            contentType = { _, _ -> "track" }
+                        ) { idx, track ->
+                            val key = remember(track.id, track.source) { track.trackKey() }
+                            TrackListItem(
+                                track = track,
+                                index = idx,
+                                isCurrent = currentKey == key,
+                                isFavorite = key in state.favoriteKeys,
+                                isCached = key in state.favoriteCache.cachedKeys,
+                                isUnrecognized = key in state.favoriteCache.unrecognizedKeys,
+                                onPlay = remember(results, idx) { { vm.playTracks(results, idx) } },
+                                onToggleFavorite = remember(track) { { vm.toggleFavorite(track) } },
+                                onEnqueueNext = remember(track) { { vm.enqueueNext(track) } },
+                                onAddToPlaylist = remember(track) { { vm.openPlaylistPicker(track) } },
+                                onFindFallback = remember(track) { { vm.openFallbackPicker(track) } },
+                                onDownload = remember(track) { { vm.downloadTrack(track) } }
                             )
                         }
                     }
                 }
-
-                else -> Box(modifier = Modifier.fillMaxSize()) {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = startPad, top = topClearance + 4.dp, bottom = bottomPad + 16.dp)
-                ) {
-                val currentKey = state.currentTrack?.trackKey()
-                itemsIndexed(
-                    items = state.searchResults,
-                    key = { idx, t -> "${t.trackKey()}_$idx" },
-                    contentType = { _, _ -> "track" }
-                ) { idx, track ->
-                    val key = remember(track.id, track.source) { track.trackKey() }
-                    TrackListItem(
-                        track = track,
-                        index = idx,
-                        isCurrent = currentKey == key,
-                        isFavorite = key in state.favoriteKeys,
-                        isCached = key in state.favoriteCache.cachedKeys,
-                        isUnrecognized = key in state.favoriteCache.unrecognizedKeys,
-                        onPlay = remember(state.searchResults, idx) { { vm.playTracks(state.searchResults, idx) } },
-                        onToggleFavorite = remember(track) { { vm.toggleFavorite(track) } },
-                        onEnqueueNext = remember(track) { { vm.enqueueNext(track) } },
-                        onAddToPlaylist = remember(track) { { vm.openPlaylistPicker(track) } },
-                        onFindFallback = remember(track) { { vm.openFallbackPicker(track) } },
-                        onDownload = remember(track) { { vm.downloadTrack(track) } }
-                    )
-                }
-            }
-            }
             }
         }
 

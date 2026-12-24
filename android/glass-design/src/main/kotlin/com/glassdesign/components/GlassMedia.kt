@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -47,6 +48,7 @@ import com.glassdesign.ffi.GlassCoreBridge
 import com.glassdesign.glass.SurfaceKind
 import com.glassdesign.glass.glassCapsuleShape
 import com.glassdesign.glass.glassShape
+import com.glassdesign.glass.LocalInsideGlassSurface
 import com.glassdesign.glass.glassSurface
 import com.glassdesign.icons.GlassIcon
 import com.glassdesign.theme.GlassTheme
@@ -114,8 +116,8 @@ fun GlassMediaTile(
             .fillMaxWidth()
             .defaultMinSize(minHeight = 60.dp)
             .clip(shape)
-            .background(if (active) colors.accentSoft else colors.surfaceWell, shape)
-            .border(0.5.dp, if (active) colors.accentRing else colors.lineSoft, shape)
+            .background(if (active) colors.accent.copy(alpha = 0.92f) else colors.surfaceWell, shape)
+            .border(0.5.dp, if (active) Color.White.copy(alpha = 0.24f) else colors.lineSoft, shape)
             .clickable(onClick = onClick)
             .padding(GlassGeneratedTokens.Spacing.s4),
         verticalAlignment = Alignment.CenterVertically,
@@ -125,7 +127,7 @@ fun GlassMediaTile(
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = title,
-                color = if (active) colors.accent else colors.textPrimary,
+                color = if (active) colors.textOnAccent else colors.textPrimary,
                 fontSize = GlassGeneratedTokens.Typography.fs13,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -133,14 +135,14 @@ fun GlassMediaTile(
             )
             Text(
                 text = artist,
-                color = colors.textTertiary,
+                color = if (active) colors.textOnAccent.copy(alpha = 0.80f) else colors.textTertiary,
                 fontSize = GlassGeneratedTokens.Typography.fs11,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
         if (active) {
-            GlassAudioSpectrum(active = true, size = SpectrumSize.Sm)
+            GlassAudioSpectrum(active = true, size = SpectrumSize.Sm, tint = colors.textOnAccent)
         }
     }
 }
@@ -156,8 +158,8 @@ fun GlassAudioSpectrum(
     modifier: Modifier = Modifier,
     size: SpectrumSize = SpectrumSize.Md,
     barCount: Int = 5,
+    tint: Color = GlassTheme.colors.accent,
 ) {
-    val colors = GlassTheme.colors
     var phase by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(active) {
@@ -178,7 +180,7 @@ fun GlassAudioSpectrum(
             val x = i * (barW + gap)
             val y = this.size.height - barH
             drawRoundRect(
-                color = colors.accent,
+                color = tint,
                 topLeft = Offset(x, y),
                 size = Size(barW, barH),
                 cornerRadius = CornerRadius(barW / 2f, barW / 2f),
@@ -226,7 +228,7 @@ fun GlassLyricView(
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 44.dp)
                     .clip(glassShape(GlassGeneratedTokens.Radii.sm))
-                    .background(if (active) colors.accentSoft else Color.Transparent)
+                    .background(if (active) colors.accent.copy(alpha = 0.92f) else Color.Transparent)
                     .clickable { onSelectLine(idx) }
                     .padding(horizontal = GlassGeneratedTokens.Spacing.s4, vertical = GlassGeneratedTokens.Spacing.s2),
                 verticalAlignment = Alignment.CenterVertically,
@@ -234,13 +236,13 @@ fun GlassLyricView(
             ) {
                 Text(
                     text = GlassCoreBridge.formatLyricTimestamp(line.timestampMs),
-                    color = colors.textTertiary,
+                    color = if (active) colors.textOnAccent.copy(alpha = 0.82f) else colors.textTertiary,
                     fontSize = GlassGeneratedTokens.Typography.fs11,
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = line.text,
-                        color = (if (active) colors.accent else colors.textPrimary).copy(alpha = alpha),
+                        color = (if (active) colors.textOnAccent else colors.textPrimary).copy(alpha = alpha),
                         fontSize = if (active) GlassGeneratedTokens.Typography.fs15 else GlassGeneratedTokens.Typography.fs13,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                     )
@@ -280,14 +282,14 @@ fun GlassTrackList(
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 52.dp)
                     .clip(glassShape(GlassGeneratedTokens.Radii.sm))
-                    .background(if (active) colors.surfaceSelection else Color.Transparent)
+                    .background(if (active) colors.accent.copy(alpha = 0.92f) else Color.Transparent)
                     .clickable { onSelectTrack(track.id) }
                     .padding(horizontal = GlassGeneratedTokens.Spacing.s4),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s4),
             ) {
                 if (active) {
-                    GlassAudioSpectrum(active = true, size = SpectrumSize.Sm)
+                    GlassAudioSpectrum(active = true, size = SpectrumSize.Sm, tint = colors.textOnAccent)
                 } else {
                     Text(
                         text = "${idx + 1}",
@@ -299,13 +301,13 @@ fun GlassTrackList(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = track.title,
-                        color = if (active) colors.accent else colors.textPrimary,
+                        color = if (active) colors.textOnAccent else colors.textPrimary,
                         fontSize = GlassGeneratedTokens.Typography.fs13,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                     )
                     Text(
                         text = track.artist,
-                        color = colors.textTertiary,
+                        color = if (active) colors.textOnAccent.copy(alpha = 0.80f) else colors.textTertiary,
                         fontSize = GlassGeneratedTokens.Typography.fs11,
                     )
                 }
@@ -381,6 +383,7 @@ fun GlassPlayerBar(
             .padding(GlassGeneratedTokens.Spacing.s5),
         verticalArrangement = Arrangement.spacedBy(GlassGeneratedTokens.Spacing.s3),
     ) {
+        CompositionLocalProvider(LocalInsideGlassSurface provides true) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -464,6 +467,7 @@ fun GlassPlayerBar(
                 color = colors.textGlass3,
                 fontSize = GlassGeneratedTokens.Typography.fs11,
             )
+        }
         }
     }
 }

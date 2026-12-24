@@ -997,8 +997,7 @@ pub fn FavoritesPage() -> impl IntoView {
     ];
 
     view! {
-        <Pad>
-            <Stack>
+        <GlassScreen heading="我的收藏与最近播放">
                 <StickyBar
                     actions=Box::new(move || view! {
                         <Show when=move || tab.get() == "favorites">
@@ -1251,8 +1250,7 @@ pub fn FavoritesPage() -> impl IntoView {
                 />
 
                 <BatchPlaylistPickerDialog tracks=picker_tracks />
-            </Stack>
-        </Pad>
+        </GlassScreen>
     }
 }
 

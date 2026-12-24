@@ -23,6 +23,16 @@ private func resolveMacOSSDKVersion() -> String? {
     return nil
 }
 
+// `ToolbarContent.visibilityPriority` is only declared in macOS 27+ SDK.
+private let glassSwiftSettings: [SwiftSetting] = {
+    guard let sdkVersion = resolveMacOSSDKVersion(),
+          let majorPart = sdkVersion.split(separator: ".").first,
+          let major = Int(majorPart), major >= 27 else {
+        return []
+    }
+    return [.define("GLASS_SDK_HAS_VISIBILITY_PRIORITY")]
+}()
+
 private let sdkLinkerSettings: [LinkerSetting] = {
     guard let sdkVersion = resolveMacOSSDKVersion() else { return [] }
     return [.unsafeFlags(["-Xlinker", "-platform_version", "-Xlinker", "macos", "-Xlinker", "14.0", "-Xlinker", sdkVersion])]
@@ -45,7 +55,8 @@ let package = Package(
         .target(
             name: "GlassDesign",
             dependencies: ["GlassCore"],
-            path: "Sources/GlassDesign"
+            path: "Sources/GlassDesign",
+            swiftSettings: glassSwiftSettings
         ),
         .executableTarget(
             name: "AriaMac",

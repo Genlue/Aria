@@ -51,9 +51,13 @@ public enum GlassControlSize: Sendable {
 }
 
 /// Primary action and control button preserving native macOS interaction and Golden Gate restraint.
+/// On macOS 26+ (unless Reduce Transparency is enabled), `.primary` uses native `.glassProminent`
+/// and `.glass` uses native `.glass` button styles with system-controlled foreground colors.
 public struct GlassButton: View {
     @Environment(\.glassTheme) private var theme
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityShowBorders) private var showBorders
 
     private let label: String
     private let iconKey: String?
@@ -79,6 +83,22 @@ public struct GlassButton: View {
     }
 
     public var body: some View {
+        Group {
+            if #available(macOS 26.0, *) {
+                if !reduceTransparency && (variant == .primary || variant == .glass) {
+                    nativeLiquidGlassButton
+                } else {
+                    standardButton
+                }
+            } else {
+                standardButton
+            }
+        }
+        .opacity(isEnabled ? 1.0 : 0.48)
+        .accessibilityLabel(label)
+    }
+
+    private var standardButton: some View {
         Button(action: action) {
             HStack(spacing: GlassSpacing.s3) {
                 if let iconKey {
@@ -98,9 +118,40 @@ public struct GlassButton: View {
             .frame(height: size.height)
             .contentShape(Capsule())
         }
-        .buttonStyle(GlassButtonInternalStyle(variant: variant, size: size, colors: theme.colors, cornerSmooth: theme.cornerSmooth))
-        .opacity(isEnabled ? 1.0 : 0.48)
-        .accessibilityLabel(label)
+        .buttonStyle(GlassButtonInternalStyle(variant: variant, size: size, colors: theme.colors, cornerSmooth: theme.cornerSmooth, showBorders: showBorders))
+    }
+
+    @available(macOS 26.0, *)
+    private var nativeLiquidGlassButton: some View {
+        Button(action: action) {
+            HStack(spacing: GlassSpacing.s3) {
+                if let iconKey {
+                    if let sfName = GlassSFSymbolMapper.symbolName(for: iconKey) {
+                        Image(systemName: sfName)
+                            .font(.system(size: size.iconSize - 1, weight: .medium))
+                            .accessibilityHidden(true)
+                    } else {
+                        // Inherit native button label foreground style (same as Text/Image above).
+                        GlassIcon(
+                            iconKey,
+                            size: size.iconSize,
+                            color: nil
+                        )
+                    }
+                } else if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: size.iconSize - 1, weight: .medium))
+                        .accessibilityHidden(true)
+                }
+                Text(label)
+                    .font(size.font)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, size.horizontalPadding)
+            .frame(height: size.height)
+            .contentShape(Capsule())
+        }
+        .modifier(GlassNativeButtonStyleModifier(variant: variant, accent: theme.colors.accent))
     }
 
     private var foregroundColor: Color {
@@ -115,26 +166,81 @@ public struct GlassButton: View {
     }
 }
 
+/// Native Liquid Glass button styling entry for plain SwiftUI `Button`s:
+/// `Button("保存") { ... }.glassButtonStyle(prominent: true)`.
+/// Uses `.glassProminent` / `.glass` on macOS 26+ (when Reduce Transparency is off) and falls back to
+/// GlassDesign's crisp capsule style on macOS 14–15 or opaque-accessibility mode.
+public extension View {
+    func glassButtonStyle(prominent: Bool = false) -> some View {
+        modifier(GlassButtonStyleModifier(prominent: prominent))
+    }
+}
+
+private struct GlassButtonStyleModifier: ViewModifier {
+    let prominent: Bool
+    @Environment(\.glassTheme) private var theme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityShowBorders) private var showBorders
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *), !reduceTransparency {
+            if prominent {
+                content
+                    .buttonStyle(.glassProminent)
+                    .buttonBorderShape(.capsule)
+            } else {
+                content
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+            }
+        } else {
+            content
+                .padding(.horizontal, GlassControlSize.md.horizontalPadding)
+                .frame(height: GlassControlSize.md.height)
+                .buttonStyle(
+                    GlassButtonInternalStyle(
+                        variant: prominent ? .primary : .glass,
+                        size: .md,
+                        colors: theme.colors,
+                        cornerSmooth: theme.cornerSmooth,
+                        showBorders: showBorders
+                    )
+                )
+        }
+    }
+}
+
+@available(macOS 26.0, *)
+private struct GlassNativeButtonStyleModifier: ViewModifier {
+    let variant: GlassButtonVariant
+    let accent: Color
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        switch variant {
+        case .primary:
+            content
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(.capsule)
+                .tint(accent)
+        default:
+            content
+                .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
+        }
+    }
+}
+
 private struct GlassButtonInternalStyle: ButtonStyle {
     let variant: GlassButtonVariant
     let size: GlassControlSize
     let colors: GlassResolvedColors
     let cornerSmooth: Bool
+    var showBorders: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = Capsule()
-        switch variant {
-        case .glass:
-            if #available(macOS 26.0, *) {
-                configuration.label
-                    .glassEffect(.regular.interactive(), in: shape)
-                    .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
-            } else {
-                standardStyled(configuration: configuration, shape: shape)
-            }
-        default:
-            standardStyled(configuration: configuration, shape: shape)
-        }
+        standardStyled(configuration: configuration, shape: Capsule())
     }
 
     @ViewBuilder
@@ -166,6 +272,7 @@ private struct GlassButtonInternalStyle: ButtonStyle {
     }
 
     private var borderColor: Color {
+        if showBorders { return colors.lineStrong }
         switch variant {
         case .primary, .plain:
             return .clear
@@ -179,6 +286,7 @@ private struct GlassButtonInternalStyle: ButtonStyle {
     }
 
     private var borderWidth: CGFloat {
+        if showBorders { return 1.0 }
         switch variant {
         case .primary, .plain: return 0
         default: return colors.increasedContrast ? 1 : GlassMetrics.hairline
@@ -197,6 +305,7 @@ public enum GlassIconButtonVariant: Sendable {
 public struct GlassIconButton: View {
     @Environment(\.glassTheme) private var theme
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityShowBorders) private var showBorders
 
     private let iconKey: String?
     private let systemImage: String?
@@ -256,7 +365,7 @@ public struct GlassIconButton: View {
             .frame(width: size.height, height: size.height)
             .contentShape(Circle())
         }
-        .buttonStyle(GlassButtonInternalStyle(variant: mappedVariant, size: size, colors: theme.colors, cornerSmooth: theme.cornerSmooth))
+        .buttonStyle(GlassButtonInternalStyle(variant: mappedVariant, size: size, colors: theme.colors, cornerSmooth: theme.cornerSmooth, showBorders: showBorders))
         .opacity(isEnabled ? 1.0 : 0.48)
         .help(accessibilityLabelText)
         .accessibilityLabel(accessibilityLabelText)
@@ -348,7 +457,7 @@ public struct GlassBadge: View {
     private func foreground(_ c: GlassResolvedColors) -> Color {
         switch variant {
         case .default: return c.textSecondary
-        case .accent: return c.accent
+        case .accent: return c.textOnAccent
         case .danger: return c.danger
         case .success: return c.success
         case .warning: return c.warning
@@ -358,7 +467,7 @@ public struct GlassBadge: View {
     private func background(_ c: GlassResolvedColors) -> Color {
         switch variant {
         case .default: return c.surfaceControl
-        case .accent: return c.accentSoft
+        case .accent: return c.accent.opacity(0.92)
         case .danger: return c.dangerSoft
         case .success: return c.success.opacity(c.isDark ? 0.20 : 0.14)
         case .warning: return c.warning.opacity(c.isDark ? 0.20 : 0.14)
@@ -394,9 +503,9 @@ public struct GlassChip: View {
 
     public var body: some View {
         let colors = theme.colors
-        let fg = selected ? colors.accent : colors.textPrimary
-        let bg = selected ? colors.accentSoft : colors.surfaceControl
-        let border = selected ? colors.accent.opacity(0.38) : colors.lineSoft
+        let fg = selected ? colors.textOnAccent : colors.textPrimary
+        let bg = selected ? colors.accent.opacity(0.92) : colors.surfaceControl
+        let border = selected ? Color.clear : colors.lineSoft
 
         HStack(spacing: GlassSpacing.s2) {
             if let iconKey {

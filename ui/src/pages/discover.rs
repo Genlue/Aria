@@ -187,48 +187,163 @@ pub fn DiscoverPage() -> impl IntoView {
         visible_tracks.with_untracked(|list| list.iter().find(|t| t.key() == key).cloned())
     };
 
-    view! {
-        <Pad>
-            <Stack>
-                <div class="aria-hero">
-                    {move || {
-                        let cover = state.current_track.get().and_then(|t| t.cover_url);
-                        view! {
+    let render_playlists = move |list: Vec<PlaylistSummary>| {
+        view! {
+            <div class="aria-media-grid">
+                {list.into_iter().map(|pl| {
+                    let src = pl.source.clone();
+                    let pid = pl.id.clone();
+                    let src2 = pl.source.clone();
+                    let pid2 = pl.id.clone();
+                    let src3 = pl.source.clone();
+                    let pid3 = pl.id.clone();
+                    view! {
+                        <div
+                            role="button"
+                            tabindex="0"
+                            class="aria-playlist-card"
+                            on:click=move |_| open_playlist(src.clone(), pid.clone())
+                            on:keydown=move |ev: web_sys::KeyboardEvent| {
+                                if ev.key() == "Enter" || ev.key() == " " {
+                                    ev.prevent_default();
+                                    open_playlist(src3.clone(), pid3.clone());
+                                }
+                            }
+                        >
                             <CoverArt
-                                src=cover.unwrap_or_default()
+                                src=pl.cover_url.clone().unwrap_or_default()
                                 size=CoverArtSize::Lg
-                                alt="Aria"
-                                playing=Signal::derive(move || state.playing.get())
+                                alt=pl.name.clone()
+                                on_play=Callback::new(move |_| open_playlist(src2.clone(), pid2.clone()))
                             />
-                        }
-                    }}
-                    <div class="aria-hero__body">
-                        <span class="aria-hero__eyebrow">"DISCOVER · 多音源聚合精选"</span>
-                        <h1 class="aria-hero__title">
-                            {move || {
-                                if let Some(pl) = active_playlist.get() {
-                                    pl.summary.name
-                                } else {
-                                    "探索高音质无损乐库".to_string()
-                                }
-                            }}
-                        </h1>
-                        <p class="aria-hero__desc">
-                            {move || {
-                                if let Some(pl) = active_playlist.get() {
-                                    format!("创建者：{} · 共 {} 首曲目", pl.summary.creator, pl.tracks.len())
-                                } else {
-                                    "支持网易云 / 酷我 / 酷狗 / QQ 音乐榜单、热门歌单与 LX 自定义音源".to_string()
-                                }
-                            }}
-                        </p>
-                    </div>
+                            <div class="aria-playlist-card__name">{pl.name.clone()}</div>
+                            <div class="aria-playlist-card__meta">
+                                {format!("{} · {} 首", if pl.creator.is_empty() { "精选" } else { &pl.creator }, pl.track_count)}
+                            </div>
+                        </div>
+                    }
+                }).collect_view()}
+            </div>
+        }
+    };
+
+    let render_tracks = move |()| {
+        view! {
+            <TrackList
+                items=track_items
+                active_id=MaybeProp::derive(move || state.current_track.get().map(|t| t.key()))
+                is_playing=Signal::derive(move || state.playing.get())
+                on_play=Callback::new(move |key: String| {
+                    let list = visible_tracks.get_untracked();
+                    if let Some(idx) = list.iter().position(|t| t.key() == key) {
+                        state.play_tracks(list, idx);
+                    }
+                })
+                on_like=Callback::new(move |key: String| {
+                    if let Some(t) = find_track(&key) {
+                        state.toggle_favorite(t);
+                    }
+                })
+                on_add_queue=Callback::new(move |key: String| {
+                    if let Some(t) = find_track(&key) {
+                        state.add_to_queue(t);
+                    }
+                })
+                on_more=Callback::new(move |key: String| {
+                    if let Some(t) = find_track(&key) {
+                        state.playlist_picker_track.set(Some(t));
+                    }
+                })
+                on_context_menu=Callback::new(move |(key, x, y): (String, f64, f64)| {
+                    let list = visible_tracks.get_untracked();
+                    if let Some(idx) = list.iter().position(|t| t.key() == key) {
+                        let track = list[idx].clone();
+                        ctx_menu.open_track(track, x, y, Some((list, idx)), None, None);
+                    }
+                })
+                empty_text="该榜单暂无曲目"
+            />
+            <ListPaginationBar
+                page=page
+                total_items=total_items
+                page_size=page_size
+                scroll_top=true
+            />
+        }
+    };
+
+    view! {
+        <GlassScreen>
+            <div class="aria-hero">
+                {move || {
+                    let cover = state.current_track.get().and_then(|t| t.cover_url);
+                    view! {
+                        <CoverArt
+                            src=cover.unwrap_or_default()
+                            size=CoverArtSize::Lg
+                            alt="Aria"
+                            playing=Signal::derive(move || state.playing.get())
+                        />
+                    }
+                }}
+                <div class="aria-hero__body">
+                    <span class="aria-hero__eyebrow">"DISCOVER · 多音源聚合精选"</span>
+                    <h1 class="aria-hero__title">
+                        {move || {
+                            if let Some(pl) = active_playlist.get() {
+                                pl.summary.name
+                            } else {
+                                "探索高音质无损乐库".to_string()
+                            }
+                        }}
+                    </h1>
+                    <p class="aria-hero__desc">
+                        {move || {
+                            if let Some(pl) = active_playlist.get() {
+                                format!("创建者：{} · 共 {} 首曲目", pl.summary.creator, pl.tracks.len())
+                            } else {
+                                "支持网易云 / 酷我 / 酷狗 / QQ 音乐榜单、热门歌单与 LX 自定义音源".to_string()
+                            }
+                        }}
+                    </p>
+                </div>
+                <Cluster>
+                    <Show when=move || active_playlist.get().is_some()>
+                        <Button
+                            label="返回发现"
+                            icon=IconName::ARROW_LEFT
+                            variant=ButtonVariant::Secondary
+                            on_click=Callback::new(move |_| active_playlist.set(None))
+                        />
+                    </Show>
+                    <Button
+                        label="播放全部"
+                        icon=IconName::PLAY
+                        variant=ButtonVariant::Primary
+                        disabled=Signal::derive(move || visible_tracks.with(|t| t.is_empty()))
+                        on_click=Callback::new(move |_| {
+                            let list = visible_tracks.get_untracked();
+                            state.play_tracks(list, 0);
+                        })
+                    />
+                </Cluster>
+            </div>
+
+            <StickyBar
+                actions=Box::new(move || view! {
                     <Cluster>
+                        {move || view! {
+                            <Badge
+                                label=format!("{} 首", visible_tracks.with(|v| v.len()))
+                                variant=BadgeVariant::Neutral
+                            />
+                        }}
                         <Show when=move || active_playlist.get().is_some()>
                             <Button
                                 label="返回发现"
                                 icon=IconName::ARROW_LEFT
                                 variant=ButtonVariant::Secondary
+                                size=Size::Sm
                                 on_click=Callback::new(move |_| active_playlist.set(None))
                             />
                         </Show>
@@ -236,6 +351,7 @@ pub fn DiscoverPage() -> impl IntoView {
                             label="播放全部"
                             icon=IconName::PLAY
                             variant=ButtonVariant::Primary
+                            size=Size::Sm
                             disabled=Signal::derive(move || visible_tracks.with(|t| t.is_empty()))
                             on_click=Callback::new(move |_| {
                                 let list = visible_tracks.get_untracked();
@@ -243,192 +359,92 @@ pub fn DiscoverPage() -> impl IntoView {
                             })
                         />
                     </Cluster>
-                </div>
+                }.into_any())
+            >
+                <Segmented
+                    options=source_options
+                    value=Signal::derive(move || source.get())
+                    label="选择音乐平台"
+                    on_change=Callback::new(move |s| source.set(s))
+                />
+            </StickyBar>
 
-                <StickyBar
-                    actions=Box::new(move || view! {
-                        <Cluster>
-                            {move || view! {
-                                <Badge
-                                    label=format!("{} 首", visible_tracks.with(|v| v.len()))
-                                    variant=BadgeVariant::Neutral
-                                />
-                            }}
-                            <Show when=move || active_playlist.get().is_some()>
-                                <Button
-                                    label="返回发现"
-                                    icon=IconName::ARROW_LEFT
-                                    variant=ButtonVariant::Secondary
-                                    size=Size::Sm
-                                    on_click=Callback::new(move |_| active_playlist.set(None))
-                                />
-                            </Show>
-                            <Button
-                                label="播放全部"
-                                icon=IconName::PLAY
-                                variant=ButtonVariant::Primary
-                                size=Size::Sm
-                                disabled=Signal::derive(move || visible_tracks.with(|t| t.is_empty()))
-                                on_click=Callback::new(move |_| {
-                                    let list = visible_tracks.get_untracked();
-                                    state.play_tracks(list, 0);
-                                })
-                            />
-                        </Cluster>
-                    }.into_any())
-                >
-                    <Segmented
-                        options=source_options
-                        value=Signal::derive(move || source.get())
-                        label="选择音乐平台"
-                        on_change=Callback::new(move |s| source.set(s))
-                    />
-                </StickyBar>
-
-                <Show when=move || active_playlist.get().is_none()>
-                    <Stack>
-                        <SectionTitle>"热门歌单"</SectionTitle>
-                        {move || {
+            <Show when=move || active_playlist.get().is_none()>
+                <GlassSettingsGroup title="热门歌单" description="点击任意歌单卡片浏览详情">
+                    <GlassLoadable
+                        state=Signal::derive_local(move || {
                             if loading_playlists.get() && playlists.with(|p| p.is_empty()) {
-                                view! {
-                                    <Cluster>
-                                        <Spinner label="加载歌单" />
-                                        <span class="aria-muted">"正在获取热门歌单..."</span>
-                                    </Cluster>
-                                }.into_any()
+                                GlassLoadableState::Loading
                             } else if filtered_playlists.with(|p| p.is_empty()) {
-                                let has_query = !state.page_search_query.get().trim().is_empty();
-                                view! {
-                                    <Empty
-                                        icon=media_icons::MUSIC
-                                        title=if has_query { "没有匹配的热门歌单" } else { "暂无歌单数据" }
-                                        desc=if has_query { "可清空右上角搜索关键词查看全部歌单" } else { "请尝试切换音源平台" }
-                                    />
-                                }.into_any()
+                                GlassLoadableState::Empty
                             } else {
-                                view! {
-                                    <div class="aria-media-grid">
-                                        {filtered_playlists.get().into_iter().map(|pl| {
-                                            let src = pl.source.clone();
-                                            let pid = pl.id.clone();
-                                            let src2 = pl.source.clone();
-                                            let pid2 = pl.id.clone();
-                                            let src3 = pl.source.clone();
-                                            let pid3 = pl.id.clone();
-                                            view! {
-                                                <div
-                                                    role="button"
-                                                    tabindex="0"
-                                                    class="aria-playlist-card"
-                                                    on:click=move |_| open_playlist(src.clone(), pid.clone())
-                                                    on:keydown=move |ev: web_sys::KeyboardEvent| {
-                                                        if ev.key() == "Enter" || ev.key() == " " {
-                                                            ev.prevent_default();
-                                                            open_playlist(src3.clone(), pid3.clone());
-                                                        }
-                                                    }
-                                                >
-                                                    <CoverArt
-                                                        src=pl.cover_url.clone().unwrap_or_default()
-                                                        size=CoverArtSize::Lg
-                                                        alt=pl.name.clone()
-                                                        on_play=Callback::new(move |_| open_playlist(src2.clone(), pid2.clone()))
-                                                    />
-                                                    <div class="aria-playlist-card__name">{pl.name.clone()}</div>
-                                                    <div class="aria-playlist-card__meta">
-                                                        {format!("{} · {} 首", if pl.creator.is_empty() { "精选" } else { &pl.creator }, pl.track_count)}
-                                                    </div>
-                                                </div>
-                                            }
-                                        }).collect_view()}
-                                    </div>
-                                }.into_any()
+                                GlassLoadableState::Ready(filtered_playlists.get())
                             }
-                        }}
+                        })
+                        empty_title=MaybeProp::derive(move || {
+                            if !state.page_search_query.get().trim().is_empty() {
+                                Some("没有匹配的热门歌单".to_string())
+                            } else {
+                                Some("暂无歌单数据".to_string())
+                            }
+                        })
+                        empty_desc=MaybeProp::derive(move || {
+                            if !state.page_search_query.get().trim().is_empty() {
+                                Some("可清空右上角搜索关键词查看全部歌单".to_string())
+                            } else {
+                                Some("请尝试切换音源平台".to_string())
+                            }
+                        })
+                        children=render_playlists
+                    />
+                </GlassSettingsGroup>
+            </Show>
 
-                        <SectionTitle>"官方排行榜"</SectionTitle>
-                        {move || {
-                            let ch = charts.get();
-                            if ch.is_empty() {
-                                view! { <div></div> }.into_any()
-                            } else {
-                                let tabs: Vec<TabItem> = ch
-                                    .into_iter()
-                                    .map(|c| TabItem::new(c.id, c.name))
-                                    .collect();
-                                view! {
-                                    <Tabs
-                                        tabs=tabs
-                                        value=Signal::derive(move || selected_chart_id.get())
-                                        label="榜单"
-                                        on_change=Callback::new(move |cid: String| {
-                                            selected_chart_id.set(cid.clone());
-                                            load_chart_tracks(source.get_untracked(), cid);
-                                        })
-                                    />
-                                }.into_any()
-                            }
-                        }}
-                    </Stack>
+            <GlassSettingsGroup
+                title=MaybeProp::derive(move || {
+                    if active_playlist.get().is_some() {
+                        Some("歌单曲目".to_string())
+                    } else {
+                        Some("官方排行榜".to_string())
+                    }
+                })
+            >
+                <Show when=move || active_playlist.get().is_none()>
+                    {move || {
+                        let ch = charts.get();
+                        if ch.is_empty() {
+                            view! { <div></div> }.into_any()
+                        } else {
+                            let tabs: Vec<TabItem> = ch
+                                .into_iter()
+                                .map(|c| TabItem::new(c.id, c.name))
+                                .collect();
+                            view! {
+                                <Tabs
+                                    tabs=tabs
+                                    value=Signal::derive(move || selected_chart_id.get())
+                                    label="榜单"
+                                    on_change=Callback::new(move |cid: String| {
+                                        selected_chart_id.set(cid.clone());
+                                        load_chart_tracks(source.get_untracked(), cid);
+                                    })
+                                />
+                            }.into_any()
+                        }
+                    }}
                 </Show>
 
-                <Card>
-                    <Pad>
-                        <Show
-                            when=move || !loading_tracks.get()
-                            fallback=|| view! {
-                                <Center>
-                                    <Cluster>
-                                        <Spinner label="加载曲目" />
-                                        <span class="aria-muted">"正在加载曲目列表..."</span>
-                                    </Cluster>
-                                </Center>
-                            }
-                        >
-                            <TrackList
-                                items=track_items
-                                active_id=MaybeProp::derive(move || state.current_track.get().map(|t| t.key()))
-                                is_playing=Signal::derive(move || state.playing.get())
-                                on_play=Callback::new(move |key: String| {
-                                    let list = visible_tracks.get_untracked();
-                                    if let Some(idx) = list.iter().position(|t| t.key() == key) {
-                                        state.play_tracks(list, idx);
-                                    }
-                                })
-                                on_like=Callback::new(move |key: String| {
-                                    if let Some(t) = find_track(&key) {
-                                        state.toggle_favorite(t);
-                                    }
-                                })
-                                on_add_queue=Callback::new(move |key: String| {
-                                    if let Some(t) = find_track(&key) {
-                                        state.add_to_queue(t);
-                                    }
-                                })
-                                on_more=Callback::new(move |key: String| {
-                                    if let Some(t) = find_track(&key) {
-                                        state.playlist_picker_track.set(Some(t));
-                                    }
-                                })
-                                on_context_menu=Callback::new(move |(key, x, y): (String, f64, f64)| {
-                                    let list = visible_tracks.get_untracked();
-                                    if let Some(idx) = list.iter().position(|t| t.key() == key) {
-                                        let track = list[idx].clone();
-                                        ctx_menu.open_track(track, x, y, Some((list, idx)), None, None);
-                                    }
-                                })
-                                empty_text="该榜单暂无曲目"
-                            />
-                            <ListPaginationBar
-                                page=page
-                                total_items=total_items
-                                page_size=page_size
-                                scroll_top=true
-                            />
-                        </Show>
-                    </Pad>
-                </Card>
-            </Stack>
-        </Pad>
+                <GlassLoadable
+                    state=Signal::derive_local(move || {
+                        if loading_tracks.get() {
+                            GlassLoadableState::Loading
+                        } else {
+                            GlassLoadableState::Ready(())
+                        }
+                    })
+                    children=render_tracks
+                />
+            </GlassSettingsGroup>
+        </GlassScreen>
     }
 }

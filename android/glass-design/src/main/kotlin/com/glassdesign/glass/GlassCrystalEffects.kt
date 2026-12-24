@@ -154,6 +154,16 @@ class CrystalLayerBackdrop internal constructor(
     internal var layerCoordinates: LayoutCoordinates? by mutableStateOf(null)
     internal var isRecording: Boolean = false
 
+    /** Software bitmap snapshot of backdrop content for Paint+BitmapShader AppleGlass glass.
+     * All bookkeeping fields are plain non-State `var`s: never written as Compose snapshot state
+     * during draw, so capture can never trigger recomposition/draw self-loops or block idle.
+     */
+    internal var bitmapSnapshot: android.graphics.Bitmap? = null
+    internal var bitmapRevision: Long = 0L
+    internal var bitmapOriginInRoot: Offset = Offset.Zero
+    internal var lastBitmapCaptureNs: Long = 0L
+    internal var isCapturingBitmap: Boolean = false
+
     override fun DrawScope.drawSourceAt(dstCoords: LayoutCoordinates, paddingPx: Float) {
         if (isRecording) return
         val srcCoords = layerCoordinates ?: return
@@ -269,6 +279,67 @@ fun Modifier.crystalBackdropSource(
     }
 
 /**
+ * Synchronously renders the live backdrop subtree into a reusable software Bitmap while on the
+ * draw pass (swapping only `drawContext.canvas`, which `ContentDrawScope.drawContent` reads live).
+ * Used by AppleGlass Paint+RuntimeShader path (no RenderEffect layer required). Throttled to ~30Hz.
+ */
+private fun androidx.compose.ui.graphics.drawscope.ContentDrawScope.captureCrystalBitmapSnapshot(
+    backdrop: CrystalLayerBackdrop,
+    intSize: IntSize,
+) {
+    if (intSize.width <= 1 || intSize.height <= 1) return
+    // Hard re-entrancy guard using plain non-State flag.
+    if (backdrop.isCapturingBitmap) return
+    val now = System.nanoTime()
+    val existing = backdrop.bitmapSnapshot
+    val sizeMismatch = existing == null || existing.width != intSize.width || existing.height != intSize.height
+    if (!sizeMismatch && now - backdrop.lastBitmapCaptureNs < 33_000_000L) return
+
+    backdrop.isCapturingBitmap = true
+    try {
+        val bmp = if (!sizeMismatch) {
+            existing
+        } else {
+            android.graphics.Bitmap.createBitmap(
+                intSize.width,
+                intSize.height,
+                android.graphics.Bitmap.Config.ARGB_8888,
+            ).also { backdrop.bitmapSnapshot = it }
+        }
+        val origin = backdrop.layerCoordinates?.positionInRoot() ?: Offset.Zero
+        val nativeCanvas = android.graphics.Canvas(bmp)
+        nativeCanvas.drawColor(android.graphics.Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
+        val composeCanvas = androidx.compose.ui.graphics.Canvas(nativeCanvas)
+        val prevCanvas = drawContext.canvas
+        val prevSize = drawContext.size
+        val prevDensity = drawContext.density
+        try {
+            drawContext.canvas = composeCanvas
+            drawContext.size = Size(intSize.width.toFloat(), intSize.height.toFloat())
+            drawContent()
+        } finally {
+            drawContext.canvas = prevCanvas
+            drawContext.size = prevSize
+            drawContext.density = prevDensity
+        }
+        backdrop.bitmapOriginInRoot = origin
+        backdrop.bitmapRevision += 1L
+        backdrop.lastBitmapCaptureNs = now
+    } catch (t: Throwable) {
+        // Record plain non-State timestamp to avoid retry storms; never write snapshot state.
+        backdrop.lastBitmapCaptureNs = now
+        if (now - lastBitmapWarnNs > 2_000_000_000L) {
+            lastBitmapWarnNs = now
+            android.util.Log.w("CrystalBackdrop", "Bitmap snapshot capture failed: ${t.stackTraceToString()}")
+        }
+    } finally {
+        backdrop.isCapturingBitmap = false
+    }
+}
+
+private var lastBitmapWarnNs: Long = 0L
+
+/**
  * Records this subtree into [backdrop] without drawing it directly on screen.
  * Skips offscreen recording when [enabled] returns false (e.g., resting state).
  */
@@ -336,9 +407,10 @@ fun Path.addBottomBarSquircle(
             bottomRightRadius >= maxR - 0.5f &&
             bottomLeftRadius >= maxR - 0.5f
 
-    // 单个圆形（1:1 全圆角）严禁使用超椭圆，必须绘制几何纯圆
-    if (allFullRadius && abs(width - height) <= 0.5f) {
-        addOval(Rect(offsetX, offsetY, offsetX + width, offsetY + height))
+    // Unified full-radius capsule curve: single four-arc internally tangent droplet algorithm for
+    // both 1:1 circles (exact pure circle from four coincident-center quarter arcs) and capsules.
+    if (allFullRadius) {
+        addGlassDroplet(width = width, height = height, offsetX = offsetX, offsetY = offsetY)
         return
     }
 
@@ -371,50 +443,6 @@ fun Path.addBottomBarSquircle(
     val trCtrl = tr * controlRatio
     val brCtrl = br * controlRatio
     val blCtrl = bl * controlRatio
-
-    // 长条胶囊：在平滑轨道（strength > 0）时绘制四段圆弧 G1 严格相切的全边流线型微拱（1.8% 短边），
-    // 避免局部中段单独鼓起或肩部折角。
-    if (allFullRadius && strength > 0.01f) {
-        val minDim = min(width, height).coerceAtLeast(1f)
-        val aspectRatio = max(width, height) / minDim
-        val dropletFactor = ((aspectRatio - 1.15f) / 0.85f).coerceIn(0f, 1f)
-        val peak = minDim * 0.018f * dropletFactor
-        if (peak > 0.05f) {
-            val halfMinor = minDim * 0.5f
-            val endR = (halfMinor - peak).coerceAtLeast(1f)
-            val midX = offsetX + width * 0.5f
-            val midY = offsetY + height * 0.5f
-            if (width >= height) {
-                val leftCx = offsetX + endR
-                val rightCx = offsetX + width - endR
-                val halfSpan = (rightCx - leftCx) * 0.5f
-                if (halfSpan > 1f) {
-                    val rArc = (halfSpan * halfSpan + halfMinor * halfMinor - endR * endR) / (2f * (halfMinor - endR))
-                    val alphaDeg = (asin((halfSpan / max(rArc - endR, 0.001f)).coerceIn(0f, 0.999f)) * 180.0 / PI).toFloat()
-                    arcTo(Rect(midX - rArc, offsetY, midX + rArc, offsetY + 2f * rArc), -90f - alphaDeg, 2f * alphaDeg, true)
-                    arcTo(Rect(rightCx - endR, midY - endR, rightCx + endR, midY + endR), -90f + alphaDeg, 180f - 2f * alphaDeg, false)
-                    arcTo(Rect(midX - rArc, offsetY + height - 2f * rArc, midX + rArc, offsetY + height), 90f - alphaDeg, 2f * alphaDeg, false)
-                    arcTo(Rect(leftCx - endR, midY - endR, leftCx + endR, midY + endR), 90f + alphaDeg, 180f - 2f * alphaDeg, false)
-                    close()
-                    return
-                }
-            } else {
-                val topCy = offsetY + endR
-                val botCy = offsetY + height - endR
-                val halfSpan = (botCy - topCy) * 0.5f
-                if (halfSpan > 1f) {
-                    val rArc = (halfSpan * halfSpan + halfMinor * halfMinor - endR * endR) / (2f * (halfMinor - endR))
-                    val alphaDeg = (asin((halfSpan / max(rArc - endR, 0.001f)).coerceIn(0f, 0.999f)) * 180.0 / PI).toFloat()
-                    arcTo(Rect(offsetX + width - 2f * rArc, midY - rArc, offsetX + width, midY + rArc), -alphaDeg, 2f * alphaDeg, true)
-                    arcTo(Rect(midX - endR, botCy - endR, midX + endR, botCy + endR), alphaDeg, 180f - 2f * alphaDeg, false)
-                    arcTo(Rect(offsetX, midY - rArc, offsetX + 2f * rArc, midY + rArc), 180f - alphaDeg, 2f * alphaDeg, false)
-                    arcTo(Rect(midX - endR, topCy - endR, midX + endR, topCy + endR), 180f + alphaDeg, 180f - 2f * alphaDeg, false)
-                    close()
-                    return
-                }
-            }
-        }
-    }
 
     moveTo(offsetX + tl, offsetY)
     lineTo(offsetX + width - tr, offsetY)
@@ -508,16 +536,11 @@ class BottomBarSquircleShape(
                 topEnd >= maxR - 0.5f &&
                 bottomEnd >= maxR - 0.5f &&
                 bottomStart >= maxR - 0.5f
-        // 单个 1:1 圆形严禁使用超椭圆，直接输出标准纯圆 Outline.Rounded
-        if (allFullRadius && abs(size.width - size.height) <= 0.5f) {
-            return Outline.Rounded(
-                RoundRect(
-                    left = 0f,
-                    top = 0f,
-                    right = size.width,
-                    bottom = size.height,
-                    cornerRadius = CornerRadius(maxR, maxR),
-                ),
+        // Full-radius capsule branch delegates to the single droplet four-arc algorithm (including
+        // 1:1 exact circles). Partial-radius rounded rectangles keep their squircle corners below.
+        if (allFullRadius) {
+            return Outline.Generic(
+                Path().apply { addGlassDroplet(size.width, size.height) },
             )
         }
         return Outline.Generic(
@@ -1728,7 +1751,6 @@ fun GlassLiquidBottomTabs(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    @Suppress("UNUSED_PARAMETER")
     backdrop: CrystalBackdrop? = LocalCrystalBackdrop.current,
     applyNavBarInsets: Boolean = true,
 ) {
@@ -1792,7 +1814,19 @@ fun GlassLiquidBottomTabs(
         0f
     }
 
-    val shellGlassMod = if (useLiveBackdrop) {
+    val shellGlassMod = if (backdrop != null && resolvedTier != ResolvedGlassTier.SolidFallback) {
+        Modifier.liquidGlass(
+            backdrop = backdrop,
+            shape = barShape,
+            blurRadius = 8.dp,
+            refractionHeight = 16.dp,
+            refractionAmount = 20.dp,
+            tint = configuredTint,
+            vibrancySaturation = GlassTheme.optics.tierFor(SurfaceKind.Capsule).saturate.toFloat().coerceIn(0.8f, 2.6f),
+            drawShadow = true,
+            highlightAlpha = if (isDark) 0.78f else 0.65f,
+        )
+    } else if (useLiveBackdrop) {
         Modifier.restrainedLiquidGlass(
             backdrop = stageBackdrop,
             shape = { barShape },
@@ -2152,7 +2186,6 @@ fun GlassLiquidVerticalDock(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    @Suppress("UNUSED_PARAMETER")
     backdrop: CrystalBackdrop? = LocalCrystalBackdrop.current,
 ) {
     if (tabs.isEmpty()) return
@@ -2216,7 +2249,19 @@ fun GlassLiquidVerticalDock(
         0f
     }
 
-    val shellGlassMod = if (useLiveBackdrop) {
+    val shellGlassMod = if (backdrop != null && resolvedTier != ResolvedGlassTier.SolidFallback) {
+        Modifier.liquidGlass(
+            backdrop = backdrop,
+            shape = barShape,
+            blurRadius = 8.dp,
+            refractionHeight = 16.dp,
+            refractionAmount = 20.dp,
+            tint = configuredTint,
+            vibrancySaturation = GlassTheme.optics.tierFor(SurfaceKind.Capsule).saturate.toFloat().coerceIn(0.8f, 2.6f),
+            drawShadow = true,
+            highlightAlpha = if (isDark) 0.78f else 0.65f,
+        )
+    } else if (useLiveBackdrop) {
         Modifier.restrainedLiquidGlass(
             backdrop = stageBackdrop,
             shape = { barShape },

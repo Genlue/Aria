@@ -1,7 +1,9 @@
+import GlassDesign
 import SwiftUI
 
 struct DiscoverView: View {
     @Environment(AriaAppState.self) private var state
+    @Environment(\.glassTheme) private var theme
     @State private var source = "wy"
     @State private var hotPlaylists: [PlaylistSummary] = []
     @State private var charts: [ChartInfo] = []
@@ -17,44 +19,38 @@ struct DiscoverView: View {
     private let platforms = [("wy", "网易云"), ("tx", "QQ音乐"), ("kg", "酷狗"), ("kw", "酷我")]
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                headerBar
+        GlassScreen(
+            heading: "发现音乐",
+            description: "支持网易云、QQ音乐、酷狗、酷我热门歌单与官方排行榜"
+        ) {
+            headerBar
 
-                if let errorMessage {
-                    statusCard(
-                        title: "加载失败",
-                        message: errorMessage,
-                        systemImage: "exclamationmark.triangle.fill",
-                        tint: .orange
-                    ) {
-                        retryCurrentView()
-                    }
+            if let errorMessage {
+                GlassErrorState(
+                    title: "加载失败",
+                    message: errorMessage,
+                    retryLabel: "重试",
+                    onRetry: retryCurrentView
+                )
+            }
+
+            if let detail = openedPlaylist {
+                playlistDetailSection(detail)
+            } else if !isLoading && hotPlaylists.isEmpty && charts.isEmpty && errorMessage == nil {
+                GlassErrorState(
+                    title: "暂无推荐内容",
+                    message: "当前平台暂未返回热门歌单或排行榜数据",
+                    retryLabel: "刷新",
+                    onRetry: retryCurrentView
+                )
+            } else {
+                if !hotPlaylists.isEmpty {
+                    hotPlaylistsSection
                 }
-
-                if let detail = openedPlaylist {
-                    playlistDetailSection(detail)
-                } else if !isLoading && hotPlaylists.isEmpty && charts.isEmpty && errorMessage == nil {
-                    statusCard(
-                        title: "暂无推荐内容",
-                        message: "当前平台暂未返回热门歌单或排行榜数据",
-                        systemImage: "music.note.list",
-                        tint: .secondary
-                    ) {
-                        retryCurrentView()
-                    }
-                } else {
-                    if !hotPlaylists.isEmpty {
-                        hotPlaylistsSection
-                    }
-                    if !charts.isEmpty || isLoading {
-                        chartsSection
-                    }
+                if !charts.isEmpty || isLoading {
+                    chartsSection
                 }
             }
-            .padding(.horizontal, 24)
-            .padding(.bottom, 24)
-            .padding(.top, 16)
         }
         .task(id: "\(source)-\(refreshNonce)") {
             await loadSourceData()
@@ -66,19 +62,7 @@ struct DiscoverView: View {
     }
 
     private var headerBar: some View {
-        HStack(spacing: 12) {
-            Text("发现音乐")
-                .font(.largeTitle.bold())
-            Spacer()
-            if errorMessage != nil || (!isLoading && hotPlaylists.isEmpty && charts.isEmpty) || openedPlaylist == nil {
-                Button {
-                    retryCurrentView()
-                } label: {
-                    Label("刷新", systemImage: "arrow.clockwise")
-                }
-                .buttonStyle(.bordered)
-                .disabled(isLoading)
-            }
+        HStack(spacing: GlassSpacing.s4) {
             Picker("平台", selection: $source) {
                 ForEach(platforms, id: \.0) { code, label in
                     Text(label).tag(code)
@@ -86,51 +70,50 @@ struct DiscoverView: View {
             }
             .labelsHidden()
             .pickerStyle(.segmented)
-            .frame(width: 300)
+            .frame(maxWidth: 320)
+            Spacer()
+            if errorMessage != nil || (!isLoading && hotPlaylists.isEmpty && charts.isEmpty) || openedPlaylist == nil {
+                Button {
+                    retryCurrentView()
+                } label: {
+                    Label("刷新", systemImage: "arrow.clockwise")
+                }
+                .glassButtonStyle()
+                .disabled(isLoading)
+            }
         }
     }
 
     private var hotPlaylistsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("热门歌单")
-                .font(.title2.bold())
+        GlassSettingsGroup(title: "热门歌单", description: "点击任意歌单卡片查看曲目") {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 14) {
+                HStack(alignment: .top, spacing: GlassSpacing.s4) {
                     ForEach(hotPlaylists) { pl in
                         HotPlaylistCard(playlist: pl, accentColor: state.accentSwiftColor) {
                             openPlaylist(pl.id)
                         }
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, GlassSpacing.s1)
             }
         }
     }
 
     private var chartsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("排行榜")
-                    .font(.title2.bold())
-                Spacer()
-                if isLoading {
-                    ProgressView().controlSize(.small)
-                }
-            }
-
+        GlassSettingsGroup(title: "排行榜") {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: GlassSpacing.s2) {
                     ForEach(charts) { chart in
                         Button {
                             selectedChartId = chart.id
                             loadChartTracks(chart.id)
                         } label: {
                             Text(chart.name)
-                                .font(.subheadline.weight(selectedChartId == chart.id ? .semibold : .regular))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
+                                .font(GlassTypography.callout.weight(selectedChartId == chart.id ? .semibold : .regular))
+                                .padding(.horizontal, GlassSpacing.s4)
+                                .padding(.vertical, GlassSpacing.s2)
                                 .background(
-                                    selectedChartId == chart.id ? AnyShapeStyle(state.accentSwiftColor.opacity(0.2)) : AnyShapeStyle(.quaternary),
+                                    selectedChartId == chart.id ? state.accentSwiftColor.opacity(0.18) : theme.colors.surfaceControl,
                                     in: Capsule()
                                 )
                         }
@@ -139,34 +122,40 @@ struct DiscoverView: View {
                 }
             }
 
-            if !chartTracks.isEmpty {
-                HStack {
-                    Button {
-                        state.playTracks(chartTracks, startAt: 0)
-                    } label: {
-                        Label("播放全部 (\(chartTracks.count))", systemImage: "play.fill")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    Spacer()
-                }
-                LazyVStack(spacing: 2) {
-                    ForEach(Array(chartTracks.enumerated()), id: \.element.key) { idx, track in
-                        TrackRowView(track: track, index: idx) {
-                            state.playTracks(chartTracks, startAt: idx)
-                        }
-                    }
-                }
-            } else if !isLoading && !charts.isEmpty && errorMessage == nil {
-                statusCard(
-                    title: "榜单暂无曲目",
-                    message: "当前排行榜暂未返回歌曲列表",
-                    systemImage: "music.note",
-                    tint: .secondary
-                ) {
+            let chartState: GlassLoadableState<[Track]> = {
+                if isLoading && chartTracks.isEmpty { return .loading }
+                if chartTracks.isEmpty { return .empty }
+                return .ready(chartTracks)
+            }()
+
+            GlassLoadable(
+                state: chartState,
+                emptyTitle: "榜单暂无曲目",
+                emptyDescription: "当前排行榜暂未返回歌曲列表",
+                onRetry: {
                     if !selectedChartId.isEmpty {
                         loadChartTracks(selectedChartId)
                     } else {
                         retryCurrentView()
+                    }
+                }
+            ) { tracks in
+                VStack(alignment: .leading, spacing: GlassSpacing.s3) {
+                    HStack {
+                        Button {
+                            state.playTracks(tracks, startAt: 0)
+                        } label: {
+                            Label("播放全部 (\(tracks.count))", systemImage: "play.fill")
+                        }
+                        .glassButtonStyle(prominent: true)
+                        Spacer()
+                    }
+                    LazyVStack(spacing: 2) {
+                        ForEach(Array(tracks.enumerated()), id: \.element.key) { idx, track in
+                            TrackRowView(track: track, index: idx) {
+                                state.playTracks(tracks, startAt: idx)
+                            }
+                        }
                     }
                 }
             }
@@ -174,79 +163,50 @@ struct DiscoverView: View {
     }
 
     private func playlistDetailSection(_ detail: PlaylistDetail) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Button {
-                playlistTask?.cancel()
-                errorMessage = nil
-                openedPlaylist = nil
-            } label: {
-                Label("返回发现", systemImage: "chevron.left")
-            }
-            .buttonStyle(.bordered)
+        GlassSettingsGroup(
+            title: detail.summary.name,
+            description: "创建者：\(detail.summary.creator) · \(detail.tracks.count) 首曲目"
+        ) {
+            HStack(spacing: GlassSpacing.s4) {
+                CoverArtView(url: detail.summary.coverUrl, size: 112, cornerRadius: theme.radii.md)
+                VStack(alignment: .leading, spacing: GlassSpacing.s3) {
+                    HStack(spacing: GlassSpacing.s3) {
+                        Button {
+                            playlistTask?.cancel()
+                            errorMessage = nil
+                            openedPlaylist = nil
+                        } label: {
+                            Label("返回发现", systemImage: "chevron.left")
+                        }
+                        .glassButtonStyle()
 
-            HStack(spacing: 18) {
-                CoverArtView(url: detail.summary.coverUrl, size: 128, cornerRadius: 14)
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(detail.summary.name)
-                        .font(.title.bold())
-                    Text("创建者：\(detail.summary.creator) · \(detail.tracks.count) 首曲目")
-                        .foregroundStyle(.secondary)
-                    Button {
-                        state.playTracks(detail.tracks, startAt: 0)
-                    } label: {
-                        Label("播放歌单", systemImage: "play.fill")
+                        Button {
+                            state.playTracks(detail.tracks, startAt: 0)
+                        } label: {
+                            Label("播放歌单", systemImage: "play.fill")
+                        }
+                        .glassButtonStyle(prominent: true)
+                        .disabled(detail.tracks.isEmpty)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(detail.tracks.isEmpty)
                 }
+                Spacer()
             }
 
-            if detail.tracks.isEmpty {
-                statusCard(
-                    title: "歌单暂无曲目",
-                    message: "未能获取到该歌单中的歌曲",
-                    systemImage: "music.note.list",
-                    tint: .secondary
-                ) {
-                    openPlaylist(detail.summary.id)
-                }
-            } else {
+            GlassLoadable(
+                state: detail.tracks.isEmpty ? .empty : .ready(detail.tracks),
+                emptyTitle: "歌单暂无曲目",
+                emptyDescription: "未能获取到该歌单中的歌曲",
+                onRetry: { openPlaylist(detail.summary.id) }
+            ) { tracks in
                 LazyVStack(spacing: 2) {
-                    ForEach(Array(detail.tracks.enumerated()), id: \.element.key) { idx, track in
+                    ForEach(Array(tracks.enumerated()), id: \.element.key) { idx, track in
                         TrackRowView(track: track, index: idx) {
-                            state.playTracks(detail.tracks, startAt: idx)
+                            state.playTracks(tracks, startAt: idx)
                         }
                     }
                 }
             }
         }
-    }
-
-    private func statusCard(
-        title: String,
-        message: String,
-        systemImage: String,
-        tint: Color,
-        onRetry: @escaping () -> Void
-    ) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: systemImage)
-                .font(.title2)
-                .foregroundStyle(tint)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(.headline)
-                Text(message)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-            }
-            Spacer()
-            Button("重试", action: onRetry)
-                .buttonStyle(.borderedProminent)
-        }
-        .padding(16)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func retryCurrentView() {
