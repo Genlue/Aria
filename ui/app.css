@@ -28,6 +28,17 @@
   inset: 0;
 }
 
+/* Columns split pages (settings / playlists) scroll inside .l-column__scroll, so
+   .l-stage never sets data-scrolled and GlassDesign's .c-topveil stays transparent.
+   Keep the top blur veil visible on those pages regardless of stage scroll state. */
+.aria-shell .l-main:has(> .l-stage > .l-columns) > .c-topveil:not(.c-topveil--nav) {
+  background: rgb(var(--topveil-rgb) / var(--veil-tint, var(--topveil-a, 0.72)));
+  backdrop-filter: blur(var(--veil-blur, 8px)) saturate(150%);
+  -webkit-backdrop-filter: blur(var(--veil-blur, 8px)) saturate(150%);
+  mask-image: none;
+  -webkit-mask-image: none;
+}
+
 /* 上下无界：设置页/歌单页等分栏布局的淡灰二级侧边栏必须从窗口顶边贯穿至底边，
    层级高于 .c-topveil(2) 且低于 .aria-player-dock(5) / .l-nav(8) / .c-topbar(10)，
    避免顶部模糊条在淡灰背景上方切出留白或截断右侧分隔线。 */
