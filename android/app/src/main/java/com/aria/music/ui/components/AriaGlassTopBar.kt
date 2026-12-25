@@ -9,6 +9,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,6 +28,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -301,7 +304,11 @@ fun <T> AriaSwitchMenuCapsule(
     var expanded by remember { mutableStateOf(false) }
     var triggerBounds by remember { mutableStateOf<Rect?>(null) }
     val current = items.firstOrNull { it.value == selected } ?: items.firstOrNull()
-    val menuShape = glassShape(GlassGeneratedTokens.Radii.lg)
+    val menuRadius = 17.dp
+    val menuPad = 6.dp
+    val itemRadius = menuRadius - menuPad // Exact concentric formula: 17dp - 6dp = 11dp
+    val menuShape = remember { RoundedCornerShape(menuRadius) }
+    val itemShape = remember { RoundedCornerShape(itemRadius) }
 
     BackHandler(enabled = expanded) {
         expanded = false
@@ -327,15 +334,14 @@ fun <T> AriaSwitchMenuCapsule(
                         ),
                 ) {
                     val topOffsetPx = if (anchor != null) {
-                        (anchor.bottom + with(density) { 8.dp.toPx() }).roundToInt()
+                        (anchor.bottom + with(density) { 6.dp.toPx() }).roundToInt()
                     } else {
-                        with(density) { 96.dp.toPx() }.roundToInt()
+                        with(density) { 92.dp.toPx() }.roundToInt()
                     }
                     val endPad = 14.dp
 
-                    // Live GPU-blurred `SurfaceKind.Menu` glass popover (same AppleGlass-17 pipeline
-                    // + vertical top/bottom specular highlight as the bottom navigation bar, using
-                    // the high-floor menu readability veil so underlying photos never bleed through text).
+                    // Compact iOS 27 GPU-blurred `SurfaceKind.Menu` popover:
+                    // Outer radius 17dp, padding 6dp, inner selected row radius 11dp (exact concentric).
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -343,50 +349,54 @@ fun <T> AriaSwitchMenuCapsule(
                             .padding(end = endPad)
                             .graphicsLayer {
                                 alpha = popProgress
-                                val s = 0.90f + 0.10f * popProgress
+                                val s = 0.92f + 0.08f * popProgress
                                 scaleX = s
                                 scaleY = s
                                 transformOrigin = TransformOrigin(1f, 0f)
                             }
-                            .widthIn(min = 168.dp, max = 198.dp)
+                            .width(IntrinsicSize.Max)
+                            .widthIn(min = 128.dp, max = 164.dp)
                             .glassSurface(
                                 surface = SurfaceKind.Menu,
                                 shape = menuShape,
-                                cornerRadius = GlassGeneratedTokens.Radii.lg,
+                                cornerRadius = menuRadius,
                                 tint = colors.surfaceElevated.copy(alpha = if (colors.isDark) 0.78f else 0.84f),
                                 elevationShadow = true,
                             )
+                            .clip(menuShape)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                                 onClick = {},
                             )
-                            .padding(6.dp),
+                            .padding(menuPad),
                     ) {
                         CompositionLocalProvider(LocalInsideGlassSurface provides true) {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
                                 items.forEachIndexed { idx, item ->
                                     val isSelected = item.value == selected
-                                    val itemShape = glassShape(GlassGeneratedTokens.Radii.sm)
                                     val pressState = rememberLiquidPressState()
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .defaultMinSize(minHeight = 40.dp)
-                                            .interactiveHighlight(
-                                                state = pressState,
-                                                shape = itemShape,
-                                                enableJelly = false,
-                                            )
+                                            .heightIn(min = 36.dp)
                                             .clip(itemShape)
                                             .background(
                                                 if (isSelected) {
                                                     if (colors.isDark) Color.White.copy(alpha = 0.14f)
-                                                    else Color.Black.copy(alpha = 0.08f)
+                                                    else Color.Black.copy(alpha = 0.06f)
                                                 } else {
                                                     Color.Transparent
                                                 },
                                                 itemShape,
+                                            )
+                                            .interactiveHighlight(
+                                                state = pressState,
+                                                shape = itemShape,
+                                                enableJelly = false,
                                             )
                                             .clickable(
                                                 interactionSource = remember { MutableInteractionSource() },
@@ -397,9 +407,8 @@ fun <T> AriaSwitchMenuCapsule(
                                                     onSelect(item.value)
                                                 },
                                             )
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                            .padding(horizontal = 10.dp, vertical = 7.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
                                         when {
                                             item.platformSource != null -> PlatformIcon(
@@ -415,21 +424,25 @@ fun <T> AriaSwitchMenuCapsule(
                                             )
                                             else -> Spacer(Modifier.width(16.dp))
                                         }
+                                        Spacer(Modifier.width(9.dp))
                                         Text(
                                             text = item.label,
                                             color = colors.textPrimary,
-                                            fontSize = GlassGeneratedTokens.Typography.fs13,
+                                            fontSize = 13.5.sp,
                                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                                             maxLines = 1,
+                                            softWrap = false,
                                             overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
                                         )
+                                        Spacer(Modifier.weight(1f).widthIn(min = 12.dp))
                                         if (isSelected) {
                                             GlassIcon(
                                                 key = GlassGeneratedTokens.IconKey.CHECK,
                                                 size = 14.dp,
                                                 tint = colors.accent,
                                             )
+                                        } else {
+                                            Spacer(Modifier.width(14.dp))
                                         }
                                     }
                                     if (idx == 0 && items.firstOrNull()?.platformSource == "all" && items.size > 1) {
