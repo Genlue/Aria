@@ -714,7 +714,7 @@ fn App() -> impl IntoView {
                     >
                         <span></span>
                     </button>
-                    <GlassSurface kind=GlassSurfaceKind::Dock class="aria-player-dock__glass">
+                    <GlassSurface kind=GlassSurfaceKind::Panel class="aria-player-dock__glass">
                         <PlayerBar
                             track=track_info
                             playing=Signal::derive(move || state.playing.get())
