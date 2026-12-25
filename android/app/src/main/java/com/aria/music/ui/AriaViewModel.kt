@@ -68,6 +68,22 @@ enum class MainTab(val label: String) {
     SETTINGS("设置")
 }
 
+data class AriaNavSnapshot(
+    val tab: MainTab,
+    val librarySubTab: Int = 0,
+    val openedDiscoverPlaylist: FfiPlaylistDetail? = null,
+    val openedUserPlaylistId: String? = null,
+    val showSourcesScreen: Boolean = false,
+) {
+    fun sameLocation(other: AriaNavSnapshot): Boolean =
+        tab == other.tab &&
+            librarySubTab == other.librarySubTab &&
+            openedDiscoverPlaylist?.summary?.id == other.openedDiscoverPlaylist?.summary?.id &&
+            openedDiscoverPlaylist?.summary?.source == other.openedDiscoverPlaylist?.summary?.source &&
+            openedUserPlaylistId == other.openedUserPlaylistId &&
+            showSourcesScreen == other.showSourcesScreen
+}
+
 data class PlaybackProgress(
     val currentMs: Long = 0L,
     val durationMs: Long = 0L
@@ -93,6 +109,9 @@ private data class ResolvedStreamCandidate(
 
 data class AriaUiState(
     val activeTab: MainTab = MainTab.DISCOVER,
+    val showSourcesScreen: Boolean = false,
+    val navHistory: List<AriaNavSnapshot> = listOf(AriaNavSnapshot(MainTab.DISCOVER)),
+    val navHistoryIndex: Int = 0,
     val discoverSource: String = "wy",
     val hotPlaylists: List<FfiPlaylistSummary> = emptyList(),
     val charts: List<FfiChartInfo> = emptyList(),
@@ -161,7 +180,10 @@ data class AriaUiState(
     val downloadedApkPath: String? = null,
 
     val toastMessage: String? = null
-)
+) {
+    val canGoBack: Boolean get() = navHistoryIndex > 0
+    val canGoForward: Boolean get() = navHistoryIndex < navHistory.lastIndex
+}
 
 class AriaViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as AriaApplication
@@ -323,8 +345,98 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun currentSnapshot(state: AriaUiState): AriaNavSnapshot = AriaNavSnapshot(
+        tab = state.activeTab,
+        librarySubTab = state.librarySubTab,
+        openedDiscoverPlaylist = state.openedPlaylist,
+        openedUserPlaylistId = state.openedUserPlaylistId,
+        showSourcesScreen = state.showSourcesScreen,
+    )
+
+    private fun pushNavSnapshot(state: AriaUiState, next: AriaNavSnapshot): AriaUiState {
+        val current = currentSnapshot(state)
+        if (current.sameLocation(next)) {
+            return state.copy(
+                activeTab = next.tab,
+                librarySubTab = next.librarySubTab,
+                openedPlaylist = next.openedDiscoverPlaylist,
+                openedUserPlaylistId = next.openedUserPlaylistId,
+                showSourcesScreen = next.showSourcesScreen,
+            )
+        }
+        val baseHistory = state.navHistory.take((state.navHistoryIndex + 1).coerceIn(1, state.navHistory.size))
+        val appended = (baseHistory + next).takeLast(50)
+        return state.copy(
+            activeTab = next.tab,
+            librarySubTab = next.librarySubTab,
+            openedPlaylist = next.openedDiscoverPlaylist,
+            openedUserPlaylistId = next.openedUserPlaylistId,
+            showSourcesScreen = next.showSourcesScreen,
+            navHistory = appended,
+            navHistoryIndex = appended.lastIndex,
+        )
+    }
+
+    fun goBack() {
+        val cur = _ui.value
+        if (cur.navHistoryIndex <= 0) return
+        val nextIndex = cur.navHistoryIndex - 1
+        val target = cur.navHistory[nextIndex]
+        _ui.update {
+            it.copy(
+                activeTab = target.tab,
+                librarySubTab = target.librarySubTab,
+                openedPlaylist = target.openedDiscoverPlaylist,
+                openedUserPlaylistId = target.openedUserPlaylistId,
+                showSourcesScreen = target.showSourcesScreen,
+                navHistoryIndex = nextIndex,
+            )
+        }
+    }
+
+    fun goForward() {
+        val cur = _ui.value
+        if (cur.navHistoryIndex >= cur.navHistory.lastIndex) return
+        val nextIndex = cur.navHistoryIndex + 1
+        val target = cur.navHistory[nextIndex]
+        _ui.update {
+            it.copy(
+                activeTab = target.tab,
+                librarySubTab = target.librarySubTab,
+                openedPlaylist = target.openedDiscoverPlaylist,
+                openedUserPlaylistId = target.openedUserPlaylistId,
+                showSourcesScreen = target.showSourcesScreen,
+                navHistoryIndex = nextIndex,
+            )
+        }
+    }
+
+    fun setShowSourcesScreen(show: Boolean) {
+        _ui.update { state ->
+            pushNavSnapshot(
+                state,
+                AriaNavSnapshot(
+                    tab = MainTab.SETTINGS,
+                    librarySubTab = state.librarySubTab,
+                    openedDiscoverPlaylist = state.openedPlaylist,
+                    openedUserPlaylistId = state.openedUserPlaylistId,
+                    showSourcesScreen = show,
+                )
+            )
+        }
+    }
+
     fun selectTab(tab: MainTab) {
-        _ui.update { it.copy(activeTab = tab) }
+        _ui.update { state ->
+            val target = AriaNavSnapshot(
+                tab = tab,
+                librarySubTab = state.librarySubTab,
+                openedDiscoverPlaylist = if (tab == MainTab.DISCOVER) state.openedPlaylist else null,
+                openedUserPlaylistId = if (tab == MainTab.LIBRARY) null else state.openedUserPlaylistId,
+                showSourcesScreen = if (tab == MainTab.SETTINGS) state.showSourcesScreen else false,
+            )
+            pushNavSnapshot(state, target)
+        }
         if (tab == MainTab.DISCOVER) {
             val cur = _ui.value
             if (!cur.isLoadingDiscover && cur.hotPlaylists.isEmpty() && cur.charts.isEmpty()) {
@@ -460,12 +572,26 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
         _ui.update { it.copy(isLoadingDiscover = true) }
         viewModelScope.launch {
             val detail = runCatching { repo.getPlaylistTracks(summary.source, summary.id) }.getOrNull()
-            _ui.update { it.copy(openedPlaylist = detail, isLoadingDiscover = false) }
+            _ui.update { state ->
+                if (detail != null) {
+                    pushNavSnapshot(
+                        state.copy(isLoadingDiscover = false),
+                        currentSnapshot(state).copy(tab = MainTab.DISCOVER, openedDiscoverPlaylist = detail),
+                    )
+                } else {
+                    state.copy(isLoadingDiscover = false)
+                }
+            }
         }
     }
 
     fun closeDiscoverPlaylist() {
-        _ui.update { it.copy(openedPlaylist = null) }
+        _ui.update { state ->
+            pushNavSnapshot(
+                state,
+                currentSnapshot(state).copy(tab = MainTab.DISCOVER, openedDiscoverPlaylist = null),
+            )
+        }
     }
 
     // ---- Search ----
@@ -1491,18 +1617,34 @@ class AriaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setLibrarySubTab(tab: Int) {
-        _ui.update { it.copy(librarySubTab = tab.coerceIn(0, 3)) }
+        val clamped = tab.coerceIn(0, 3)
+        _ui.update { state ->
+            pushNavSnapshot(
+                state,
+                currentSnapshot(state).copy(
+                    tab = MainTab.LIBRARY,
+                    librarySubTab = clamped,
+                    openedUserPlaylistId = null,
+                ),
+            )
+        }
     }
 
     fun openUserPlaylist(playlistId: String?) {
         _ui.update { state ->
             if (playlistId == null) {
-                state.copy(openedUserPlaylistId = null)
+                pushNavSnapshot(
+                    state,
+                    currentSnapshot(state).copy(openedUserPlaylistId = null),
+                )
             } else {
-                state.copy(
-                    activeTab = MainTab.LIBRARY,
-                    librarySubTab = 1,
-                    openedUserPlaylistId = playlistId
+                pushNavSnapshot(
+                    state,
+                    currentSnapshot(state).copy(
+                        tab = MainTab.LIBRARY,
+                        librarySubTab = 1,
+                        openedUserPlaylistId = playlistId,
+                    ),
                 )
             }
         }

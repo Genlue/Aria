@@ -10,6 +10,7 @@ use crate::components::context_menu::{
     build_playlist_items, run_playlist_menu_action, ContextMenuController,
 };
 use crate::components::pagination_bar::{page_bounds, ListPaginationBar};
+use crate::components::platform_icon::{platform_icon_name, PlatformIcon};
 use crate::state::PlayerState;
 use crate::tauri_bridge;
 use crate::types::{
@@ -1103,7 +1104,7 @@ pub fn FavoritesPage() -> impl IntoView {
                     title=MaybeProp::derive(move || {
                         if tab.get() == "stats" {
                             Some("常听榜".to_string())
-                        } else if tab.get() == "recent" {
+                        } else if tab.get() == "history" {
                             Some("最近播放".to_string())
                         } else {
                             Some("我的收藏".to_string())
@@ -2213,13 +2214,13 @@ fn PlaylistModalsHost() -> impl IntoView {
                 >
                     <Stack>
                         <Row label="选择 JSON 文件" hint="支持 Aria 导出的 .json 歌单文件">
-                            <label class="c-btn c-btn--secondary c-btn--sm" style="cursor:pointer">
+                            <label class="c-btn c-btn--secondary c-btn--sm aria-cursor-pointer">
                                 <Icon name=IconName::FOLDER_OPEN size=14 />
                                 <span>"选择本地 .json 文件"</span>
                                 <input
                                     type="file"
                                     accept=".json,application/json"
-                                    style="display:none"
+                                    class="aria-hidden-file-input"
                                     on:change=move |ev: web_sys::Event| {
                                         let Some(input) = ev
                                             .target()
@@ -2494,7 +2495,6 @@ pub fn PlaylistsPage() -> impl IntoView {
         let pid_sort = pl.id.clone();
         let pid_import_fav = pl.id.clone();
 
-        let pl_for_edit = pl.clone();
         let pl_for_edit_desc = pl.clone();
         let pl_for_cover = pl.clone();
         let pl_for_playing = pl.clone();
@@ -2671,11 +2671,12 @@ pub fn PlaylistsPage() -> impl IntoView {
                                     .get()
                                     .into_iter()
                                     .map(|(src, cnt)| {
+                                        let label = format!("{} {}", source_label(&src), cnt);
                                         view! {
-                                            <Badge
-                                                label=format!("{} {}", source_label(&src), cnt)
-                                                variant=BadgeVariant::Neutral
-                                            />
+                                            <span class="aria-platform-pill">
+                                                <PlatformIcon source=src size=12 branded=true />
+                                                <span>{label}</span>
+                                            </span>
                                         }
                                     })
                                     .collect_view()
@@ -2716,14 +2717,6 @@ pub fn PlaylistsPage() -> impl IntoView {
                                 state.play_tracks_shuffled(tracks_shuffle.clone());
                             })
                         />
-                        <Button
-                            label="编辑信息"
-                            icon=IconName::SQUARE_PEN
-                            variant=ButtonVariant::Secondary
-                            on_click=Callback::new(move |_| {
-                                state.playlist_modal.set(Some(PlaylistModalRequest::Edit(pl_for_edit.clone())));
-                            })
-                        />
                         <MenuButton
                             label="更多"
                             icon=IconName::MORE
@@ -2745,7 +2738,7 @@ pub fn PlaylistsPage() -> impl IntoView {
                                 view! {
                                     <Select
                                         options=vec![
-                                            SelectOption::new("", "曲目排序…"),
+                                            SelectOption::new("default", "默认排序"),
                                             SelectOption::new("name:asc", "按歌名 (A → Z)"),
                                             SelectOption::new("name:desc", "按歌名 (Z → A)"),
                                             SelectOption::new("artist:asc", "按歌手名"),
@@ -2755,11 +2748,11 @@ pub fn PlaylistsPage() -> impl IntoView {
                                             SelectOption::new("source:asc", "按音源平台"),
                                             SelectOption::new("reverse", "倒序排列"),
                                         ]
-                                        value=Signal::derive(|| String::new())
+                                        value=Signal::derive(|| "default".to_string())
                                         width=136
                                         label="曲目排序"
                                         on_change=Callback::new(move |val: String| {
-                                            if val.is_empty() {
+                                            if val.is_empty() || val == "default" {
                                                 return;
                                             }
                                             let pid = pid_sort.clone();
@@ -2805,6 +2798,7 @@ pub fn PlaylistsPage() -> impl IntoView {
                                         <div class="aria-chips">
                                             <Chip
                                                 label="全部音源"
+                                                icon=platform_icon_name("all")
                                                 size=Size::Sm
                                                 selected=cur_f == "all"
                                                 on_click=Callback::new(move |_| track_source_filter.set("all".into()))
@@ -2815,6 +2809,7 @@ pub fn PlaylistsPage() -> impl IntoView {
                                                 view! {
                                                     <Chip
                                                         label=format!("{} ({})", source_label(&src), cnt)
+                                                        icon=platform_icon_name(&src)
                                                         size=Size::Sm
                                                         selected=is_sel
                                                         on_click=Callback::new(move |_| {
@@ -3236,7 +3231,7 @@ pub fn PlaylistsPage() -> impl IntoView {
                                 <div class="aria-pl-nav-list" role="listbox" aria-label="自建歌单列表">
                                     {if visible_pls.is_empty() {
                                         view! {
-                                            <div class="aria-muted" style="padding: var(--s-4) 0; text-align: center;">
+                                            <div class="aria-muted aria-empty-note">
                                                 "没有匹配的歌单"
                                             </div>
                                         }.into_any()

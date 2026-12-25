@@ -46,10 +46,14 @@ struct MainWindowView: View {
                             .glassScrollEdgeStyle(.soft, for: .top)
                             .safeAreaInset(edge: .bottom, spacing: 0) {
                                 Color.clear
-                                    .frame(height: 92)
+                                    .frame(height: 94)
                                     .allowsHitTesting(false)
                             }
                             .modifier(ImmersiveBackgroundDepthModifier(progress: morphProgress))
+
+                        GlassScrollEdgeVeil(style: .soft, position: .bottom, height: 92)
+                            .allowsHitTesting(false)
+                            .opacity(Double(1.0 - min(1.0, max(0.0, morphProgress * 3.0))))
 
                         PlayerBarView(
                             morphProgress: morphProgress,
@@ -79,7 +83,7 @@ struct MainWindowView: View {
                                 Button {
                                     state.goBack()
                                 } label: {
-                                    Image(systemName: "chevron.left")
+                                    GlassIcon(GlassGeneratedTokens.IconKey.chevronLeft, size: 13)
                                 }
                                 .disabled(!state.canGoBack)
                                 .help("后退")
@@ -87,7 +91,7 @@ struct MainWindowView: View {
                                 Button {
                                     state.goForward()
                                 } label: {
-                                    Image(systemName: "chevron.right")
+                                    GlassIcon(GlassGeneratedTokens.IconKey.chevronRight, size: 13)
                                 }
                                 .disabled(!state.canGoForward)
                                 .help("前进")
@@ -100,7 +104,7 @@ struct MainWindowView: View {
                                 Button {
                                     commandPalettePresented = true
                                 } label: {
-                                    Image(systemName: "sparkles")
+                                    GlassIcon(GlassGeneratedTokens.IconKey.sparkles, size: 14)
                                 }
                                 .help("命令面板 (⌘K)")
                             }
@@ -146,13 +150,16 @@ struct MainWindowView: View {
             if let toast = state.toastMessage {
                 VStack {
                     Spacer()
-                    Text(toast)
-                        .font(GlassTypography.bodyMedium)
-                        .foregroundStyle(theme.colors.textPrimary)
-                        .padding(.horizontal, GlassSpacing.s7)
-                        .padding(.vertical, GlassSpacing.s5)
-                        .glassSurface(.toast, in: Capsule())
-                        .padding(.bottom, 108)
+                    HStack(spacing: GlassSpacing.s3) {
+                        GlassIcon(GlassGeneratedTokens.IconKey.info, size: 14, color: theme.colors.accent)
+                        Text(toast)
+                            .font(GlassTypography.bodyMedium)
+                            .foregroundStyle(theme.colors.textPrimary)
+                    }
+                    .padding(.horizontal, GlassSpacing.s7)
+                    .padding(.vertical, GlassSpacing.s4)
+                    .glassSurface(.toast, in: Capsule(style: .circular))
+                    .padding(.bottom, 108)
                 }
                 .allowsHitTesting(false)
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -196,20 +203,17 @@ struct MainWindowView: View {
         .sheet(item: $bindable.playlistPickerTrack) { track in
             PlaylistPickerSheet(track: track)
                 .environment(state)
-                .tint(state.accentSwiftColor)
-                .accentColor(state.accentSwiftColor)
+                .tint(theme.colors.accent)
         }
         .sheet(item: $bindable.fallbackPickerTrack) { track in
             FallbackPickerSheet(track: track)
                 .environment(state)
-                .tint(state.accentSwiftColor)
-                .accentColor(state.accentSwiftColor)
+                .tint(theme.colors.accent)
         }
         .sheet(item: $editingSidebarPlaylist) { pl in
             EditPlaylistSheet(playlist: pl)
                 .environment(state)
-                .tint(state.accentSwiftColor)
-                .accentColor(state.accentSwiftColor)
+                .tint(theme.colors.accent)
         }
         .alert("删除歌单？", isPresented: Binding(
             get: { deletingSidebarPlaylist != nil },
@@ -336,66 +340,50 @@ struct MainWindowView: View {
                 Button {
                     state.navigateTo(.discover)
                 } label: {
-                    HStack(spacing: 10) {
+                    HStack(spacing: GlassSpacing.s5) {
                         AriaBrandMarkView(size: 32)
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Aria")
-                                .font(.headline.weight(.bold))
-                                .foregroundStyle(.primary)
+                                .font(GlassTypography.subheadline.weight(.bold))
+                                .foregroundStyle(theme.colors.textPrimary)
                             Text("v\(AriaAppInfo.currentVersion)")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .font(GlassTypography.caption)
+                                .foregroundStyle(theme.colors.textSecondary)
                         }
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, GlassSpacing.s1)
                 }
                 .buttonStyle(.plain)
+                .listRowBackground(Color.clear)
             }
 
-            Section("音乐") {
+            GlassNavSection("音乐") {
                 sidebarRow(.discover)
                 sidebarRow(.search)
             }
-            Section("我的音乐库") {
+            GlassNavSection("我的音乐库") {
                 sidebarRow(.favorites)
                 sidebarRow(.playlists)
                 sidebarRow(.stats)
                 sidebarRow(.local)
             }
             if !quickPlaylists.isEmpty {
-                Section("快捷歌单") {
+                GlassNavSection("快捷歌单") {
                     ForEach(quickPlaylists) { pl in
                         let isSelected = activeSidebarSelection == .playlist(pl.id)
                         Button {
                             state.navigateTo(.playlists, playlistId: pl.id)
                         } label: {
-                            HStack(spacing: 6) {
-                                Label {
-                                    Text(pl.name)
-                                        .fontWeight(isSelected ? .semibold : .regular)
-                                        .foregroundStyle(isSelected ? state.accentSwiftColor : .primary)
-                                        .lineLimit(1)
-                                } icon: {
-                                    Image(systemName: "pin.fill")
-                                        .foregroundStyle(state.accentSwiftColor)
-                                }
-                                Spacer(minLength: 4)
-                                Text("\(pl.tracks.count)")
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(isSelected ? state.accentSwiftColor.opacity(0.85) : .secondary)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 3)
-                            .contentShape(Rectangle())
+                            GlassNavItem(
+                                pl.name,
+                                systemImage: "pin.fill",
+                                badge: "\(pl.tracks.count)",
+                                isSelected: isSelected
+                            )
                         }
                         .buttonStyle(.plain)
-                        .listRowBackground(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(isSelected ? state.accentSwiftColor.opacity(0.16) : Color.clear)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 1)
-                        )
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 1, leading: GlassSpacing.s3, bottom: 1, trailing: GlassSpacing.s3))
                         .contextMenu {
                             Button("播放全部") {
                                 state.playTracks(pl.tracks, startAt: 0)
@@ -419,43 +407,42 @@ struct MainWindowView: View {
                 }
                 .collapsible(false)
             }
-            Section("系统") {
+            GlassNavSection("系统") {
                 sidebarRow(.sources)
                 sidebarRow(.settings)
             }
         }
         .listStyle(.sidebar)
-        .tint(state.accentSwiftColor)
-        .accentColor(state.accentSwiftColor)
+        .tint(theme.colors.accent)
         .safeAreaInset(edge: .bottom) {
             if let info = state.updateInfo, info.hasUpdate {
                 sidebarUpdateBanner(info: info)
             }
         }
-        .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 260)
+        .navigationSplitViewColumnWidth(
+            min: GlassMetrics.navWidthMin,
+            ideal: GlassMetrics.navWidth,
+            max: 260
+        )
     }
 
     @ViewBuilder
     private func sidebarUpdateBanner(info: UpdateInfo) -> some View {
-        let content = HStack(spacing: 6) {
-            Image(systemName: "arrow.down.circle.fill")
-                .foregroundStyle(state.accentSwiftColor)
-            Text("有新版本 v\(info.latestVersion)")
-                .font(.caption.weight(.medium))
-                .lineLimit(1)
-            Spacer(minLength: 4)
-            Image(systemName: "chevron.right")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-
         Button {
             state.navigateTo(.settings)
         } label: {
-            content
-                .glassSurface(.capsule, cornerRadius: theme.radii.sm, interactive: true)
+            HStack(spacing: GlassSpacing.s3) {
+                GlassIcon(systemName: "arrow.down.circle.fill", size: 14, weight: .medium, color: theme.colors.accent)
+                Text("有新版本 v\(info.latestVersion)")
+                    .font(GlassTypography.caption.weight(.medium))
+                    .foregroundStyle(theme.colors.textPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: GlassSpacing.s2)
+                GlassIcon(GlassGeneratedTokens.IconKey.chevronRight, size: 11, color: theme.colors.textTertiary)
+            }
+            .padding(.horizontal, GlassSpacing.s5)
+            .padding(.vertical, GlassSpacing.s3)
+            .glassSurface(.capsule, in: Capsule(style: .circular), interactive: true)
         }
         .buttonStyle(.plain)
         .padding(.horizontal, GlassSpacing.s6)
@@ -470,26 +457,15 @@ struct MainWindowView: View {
             }
             state.navigateTo(page)
         } label: {
-            Label {
-                Text(page.title)
-                    .fontWeight(isSelected ? .semibold : .regular)
-                    .foregroundStyle(isSelected ? state.accentSwiftColor : .primary)
-            } icon: {
-                Image(systemName: page.systemImage)
-                    .foregroundStyle(state.accentSwiftColor)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 4)
-            .padding(.vertical, 3)
-            .contentShape(Rectangle())
+            GlassNavItem(
+                page.title,
+                systemImage: page.systemImage,
+                isSelected: isSelected
+            )
         }
         .buttonStyle(.plain)
-        .listRowBackground(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isSelected ? state.accentSwiftColor.opacity(0.16) : Color.clear)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 1)
-        )
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets(top: 1, leading: GlassSpacing.s3, bottom: 1, trailing: GlassSpacing.s3))
     }
 
     @ViewBuilder
@@ -511,6 +487,7 @@ struct MainWindowView: View {
 
 struct PlayerBarView: View {
     @Environment(AriaAppState.self) private var state
+    @Environment(\.glassTheme) private var theme
     var morphProgress: CGFloat = 0
     var onDragChanged: ((CGFloat) -> Void)? = nil
     var onDragEnded: ((CGFloat, CGFloat) -> Void)? = nil
@@ -519,63 +496,62 @@ struct PlayerBarView: View {
     @State private var isHoveringCover = false
     @State private var dragOffsetY: CGFloat = 0
 
-    private let barShape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+    // Concentric outer/inner radii: bar outer = radii.lg (22), vertical padding = s5 (10) => cover = 12.
+    private var barShape: GlassConcentricShape {
+        GlassConcentricShape(outerRadius: theme.radii.lg)
+    }
+
+    private var innerCoverRadius: CGFloat {
+        max(theme.radii.xs, theme.radii.lg - GlassSpacing.s5)
+    }
 
     private var displayedMs: Double {
         isScrubbing ? scrubMs : Double(state.currentMs)
     }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: GlassSpacing.s6) {
             // Left Zone: Track Info & Cover
-            HStack(spacing: 10) {
+            HStack(spacing: GlassSpacing.s5) {
                 ZStack {
-                    CoverArtView(url: state.currentTrack?.coverUrl, size: 46, cornerRadius: 12)
-                        .shadow(color: .black.opacity(0.16), radius: 4, x: 0, y: 2)
+                    CoverArtView(url: state.currentTrack?.coverUrl, size: 46, cornerRadius: innerCoverRadius)
                     if state.currentTrack != nil && isHoveringCover {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: innerCoverRadius, style: .continuous)
                             .fill(Color.black.opacity(0.42))
-                        Image(systemName: "chevron.up")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.white)
+                        GlassIcon(GlassGeneratedTokens.IconKey.chevronUp, size: 13, color: .white)
                     }
                 }
                 .frame(width: 46, height: 46)
-                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: innerCoverRadius, style: .continuous))
                 .onHover { isHoveringCover = $0 }
                 .onTapGesture { openNowPlaying() }
                 .help(state.currentTrack != nil ? "打开沉浸播放页 (Cmd+L)" : "")
 
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 5) {
+                VStack(alignment: .leading, spacing: GlassSpacing.s1 + 1) {
+                    HStack(spacing: GlassSpacing.s2) {
                         Text(state.currentTrack?.name ?? "Aria 音乐")
-                            .font(.subheadline.weight(.semibold))
+                            .font(GlassTypography.subheadline.weight(.semibold))
+                            .foregroundStyle(theme.colors.textPrimary)
                             .lineLimit(1)
                             .truncationMode(.tail)
 
-                        if let sourceLabel = state.activeSourceLabel, state.currentTrack != nil {
-                            Text(sourceLabel)
-                                .font(.caption2.weight(.medium))
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1.5)
-                                .background(state.accentSwiftColor.opacity(0.14), in: Capsule())
-                                .foregroundStyle(state.accentSwiftColor)
-                                .layoutPriority(1)
+                        if let track = state.currentTrack {
+                            PlatformSourceBadge(
+                                source: track.source,
+                                branded: true,
+                                highlighted: true
+                            )
+                            .layoutPriority(1)
                         }
 
                         if let qualityLabel = state.activeQualityLabel, state.currentTrack != nil {
-                            Text(qualityLabel)
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1.5)
-                                .background(.quaternary, in: Capsule())
-                                .foregroundStyle(.secondary)
+                            GlassBadge(qualityLabel, variant: .default)
                                 .layoutPriority(1)
                         }
                     }
                     Text(state.currentTrack?.artist ?? "选择一首歌曲开始聆听")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(GlassTypography.callout)
+                        .foregroundStyle(theme.colors.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -586,10 +562,17 @@ struct PlayerBarView: View {
                     Button {
                         state.toggleFavorite(track)
                     } label: {
-                        Image(systemName: state.isFavorite(track) ? "heart.fill" : "heart")
-                            .foregroundStyle(state.isFavorite(track) ? .pink : .secondary)
+                        GlassIcon(
+                            state.isFavorite(track)
+                                ? GlassGeneratedTokens.MediaIconKey.heartFilled
+                                : GlassGeneratedTokens.IconKey.heart,
+                            size: 14,
+                            color: state.isFavorite(track) ? .pink : theme.colors.textSecondary
+                        )
+                        .frame(width: 28, height: 28)
+                        .contentShape(Circle())
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
                     .help(state.isFavorite(track) ? "取消喜欢" : "添加到我喜欢")
                 }
 
@@ -599,61 +582,76 @@ struct PlayerBarView: View {
             .contentShape(Rectangle())
             .onTapGesture { openNowPlaying() }
 
-            // Center Zone: Playback Controls + Progress Slider
-            VStack(spacing: 4) {
-                HStack(spacing: 16) {
+            // Center Zone: Playback Controls + Progress Slider (strictly circular 1:1 controls)
+            VStack(spacing: GlassSpacing.s2) {
+                HStack(spacing: GlassSpacing.s6) {
                     Button { state.cyclePlayMode() } label: {
                         Image(systemName: state.playMode.systemImage)
                             .font(.callout)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.colors.textSecondary)
+                            .frame(width: 26, height: 26)
+                            .contentShape(Circle())
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
                     .help(state.playMode.label)
 
                     Button { state.playPrev() } label: {
-                        Image(systemName: "backward.fill")
-                            .font(.title3)
+                        GlassIcon(GlassGeneratedTokens.MediaIconKey.skipBack, size: 15, color: theme.colors.textPrimary)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Circle())
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
                     .help("上一首 (Cmd+←)")
 
                     Button { state.togglePlay() } label: {
-                        Group {
+                        ZStack {
+                            Circle()
+                                .fill(state.currentTrack != nil ? theme.colors.accent : theme.colors.surfaceControl)
                             if state.isLoadingStream {
-                                ProgressView()
-                                    .controlSize(.small)
+                                GlassSpinner(size: 14)
                             } else {
-                                Image(systemName: state.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                                    .font(.system(size: 30))
-                                    .foregroundStyle(state.currentTrack != nil ? state.accentSwiftColor : .primary)
+                                GlassIcon(
+                                    state.isPlaying
+                                        ? GlassGeneratedTokens.IconKey.pause
+                                        : GlassGeneratedTokens.IconKey.play,
+                                    size: 15,
+                                    color: state.currentTrack != nil ? theme.colors.textOnAccent : theme.colors.textPrimary
+                                )
                             }
                         }
-                        .frame(width: 32, height: 32)
+                        .frame(width: 34, height: 34)
+                        .contentShape(Circle())
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
                     .help("播放 / 暂停 (Space)")
 
                     Button { state.playNext() } label: {
-                        Image(systemName: "forward.fill")
-                            .font(.title3)
+                        GlassIcon(GlassGeneratedTokens.MediaIconKey.skipForward, size: 15, color: theme.colors.textPrimary)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Circle())
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
                     .help("下一首 (Cmd+→)")
 
                     Button { openNowPlaying() } label: {
-                        Image(systemName: "quote.bubble")
-                            .font(.callout)
-                            .foregroundStyle(state.nowPlayingOpen ? state.accentSwiftColor : .secondary)
+                        GlassIcon(
+                            GlassGeneratedTokens.MediaIconKey.lyrics,
+                            size: 14,
+                            color: state.nowPlayingOpen ? theme.colors.accent : theme.colors.textSecondary
+                        )
+                        .frame(width: 26, height: 26)
+                        .contentShape(Circle())
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
                     .disabled(state.currentTrack == nil)
                     .help("沉浸播放与歌词 (Cmd+L)")
                 }
 
-                HStack(spacing: 6) {
+                HStack(spacing: GlassSpacing.s3) {
                     Text(AriaFormatting.formatDuration(UInt64(max(0, displayedMs))))
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .font(GlassTypography.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(theme.colors.textSecondary)
                         .frame(width: 38, alignment: .trailing)
 
                     Slider(
@@ -674,89 +672,105 @@ struct PlayerBarView: View {
                     .disabled(state.currentTrack == nil || state.durationMs == 0)
 
                     Text(AriaFormatting.formatDuration(state.durationMs))
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .font(GlassTypography.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(theme.colors.textSecondary)
                         .frame(width: 38, alignment: .leading)
                 }
             }
             .fixedSize(horizontal: true, vertical: false)
 
             // Right Zone: EQ + Volume + Queue
-            HStack(spacing: 8) {
+            HStack(spacing: GlassSpacing.s3) {
                 Spacer(minLength: 0)
 
                 Button {
                     state.eqPopoverOpen.toggle()
                 } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.callout)
-                        .foregroundStyle((state.eqPopoverOpen || state.eqPreset != "flat") ? state.accentSwiftColor : .secondary)
-                        .frame(width: 18)
+                    GlassIcon(
+                        GlassGeneratedTokens.IconKey.sliders,
+                        size: 14,
+                        color: (state.eqPopoverOpen || state.eqPreset != "flat") ? theme.colors.accent : theme.colors.textSecondary
+                    )
+                    .frame(width: 28, height: 28)
+                    .contentShape(Circle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .help("调音器 / 均衡器")
                 .popover(isPresented: Binding(get: { state.eqPopoverOpen }, set: { state.eqPopoverOpen = $0 })) {
                     EqPopoverView()
                         .environment(state)
-                        .tint(state.accentSwiftColor)
-                        .accentColor(state.accentSwiftColor)
+                        .tint(theme.colors.accent)
                 }
 
                 Button { state.toggleMute() } label: {
-                    Image(systemName: state.isMuted || state.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .font(.callout)
-                        .foregroundStyle(state.isMuted ? state.accentSwiftColor : .secondary)
-                        .frame(width: 18)
+                    GlassIcon(
+                        state.isMuted || state.volume == 0
+                            ? GlassGeneratedTokens.IconKey.volumeX
+                            : GlassGeneratedTokens.IconKey.volume2,
+                        size: 14,
+                        color: state.isMuted ? theme.colors.accent : theme.colors.textSecondary
+                    )
+                    .frame(width: 28, height: 28)
+                    .contentShape(Circle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .help(state.isMuted ? "取消静音 (Cmd+M)" : "静音 (Cmd+M)")
 
-                Slider(
+                GlassSlider(
                     value: Binding(
                         get: { state.isMuted ? 0 : state.volume },
                         set: { state.setVolume($0) }
                     ),
-                    in: 0...1
+                    min: 0,
+                    max: 1,
+                    step: 0.02,
+                    label: "音量"
                 )
-                .controlSize(.mini)
-                .frame(width: 78)
+                .frame(width: 82)
 
                 Button {
                     state.queuePopoverOpen.toggle()
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "list.bullet")
-                            .font(.callout)
+                    HStack(spacing: GlassSpacing.s2) {
+                        GlassIcon(
+                            GlassGeneratedTokens.IconKey.list,
+                            size: 14,
+                            color: state.queuePopoverOpen ? theme.colors.accent : theme.colors.textSecondary
+                        )
                         if !state.queue.isEmpty {
                             Text("\(state.queue.count)")
-                                .font(.caption2.monospacedDigit().weight(.semibold))
-                                .padding(.horizontal, 5)
+                                .font(GlassTypography.caption.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(state.queuePopoverOpen ? theme.colors.accent : theme.colors.textSecondary)
+                                .padding(.horizontal, GlassSpacing.s2 + 1)
                                 .padding(.vertical, 1)
                                 .background(
                                     state.queuePopoverOpen
-                                        ? state.accentSwiftColor.opacity(0.22)
-                                        : Color.primary.opacity(0.08),
-                                    in: Capsule()
+                                        ? theme.colors.accentSoft
+                                        : theme.colors.surfaceControl,
+                                    in: Capsule(style: .circular)
                                 )
                         }
                     }
-                    .foregroundStyle(state.queuePopoverOpen ? state.accentSwiftColor : .secondary)
+                    .padding(.horizontal, GlassSpacing.s2)
+                    .frame(height: 28)
+                    .contentShape(Capsule(style: .circular))
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .help("播放队列")
                 .popover(isPresented: Binding(get: { state.queuePopoverOpen }, set: { state.queuePopoverOpen = $0 })) {
                     QueuePopoverView()
                         .environment(state)
-                        .tint(state.accentSwiftColor)
-                        .accentColor(state.accentSwiftColor)
+                        .tint(theme.colors.accent)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .contentShape(Rectangle())
             .onTapGesture { openNowPlaying() }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(.horizontal, GlassSpacing.s6)
+        .padding(.vertical, GlassSpacing.s5)
         .background {
             Color.clear
                 .contentShape(barShape)
@@ -765,7 +779,7 @@ struct PlayerBarView: View {
         }
         .frame(maxWidth: 980)
         .contentShape(barShape)
-        .floatingLiquidGlass(in: barShape)
+        .glassSurface(.dock, in: barShape, interactive: true)
         .modifier(PlayerBarMorphFadeModifier(progress: morphProgress))
         .offset(y: dragOffsetY)
         .onAppear {
@@ -900,7 +914,7 @@ private struct MorphClipShape: Shape {
         let curY = src.minY * (1 - p)
         let curW = src.width + (rect.width - src.width) * p
         let curH = src.height + (rect.height - src.height) * p
-        let radius = 24 * (1 - p)
+        let radius = GlassGeneratedTokens.Radii.lg * (1 - p)
         return Path(roundedRect: CGRect(x: curX, y: curY, width: curW, height: curH), cornerRadius: radius, style: .continuous)
     }
 }
@@ -927,12 +941,6 @@ private struct ImmersiveMorphOverlayModifier: ViewModifier, Animatable {
     }
 }
 
-private extension View {
-    func floatingLiquidGlass<S: InsettableShape>(in shape: S) -> some View {
-        glassSurface(.dock, in: shape, interactive: true)
-    }
-}
-
 // MARK: - Shared Reusable Views
 
 struct AriaBrandMarkView: View {
@@ -950,12 +958,15 @@ struct AriaBrandMarkView: View {
 }
 
 struct CoverArtView: View {
+    @Environment(\.glassTheme) private var theme
     let url: String?
     let size: CGFloat
-    var cornerRadius: CGFloat = 8
+    var cornerRadius: CGFloat = GlassGeneratedTokens.Radii.xs
+    /// When `true`, strictly renders a geometric pure `Circle()` (never a squircle).
+    var isCircular: Bool = false
 
     var body: some View {
-        Group {
+        let clipContent = Group {
             if let urlStr = url, let u = URL(string: urlStr) {
                 AsyncImage(url: u) { phase in
                     switch phase {
@@ -970,22 +981,34 @@ struct CoverArtView: View {
             }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+
+        if isCircular {
+            clipContent.clipShape(Circle())
+        } else {
+            clipContent.clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        }
     }
 
     private var placeholder: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(.quaternary)
-            Image(systemName: "music.note")
-                .font(.system(size: size * 0.36))
-                .foregroundStyle(.secondary)
+            if isCircular {
+                Circle().fill(theme.colors.surfaceWell)
+            } else {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(theme.colors.surfaceWell)
+            }
+            GlassIcon(
+                GlassGeneratedTokens.MediaIconKey.music,
+                size: max(12, size * 0.36),
+                color: theme.colors.textSecondary
+            )
         }
     }
 }
 
 struct TrackRowView: View {
     @Environment(AriaAppState.self) private var state
+    @Environment(\.glassTheme) private var theme
     let track: Track
     let index: Int?
     let onPlay: () -> Void
@@ -1001,26 +1024,31 @@ struct TrackRowView: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: GlassSpacing.s6) {
             if let index {
                 Text("\(index + 1)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(isCurrent ? state.accentSwiftColor : .secondary)
+                    .font(GlassTypography.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(isCurrent ? theme.colors.accent : theme.colors.textSecondary)
                     .frame(width: 26, alignment: .trailing)
             }
 
             ZStack {
-                CoverArtView(url: track.coverUrl, size: 40, cornerRadius: 6)
+                CoverArtView(url: track.coverUrl, size: 40, cornerRadius: theme.radii.xs)
                 if isHovering {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: theme.radii.xs, style: .continuous)
                         .fill(Color.black.opacity(0.45))
-                    Image(systemName: (isCurrent && state.isPlaying) ? "pause.fill" : "play.fill")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.white)
+                    GlassIcon(
+                        (isCurrent && state.isPlaying)
+                            ? GlassGeneratedTokens.IconKey.pause
+                            : GlassGeneratedTokens.IconKey.play,
+                        size: 13,
+                        color: .white
+                    )
                 }
             }
             .frame(width: 40, height: 40)
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: theme.radii.xs, style: .continuous))
             .onTapGesture {
                 if isCurrent {
                     state.togglePlay()
@@ -1029,59 +1057,56 @@ struct TrackRowView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: GlassSpacing.s1) {
+                HStack(spacing: GlassSpacing.s3) {
                     Text(track.name)
-                        .font(.body.weight(isCurrent ? .semibold : .regular))
-                        .foregroundStyle(isCurrent ? state.accentSwiftColor : .primary)
+                        .font(GlassTypography.body.weight(isCurrent ? .semibold : .regular))
+                        .foregroundStyle(isCurrent ? theme.colors.accent : theme.colors.textPrimary)
                         .lineLimit(1)
                         .truncationMode(.tail)
 
-                    Text(AriaFormatting.sourceLabel(track.source))
-                        .font(.caption2)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: true, vertical: false)
+                    PlatformSourceBadge(source: track.source, branded: true)
                         .layoutPriority(1)
                 }
                 Text(track.album.isEmpty ? track.artist : "\(track.artist) · \(track.album)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(GlassTypography.caption)
+                    .foregroundStyle(theme.colors.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: GlassSpacing.s4)
 
             if let trailingBadge {
-                Text(trailingBadge)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(.quaternary, in: Capsule())
+                GlassBadge(trailingBadge, variant: .default)
                     .layoutPriority(1)
             }
 
             Text(track.durationMs > 0 ? AriaFormatting.formatDuration(track.durationMs) : "--:--")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .font(GlassTypography.caption)
+                .monospacedDigit()
+                .foregroundStyle(theme.colors.textSecondary)
                 .layoutPriority(1)
 
             Button { state.toggleFavorite(track) } label: {
-                Image(systemName: state.isFavorite(track) ? "heart.fill" : "heart")
-                    .foregroundStyle(state.isFavorite(track) ? .pink : .secondary)
+                GlassIcon(
+                    state.isFavorite(track)
+                        ? GlassGeneratedTokens.MediaIconKey.heartFilled
+                        : GlassGeneratedTokens.IconKey.heart,
+                    size: 14,
+                    color: state.isFavorite(track) ? .pink : theme.colors.textSecondary
+                )
+                .frame(width: 26, height: 26)
+                .contentShape(Circle())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .help(state.isFavorite(track) ? "取消喜欢" : "添加到我喜欢")
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
+        .padding(.horizontal, GlassSpacing.s4)
+        .padding(.vertical, GlassSpacing.s3 - 1)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.primary.opacity(isHovering ? 0.05 : 0))
+            RoundedRectangle(cornerRadius: theme.radii.xs, style: .continuous)
+                .fill(isCurrent ? theme.colors.accentSoft : (isHovering ? theme.colors.surfaceHover : Color.clear))
         )
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }
@@ -1220,6 +1245,7 @@ struct EqPopoverView: View {
 }
 
 private struct VerticalEqSlider: View {
+    @Environment(\.glassTheme) private var theme
     @Binding var value: Double
     let range: ClosedRange<Double>
     let step: Double
@@ -1240,30 +1266,29 @@ private struct VerticalEqSlider: View {
             let fillHeight = max(2, abs(thumbY - zeroY))
 
             ZStack {
-                Capsule()
-                    .fill(Color.primary.opacity(0.16))
+                Capsule(style: .circular)
+                    .fill(theme.colors.surfaceControl)
                     .frame(width: trackWidth, height: geo.size.height - thumbSize)
 
-                Capsule()
-                    .fill(Color.primary.opacity(0.32))
+                Capsule(style: .circular)
+                    .fill(theme.colors.lineStrong)
                     .frame(width: 11, height: 1.5)
                     .position(x: geo.size.width / 2, y: zeroY)
 
                 if abs(value) > 0.01 {
-                    Capsule()
+                    Capsule(style: .circular)
                         .fill(accentColor)
                         .frame(width: trackWidth, height: fillHeight)
                         .position(x: geo.size.width / 2, y: fillTop + fillHeight / 2)
                 }
 
                 Circle()
-                    .fill(Color.white)
+                    .fill(theme.colors.surfaceControlSolid)
                     .frame(width: thumbSize, height: thumbSize)
                     .overlay(
                         Circle()
-                            .strokeBorder(abs(value) > 0.01 ? accentColor : Color.primary.opacity(0.25), lineWidth: 1.5)
+                            .strokeBorder(abs(value) > 0.01 ? accentColor : theme.colors.lineStrong, lineWidth: 1.5)
                     )
-                    .shadow(color: .black.opacity(0.28), radius: 3, y: 1)
                     .position(x: geo.size.width / 2, y: thumbY)
             }
             .contentShape(Rectangle())
@@ -1281,81 +1306,5 @@ private struct VerticalEqSlider: View {
                     }
             )
         }
-    }
-}
-
-// MARK: - Quick Playlist Picker Popover (从已有自建歌单中选择加入快捷歌单)
-
-private struct QuickPlaylistPickerPopover: View {
-    @Environment(AriaAppState.self) private var state
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("管理快捷歌单")
-                    .font(.headline)
-                Spacer()
-                Text("已选 \(state.playlists.filter(\.pinned).count) 个")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 12)
-
-            if state.playlists.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "music.note.list")
-                        .font(.title2)
-                        .foregroundStyle(.secondary)
-                    Text("暂无自建歌单")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Button("前往自建歌单") {
-                        state.navigateTo(.playlists)
-                    }
-                    .glassButtonStyle(prominent: true)
-                    .controlSize(.small)
-                }
-                .frame(maxWidth: .infinity, minHeight: 140)
-                .padding(.bottom, 12)
-            } else {
-                ScrollView {
-                    VStack(spacing: 4) {
-                        ForEach(state.playlists) { pl in
-                            Button {
-                                state.updatePlaylist(id: pl.id, pinned: !pl.pinned)
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: pl.pinned ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(pl.pinned ? state.accentSwiftColor : .secondary)
-                                    CoverArtView(url: pl.effectiveCoverUrl, size: 28, cornerRadius: 5)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(pl.name)
-                                            .font(.subheadline.weight(pl.pinned ? .semibold : .regular))
-                                            .lineLimit(1)
-                                        Text("\(pl.tracks.count) 首")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(pl.pinned ? state.accentSwiftColor.opacity(0.10) : Color.clear)
-                                )
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 12)
-                }
-                .frame(maxHeight: 280)
-            }
-        }
-        .frame(width: 280)
     }
 }

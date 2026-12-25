@@ -143,7 +143,7 @@ fun GlassButton(
     }
     val fg = when (variant) {
         ButtonVariant.Primary, ButtonVariant.Danger -> colors.textOnAccent
-        ButtonVariant.Tonal -> colors.accent
+        ButtonVariant.Tonal -> colors.textPrimary
         ButtonVariant.Plain, ButtonVariant.Default -> colors.textPrimary
     }
     val shape = glassCapsuleShape()
@@ -969,7 +969,7 @@ fun GlassSegmented(
                                     )
                                 }
                             },
-                            highlight = { if (isDark) Highlight.Default else null },
+                            highlight = null,
                             onDrawSurface = {
                                 val p = pressProgress
                                 val outline = outerShape.createOutline(size, layoutDirection, this)
@@ -978,6 +978,18 @@ fun GlassSegmented(
                                         0.0f to Color.White.copy(alpha = (if (isDark) 0.12f else 0.18f) * p),
                                         0.6f to Color.Transparent,
                                     ),
+                                )
+                                drawOutline(
+                                    outline = outline,
+                                    brush = Brush.verticalGradient(
+                                        0.0f to Color.White.copy(alpha = (if (isDark) 0.44f else 0.52f) * p),
+                                        0.24f to Color.White.copy(alpha = 0.06f * p),
+                                        0.76f to Color.Transparent,
+                                        1.0f to Color.White.copy(alpha = (if (isDark) 0.18f else 0.22f) * p),
+                                        startY = 0f,
+                                        endY = size.height,
+                                    ),
+                                    style = Stroke(width = 0.75.dp.toPx()),
                                 )
                                 if (!isDark) {
                                     drawOutline(

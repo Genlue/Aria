@@ -56,11 +56,21 @@ private enum SourceFilterOption: String, CaseIterable, Identifiable {
 
 struct FavoritesView: View {
     @Environment(AriaAppState.self) private var state
+    @Environment(\.glassTheme) private var theme
     @State private var filterText = ""
     @State private var sourceFilter: SourceFilterOption = .all
 
     private var sortOption: FavoritesSortOption {
         FavoritesSortOption(rawValue: state.settings.favoritesSort) ?? .addedDesc
+    }
+
+    private var sourceFilterOptions: [PlatformSourceOption] {
+        SourceFilterOption.allCases.map { option in
+            let count = option == .all
+                ? state.favorites.count
+                : state.favorites.filter { option.matches($0.source) }.count
+            return PlatformSourceOption(id: option.rawValue, label: option.label, count: count)
+        }
     }
 
     private var isFiltering: Bool {
@@ -104,21 +114,11 @@ struct FavoritesView: View {
         ) {
             GlassSettingsGroup(title: "筛选与操作") {
                 HStack(spacing: GlassSpacing.s3) {
-                    HStack(spacing: 6) {
-                        TextField("筛选收藏…", text: $filterText)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(maxWidth: 220)
-                        if !filterText.isEmpty {
-                            Button {
-                                filterText = ""
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.borderless)
-                            .help("清除搜索")
-                        }
-                    }
+                    GlassSearchField(
+                        text: $filterText,
+                        placeholder: "筛选收藏…",
+                        width: 220
+                    )
 
                     Picker("排序", selection: Binding(
                         get: { sortOption },
@@ -147,39 +147,19 @@ struct FavoritesView: View {
                 }
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: GlassSpacing.s2) {
-                        ForEach(SourceFilterOption.allCases) { option in
-                            let selected = sourceFilter == option
-                            let count = option == .all
-                                ? state.favorites.count
-                                : state.favorites.filter { option.matches($0.source) }.count
-                            Button {
-                                sourceFilter = option
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Text(option.label)
-                                    if count > 0 || option == .all {
-                                        Text("\(count)")
-                                            .font(.caption2.monospacedDigit())
-                                            .foregroundStyle(selected ? .white.opacity(0.85) : .secondary)
-                                    }
-                                }
-                                .font(.caption.weight(selected ? .semibold : .regular))
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 5)
-                                .background(
-                                    selected ? state.accentSwiftColor : Color.secondary.opacity(0.12),
-                                    in: Capsule()
-                                )
-                                .foregroundStyle(selected ? .white : .primary)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+                    PlatformSourceSegmented(
+                        options: sourceFilterOptions,
+                        selection: Binding(
+                            get: { sourceFilter.rawValue },
+                            set: { sourceFilter = SourceFilterOption(rawValue: $0) ?? .all }
+                        ),
+                        size: .sm,
+                        branded: true
+                    )
                 }
             }
 
-            GlassSettingsGroup(title: "收藏曲目") {
+            GlassSection("收藏曲目", showsDivider: false) {
                 if state.favorites.isEmpty {
                     GlassLoadable(
                         state: GlassLoadableState<[Track]>.empty,
@@ -318,7 +298,6 @@ struct PlaylistsView: View {
             EditPlaylistSheet(playlist: pl)
                 .environment(state)
                 .tint(state.accentSwiftColor)
-                .accentColor(state.accentSwiftColor)
         }
     }
 
@@ -478,21 +457,11 @@ struct PlaylistsView: View {
 
                     Spacer(minLength: 8)
 
-                    HStack(spacing: 4) {
-                        TextField("筛选歌单内歌曲…", text: $trackFilter)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 165)
-                        if !trackFilter.isEmpty {
-                            Button {
-                                trackFilter = ""
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.borderless)
-                            .help("清除筛选")
-                        }
-                    }
+                    GlassSearchField(
+                        text: $trackFilter,
+                        placeholder: "筛选歌单内歌曲…",
+                        width: 175
+                    )
                 }
             }
             .padding(.horizontal, 24)
@@ -632,6 +601,7 @@ struct PlaylistsView: View {
 }
 
 private struct PlaylistSidebarCard: View {
+    @Environment(\.glassTheme) private var theme
     let playlist: UserPlaylist
     let isSelected: Bool
     let accentColor: Color
@@ -640,40 +610,38 @@ private struct PlaylistSidebarCard: View {
 
     var body: some View {
         Button(action: onSelect) {
-            HStack(spacing: 10) {
-                CoverArtView(url: playlist.effectiveCoverUrl, size: 38, cornerRadius: 7)
+            HStack(spacing: GlassSpacing.s5) {
+                CoverArtView(url: playlist.effectiveCoverUrl, size: 38, cornerRadius: theme.radii.xs)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 4) {
+                VStack(alignment: .leading, spacing: GlassSpacing.s1) {
+                    HStack(spacing: GlassSpacing.s2) {
                         Text(playlist.name)
-                            .font(.body.weight(isSelected ? .semibold : .medium))
-                            .foregroundStyle(isSelected ? accentColor : .primary)
+                            .font(GlassTypography.body.weight(isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? accentColor : theme.colors.textPrimary)
                             .lineLimit(1)
                         if playlist.pinned {
-                            Image(systemName: "pin.fill")
-                                .font(.caption2)
-                                .foregroundStyle(accentColor)
+                            GlassIcon(GlassGeneratedTokens.IconKey.pin, size: 11, color: accentColor)
                         }
                     }
                     Text("\(playlist.tracks.count) 首")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(GlassTypography.caption)
+                        .foregroundStyle(theme.colors.textSecondary)
                 }
 
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.horizontal, GlassSpacing.s4)
+            .padding(.vertical, GlassSpacing.s3)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: theme.radii.xs, style: .continuous)
                     .fill(
                         isSelected
-                            ? accentColor.opacity(0.16)
-                            : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
+                            ? theme.colors.accentSoft
+                            : (isHovered ? theme.colors.surfaceHover : Color.clear)
                     )
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: theme.radii.xs, style: .continuous)
                     .stroke(isSelected ? accentColor.opacity(0.35) : Color.clear, lineWidth: 1)
             )
             .contentShape(Rectangle())
@@ -760,9 +728,9 @@ struct EditPlaylistSheet: View {
                                 Button {
                                     coverUrl = url
                                 } label: {
-                                    CoverArtView(url: url, size: 46, cornerRadius: 7)
+                                    CoverArtView(url: url, size: 46, cornerRadius: GlassGeneratedTokens.Radii.xs)
                                         .overlay(
-                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            RoundedRectangle(cornerRadius: GlassGeneratedTokens.Radii.xs, style: .continuous)
                                                 .stroke(
                                                     isCurrent ? state.accentSwiftColor : Color.clear,
                                                     lineWidth: 2
@@ -842,12 +810,14 @@ struct StatsAndHistoryView: View {
 
                 Spacer(minLength: 12)
 
-                Picker("", selection: $tab) {
-                    Text("播放排行").tag(0)
-                    Text("最近播放").tag(1)
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 210)
+                GlassSegmented(
+                    options: [
+                        GlassSegmentedOption(id: 0, label: "播放排行"),
+                        GlassSegmentedOption(id: 1, label: "最近播放"),
+                    ],
+                    selection: $tab,
+                    size: .md
+                )
 
                 if tab == 0 {
                     Button("清空排行", role: .destructive) {
@@ -981,12 +951,14 @@ struct LocalAndDownloadsView: View {
 
                     Spacer(minLength: 12)
 
-                    Picker("", selection: $tab) {
-                        Text("本地音乐 (\(state.localTracks.count))").tag(0)
-                        Text("已下载 (\(state.downloads.count))").tag(1)
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 240)
+                    GlassSegmented(
+                        options: [
+                            GlassSegmentedOption(id: 0, label: "本地音乐 (\(state.localTracks.count))"),
+                            GlassSegmentedOption(id: 1, label: "已下载 (\(state.downloads.count))"),
+                        ],
+                        selection: $tab,
+                        size: .md
+                    )
                 }
 
                 HStack(spacing: 8) {
@@ -1226,42 +1198,27 @@ private struct DownloadRecordRow: View {
 
             CoverArtView(url: record.track.coverUrl, size: 40, cornerRadius: 6)
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: GlassSpacing.s1) {
+                HStack(spacing: GlassSpacing.s3) {
                     Text(record.track.name)
-                        .font(.body.weight(isCurrent ? .semibold : .regular))
+                        .font(GlassTypography.body.weight(isCurrent ? .semibold : .regular))
                         .foregroundStyle(isCurrent ? accentColor : .primary)
                         .lineLimit(1)
-                    Text(AriaFormatting.sourceLabel(record.track.source))
-                        .font(.caption2)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
-                        .foregroundStyle(.secondary)
+                    PlatformSourceBadge(source: record.track.source, branded: true)
                     if !fileExists {
-                        Text("文件缺失")
-                            .font(.caption2)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.orange.opacity(0.16), in: RoundedRectangle(cornerRadius: 4))
-                            .foregroundStyle(.orange)
+                        GlassBadge("文件缺失", variant: .warning)
                     }
                 }
                 Text(record.track.album.isEmpty ? record.track.artist : "\(record.track.artist) · \(record.track.album)")
-                    .font(.caption)
+                    .font(GlassTypography.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: GlassSpacing.s4)
 
-            HStack(spacing: 8) {
-                Text(record.quality.uppercased())
-                    .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
-                    .foregroundStyle(accentColor)
+            HStack(spacing: GlassSpacing.s4) {
+                GlassBadge(record.quality.uppercased(), variant: .default)
 
                 Text(AriaFormatting.formatBytes(record.sizeBytes))
                     .font(.caption.monospacedDigit())
@@ -1393,13 +1350,16 @@ struct FallbackPickerSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: GlassSpacing.s2) {
                 Text("跨源换源匹配")
                     .font(.title3.bold())
-                Text("原曲：\(track.name) - \(track.artist) [\(AriaFormatting.sourceLabel(track.source))]")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                HStack(spacing: GlassSpacing.s2) {
+                    Text("原曲：\(track.name) - \(track.artist)")
+                        .font(GlassTypography.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    PlatformSourceBadge(source: track.source, branded: true)
+                }
             }
 
             HStack(spacing: 8) {
@@ -1433,16 +1393,11 @@ struct FallbackPickerSheet: View {
                         CoverArtView(url: cand.coverUrl, size: 38, cornerRadius: 6)
 
                         VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
+                            HStack(spacing: GlassSpacing.s3) {
                                 Text(cand.name)
-                                    .font(.body.weight(.medium))
+                                    .font(GlassTypography.body.weight(.medium))
                                     .lineLimit(1)
-                                Text(AriaFormatting.sourceLabel(cand.source))
-                                    .font(.caption2)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
-                                    .foregroundStyle(.secondary)
+                                PlatformSourceBadge(source: cand.source, branded: true)
                             }
                             HStack(spacing: 6) {
                                 Text(cand.album.isEmpty ? cand.artist : "\(cand.artist) · \(cand.album)")
@@ -1571,17 +1526,12 @@ private struct QueueItemRow: View {
             CoverArtView(url: track.coverUrl, size: 34, cornerRadius: 5)
 
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
+                HStack(spacing: GlassSpacing.s2) {
                     Text(track.name)
-                        .font(.callout.weight(isActive ? .semibold : .regular))
+                        .font(GlassTypography.callout.weight(isActive ? .semibold : .regular))
                         .foregroundStyle(isActive ? accentColor : .primary)
                         .lineLimit(1)
-                    Text(AriaFormatting.sourceLabel(track.source))
-                        .font(.caption2)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 3))
-                        .foregroundStyle(.secondary)
+                    PlatformSourceBadge(source: track.source, branded: true)
                 }
                 Text(track.artist)
                     .font(.caption)

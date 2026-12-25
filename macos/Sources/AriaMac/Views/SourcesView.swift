@@ -16,8 +16,17 @@ struct SourcesView: View {
         ) {
             GlassSettingsGroup(title: "导入自定义音源 (.js)") {
                 HStack(spacing: GlassSpacing.s3) {
-                    TextField("输入 .js 音源链接…", text: $urlInput)
-                        .textFieldStyle(.roundedBorder)
+                    GlassTextField(
+                        text: $urlInput,
+                        placeholder: "输入 .js 音源链接…",
+                        icon: GlassGeneratedTokens.IconKey.globe,
+                        onSubmit: {
+                            let url = urlInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !url.isEmpty, !state.isImportingLxSource else { return }
+                            state.importLxFromUrl(url)
+                            urlInput = ""
+                        }
+                    )
                     Button {
                         let url = urlInput.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !url.isEmpty else { return }
@@ -25,9 +34,8 @@ struct SourcesView: View {
                         urlInput = ""
                     } label: {
                         if state.isImportingLxSource {
-                            HStack(spacing: 6) {
-                                ProgressView()
-                                    .controlSize(.small)
+                            HStack(spacing: GlassSpacing.s3) {
+                                GlassSpinner(size: 13)
                                 Text("导入中…")
                             }
                         } else {
@@ -44,24 +52,12 @@ struct SourcesView: View {
                         .glassButtonStyle()
                 }
 
-                ZStack(alignment: .topLeading) {
-                    TextEditor(text: $scriptText)
-                        .font(.system(.caption, design: .monospaced))
-                        .scrollContentBackground(.hidden)
-                        .padding(GlassSpacing.s2)
-
-                    if scriptText.isEmpty {
-                        Text("在此粘贴 LX Music v2 自定义音源脚本 (.js)…")
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(theme.colors.textTertiary)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 10)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .frame(height: 120)
-                .background(theme.colors.surfaceControl, in: RoundedRectangle(cornerRadius: theme.radii.xs, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: theme.radii.xs, style: .continuous).stroke(theme.colors.lineSoft, lineWidth: GlassMetrics.hairline))
+                GlassTextArea(
+                    text: $scriptText,
+                    placeholder: "在此粘贴 LX Music v2 自定义音源脚本 (.js)…",
+                    minHeight: 120
+                )
+                .font(GlassTypography.mono)
 
                 HStack {
                     Text("通过 URL、本地文件或脚本内容导入")
@@ -90,15 +86,17 @@ struct SourcesView: View {
                 }
 
                 if state.lxSources.isEmpty {
-                    Text("暂未导入自定义音源")
-                        .foregroundStyle(theme.colors.textSecondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    GlassEmptyState(
+                        icon: GlassGeneratedTokens.IconKey.puzzle,
+                        title: "暂未导入自定义音源",
+                        description: "可通过上方 URL、本地 .js 文件或粘贴脚本文本导入"
+                    )
                 } else {
-                    VStack(spacing: GlassSpacing.s3) {
+                    VStack(spacing: GlassSpacing.s4) {
                         ForEach(Array(state.lxSources.enumerated()), id: \.element.id) { index, src in
                             sourceRow(src, index: index)
                             if index < state.lxSources.count - 1 {
-                                Divider()
+                                GlassDivider()
                             }
                         }
                     }
@@ -115,45 +113,54 @@ struct SourcesView: View {
         let homepageUrl = validHttpUrl(src.homepage)
         let hasRemoteOrigin = validHttpUrl(src.originUrl) != nil
 
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 12) {
-                Toggle("", isOn: Binding(
+        return VStack(alignment: .leading, spacing: GlassSpacing.s5) {
+            HStack(alignment: .top, spacing: GlassSpacing.s6) {
+                GlassToggleSwitch(isOn: Binding(
                     get: { active },
                     set: { _ in state.toggleLxSource(src.id) }
                 ))
-                .labelsHidden()
                 .padding(.top, 2)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: GlassSpacing.s2) {
+                    HStack(spacing: GlassSpacing.s3) {
                         Text(src.name)
-                            .font(.headline)
+                            .font(GlassTypography.subheadline.weight(.semibold))
+                            .foregroundStyle(theme.colors.textPrimary)
 
                         Text("v\(src.version)")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .font(GlassTypography.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(theme.colors.textSecondary)
 
                         if isPrimary {
-                            badge("主音源", foreground: state.accentSwiftColor, background: state.accentSwiftColor.opacity(0.16))
+                            GlassBadge("主音源", variant: .accent)
                         }
 
                         statusBadge(active: active, initRes: initRes)
                     }
 
-                    HStack(spacing: 10) {
+                    if let initRes, active, initRes.ok, !initRes.platforms.isEmpty {
+                        HStack(spacing: GlassSpacing.s2) {
+                            ForEach(initRes.platforms, id: \.self) { platform in
+                                PlatformSourceBadge(source: platform, branded: true)
+                            }
+                        }
+                    }
+
+                    HStack(spacing: GlassSpacing.s5) {
                         if !src.author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             Text("作者：\(src.author)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(GlassTypography.caption)
+                                .foregroundStyle(theme.colors.textSecondary)
                         }
                         if let homepageUrl {
                             Link("主页", destination: homepageUrl)
-                                .font(.caption)
+                                .font(GlassTypography.caption)
                         }
                         if let origin = src.originUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !origin.isEmpty {
                             Text(origin)
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
+                                .font(GlassTypography.caption)
+                                .foregroundStyle(theme.colors.textTertiary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
@@ -161,16 +168,16 @@ struct SourcesView: View {
 
                     if !src.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Text(src.description)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(GlassTypography.caption)
+                            .foregroundStyle(theme.colors.textSecondary)
                             .lineLimit(2)
                     }
                 }
 
-                Spacer(minLength: 8)
+                Spacer(minLength: GlassSpacing.s4)
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: GlassSpacing.s4) {
                 Button("上移") {
                     var ids = state.lxSources.map(\.id)
                     ids.swapAt(index, index - 1)
@@ -197,9 +204,8 @@ struct SourcesView: View {
                     state.testLxSource(src.id)
                 } label: {
                     if state.probingSourceId == src.id {
-                        HStack(spacing: 5) {
-                            ProgressView()
-                                .controlSize(.small)
+                        HStack(spacing: GlassSpacing.s2) {
+                            GlassSpinner(size: 12)
                             Text("测试中")
                         }
                     } else {
@@ -224,36 +230,23 @@ struct SourcesView: View {
                 .glassButtonStyle()
             }
             .controlSize(.small)
-            .padding(.leading, 30)
+            .padding(.leading, 44)
         }
     }
 
     @ViewBuilder
     private func statusBadge(active: Bool, initRes: LxInitResult?) -> some View {
         if !active {
-            badge("已停用", foreground: .secondary, background: Color.secondary.opacity(0.14))
+            GlassBadge("已停用", variant: .default)
         } else if let initRes {
             if initRes.ok {
-                let platformText = initRes.platforms.isEmpty
-                    ? "通用"
-                    : initRes.platforms.map { AriaFormatting.sourceLabel($0) }.joined(separator: "·")
-                badge("已就绪 · \(platformText)", foreground: .green, background: Color.green.opacity(0.15))
+                GlassBadge("已就绪", variant: .success)
             } else {
-                badge(initRes.error ?? "未就绪", foreground: .orange, background: Color.orange.opacity(0.15))
+                GlassBadge(initRes.error ?? "未就绪", variant: .warning)
             }
         } else {
-            badge("待加载", foreground: .secondary, background: Color.secondary.opacity(0.14))
+            GlassBadge("待加载", variant: .default)
         }
-    }
-
-    private func badge(_ text: String, foreground: Color, background: Color) -> some View {
-        Text(text)
-            .font(.caption2.weight(.medium))
-            .foregroundStyle(foreground)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(background, in: Capsule())
-            .lineLimit(1)
     }
 
     private func validHttpUrl(_ raw: String?) -> URL? {

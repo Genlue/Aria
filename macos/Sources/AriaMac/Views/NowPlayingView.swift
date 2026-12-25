@@ -1,3 +1,4 @@
+import GlassDesign
 import SwiftUI
 
 private struct BgEffectOption: Identifiable {
@@ -145,7 +146,6 @@ struct NowPlayingView: View {
                     .popover(isPresented: $showLyricPopover, arrowEdge: .bottom) {
                         lyricStylePopover
                             .tint(state.accentSwiftColor)
-                            .accentColor(state.accentSwiftColor)
                     }
                 }
 
@@ -163,7 +163,6 @@ struct NowPlayingView: View {
                 .popover(isPresented: $showBgPopover, arrowEdge: .bottom) {
                     bgEffectPopover
                         .tint(state.accentSwiftColor)
-                        .accentColor(state.accentSwiftColor)
                 }
 
                 Button {
@@ -191,7 +190,6 @@ struct NowPlayingView: View {
                     EqPopoverView()
                         .environment(state)
                         .tint(state.accentSwiftColor)
-                        .accentColor(state.accentSwiftColor)
                 }
 
                 Button {
@@ -208,7 +206,6 @@ struct NowPlayingView: View {
                 .popover(isPresented: $showVolumePopover, arrowEdge: .bottom) {
                     volumePopover
                         .tint(state.accentSwiftColor)
-                        .accentColor(state.accentSwiftColor)
                 }
 
                 Button {
@@ -226,7 +223,6 @@ struct NowPlayingView: View {
                     QueuePopoverView()
                         .environment(state)
                         .tint(state.accentSwiftColor)
-                        .accentColor(state.accentSwiftColor)
                 }
             }
         }
@@ -325,25 +321,23 @@ struct NowPlayingView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
 
-                if state.currentTrack != nil,
-                   (state.activeSourceLabel != nil || state.activeQualityLabel != nil) {
-                    HStack(spacing: 6) {
-                        if let src = state.activeSourceLabel {
-                            Text(src)
-                                .font(.caption2.weight(.medium))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(state.accentSwiftColor.opacity(0.26), in: Capsule())
-                        }
+                if let track = state.currentTrack {
+                    HStack(spacing: GlassSpacing.s3) {
+                        PlatformSourceBadge(
+                            source: track.source,
+                            branded: false,
+                            highlighted: true,
+                            onDark: true
+                        )
                         if let q = state.activeQualityLabel {
                             Text(q)
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 7)
+                                .font(GlassTypography.caption.weight(.semibold))
+                                .padding(.horizontal, GlassSpacing.s3)
                                 .padding(.vertical, 2)
-                                .background(.white.opacity(0.14), in: Capsule())
+                                .background(.white.opacity(0.14), in: Capsule(style: .circular))
                         }
                     }
-                    .padding(.top, 2)
+                    .padding(.top, GlassSpacing.s1)
                 }
             }
 
@@ -386,84 +380,105 @@ struct NowPlayingView: View {
             }
             .frame(maxWidth: 360)
 
-            // Playback Controls Row (symmetric outer slots keep transport strictly centered with artwork/slider)
+            // Playback Controls Row (strictly circular 1:1 controls, centered with artwork/slider)
             HStack(spacing: 0) {
                 HStack(spacing: 0) {
                     Button { state.cyclePlayMode() } label: {
                         Image(systemName: state.playMode.systemImage)
                             .font(.title3)
                             .foregroundStyle(.secondary)
+                            .frame(width: 36, height: 36)
+                            .contentShape(Circle())
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
                     .help(state.playMode.label)
                     Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity)
 
-                HStack(spacing: 24) {
+                HStack(spacing: GlassSpacing.s8) {
                     Button { state.playPrev() } label: {
-                        Image(systemName: "backward.fill")
-                            .font(.title)
+                        GlassIcon(GlassGeneratedTokens.MediaIconKey.skipBack, size: 22, color: .white)
+                            .frame(width: 40, height: 40)
+                            .contentShape(Circle())
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
                     .help("上一首 (Cmd+←)")
 
                     Button { state.togglePlay() } label: {
-                        Group {
+                        ZStack {
+                            Circle()
+                                .fill(Color.white.opacity(0.96))
                             if state.isLoadingStream {
                                 ProgressView()
                                     .controlSize(.regular)
+                                    .tint(.black)
                             } else {
-                                Image(systemName: state.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                                    .font(.system(size: 56))
+                                GlassIcon(
+                                    state.isPlaying
+                                        ? GlassGeneratedTokens.IconKey.pause
+                                        : GlassGeneratedTokens.IconKey.play,
+                                    size: 24,
+                                    color: .black
+                                )
                             }
                         }
-                        .frame(width: 60, height: 60)
+                        .frame(width: 58, height: 58)
+                        .contentShape(Circle())
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
                     .help("播放 / 暂停 (Space)")
 
                     Button { state.playNext() } label: {
-                        Image(systemName: "forward.fill")
-                            .font(.title)
+                        GlassIcon(GlassGeneratedTokens.MediaIconKey.skipForward, size: 22, color: .white)
+                            .frame(width: 40, height: 40)
+                            .contentShape(Circle())
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
                     .help("下一首 (Cmd+→)")
                 }
 
-                HStack(spacing: 14) {
+                HStack(spacing: GlassSpacing.s4) {
                     Spacer(minLength: 0)
                     if let track = state.currentTrack {
                         Button { state.toggleFavorite(track) } label: {
-                            Image(systemName: state.isFavorite(track) ? "heart.fill" : "heart")
-                                .font(.title3)
-                                .foregroundStyle(state.isFavorite(track) ? .pink : .secondary)
+                            GlassIcon(
+                                state.isFavorite(track)
+                                    ? GlassGeneratedTokens.MediaIconKey.heartFilled
+                                    : GlassGeneratedTokens.IconKey.heart,
+                                size: 18,
+                                color: state.isFavorite(track) ? .pink : .white.opacity(0.75)
+                            )
+                            .frame(width: 34, height: 34)
+                            .contentShape(Circle())
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.plain)
                         .help(state.isFavorite(track) ? "取消喜欢" : "添加到我喜欢")
 
                         Button { state.playlistPickerTrack = track } label: {
-                            Image(systemName: "plus.circle")
-                                .font(.title3)
-                                .foregroundStyle(.secondary)
+                            GlassIcon(
+                                GlassGeneratedTokens.IconKey.plusCircle,
+                                size: 18,
+                                color: .white.opacity(0.75)
+                            )
+                            .frame(width: 34, height: 34)
+                            .contentShape(Circle())
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.plain)
                         .help("添加到歌单")
                     } else {
-                        Image(systemName: "heart")
-                            .font(.title3)
-                            .foregroundStyle(.tertiary)
-                        Image(systemName: "plus.circle")
-                            .font(.title3)
-                            .foregroundStyle(.tertiary)
+                        GlassIcon(GlassGeneratedTokens.IconKey.heart, size: 18, color: .white.opacity(0.32))
+                            .frame(width: 34, height: 34)
+                        GlassIcon(GlassGeneratedTokens.IconKey.plusCircle, size: 18, color: .white.opacity(0.32))
+                            .frame(width: 34, height: 34)
                     }
                 }
                 .frame(maxWidth: .infinity)
             }
             .frame(maxWidth: 360)
 
-            // Soft Ambient Audio Spectrum Bar
-            if showSpectrum {
+            // Soft Ambient Audio Spectrum Bar (hidden when paused/idle)
+            if showSpectrum && state.isPlaying {
                 AmbientSpectrumBar(isPlaying: state.isPlaying, accentColor: state.accentSwiftColor)
                     .frame(maxWidth: 300, maxHeight: 22)
                     .padding(.top, 2)
@@ -655,13 +670,13 @@ struct NowPlayingView: View {
                         )
                         .shadow(color: .black.opacity(0.55), radius: 24, y: 12)
 
-                    CoverArtView(url: state.currentTrack?.coverUrl, size: 192, cornerRadius: 96)
+                    CoverArtView(url: state.currentTrack?.coverUrl, size: 192, isCircular: true)
                 }
                 .rotationEffect(.degrees(angle))
             }
         } else {
-            CoverArtView(url: state.currentTrack?.coverUrl, size: 296, cornerRadius: 20)
-                .shadow(color: .black.opacity(0.45), radius: 28, y: 14)
+            CoverArtView(url: state.currentTrack?.coverUrl, size: 296, cornerRadius: GlassGeneratedTokens.Radii.lg)
+                .shadow(color: .black.opacity(0.42), radius: 26, y: 12)
         }
     }
 
@@ -904,18 +919,19 @@ struct NowPlayingView: View {
 
             HStack {
                 Text("对齐方式")
-                    .font(.subheadline)
+                    .font(GlassTypography.subheadline)
                 Spacer()
-                Picker("", selection: Binding(
-                    get: { state.settings.lyricAlign == "center" ? "center" : "left" },
-                    set: { var s = state.settings; s.lyricAlign = $0; state.saveSettings(s) }
-                )) {
-                    Text("左对齐").tag("left")
-                    Text("居中").tag("center")
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 112)
+                GlassSegmented(
+                    options: [
+                        GlassSegmentedOption(id: "left", label: "左对齐"),
+                        GlassSegmentedOption(id: "center", label: "居中"),
+                    ],
+                    selection: Binding(
+                        get: { state.settings.lyricAlign == "center" ? "center" : "left" },
+                        set: { var s = state.settings; s.lyricAlign = $0; state.saveSettings(s) }
+                    ),
+                    size: .sm
+                )
             }
 
             Toggle("显示双语翻译", isOn: Binding(
@@ -973,14 +989,14 @@ struct NowPlayingView: View {
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 7)
+                        .padding(.horizontal, GlassSpacing.s5)
+                        .padding(.vertical, GlassSpacing.s4)
                         .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: GlassGeneratedTokens.Radii.xs, style: .continuous)
                                 .fill(isSelected ? state.accentSwiftColor.opacity(0.18) : Color.primary.opacity(0.06))
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: GlassGeneratedTokens.Radii.xs, style: .continuous)
                                 .strokeBorder(isSelected ? state.accentSwiftColor.opacity(0.55) : Color.primary.opacity(0.08), lineWidth: 1)
                         )
                     }
@@ -1026,18 +1042,27 @@ struct NowPlayingView: View {
                 .buttonStyle(.borderless)
                 .font(.caption)
             }
-            HStack(spacing: 8) {
-                Image(systemName: state.isMuted || state.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                    .foregroundStyle(.secondary)
-                Slider(
+            HStack(spacing: GlassSpacing.s4) {
+                GlassIcon(
+                    state.isMuted || state.volume == 0
+                        ? GlassGeneratedTokens.IconKey.volumeX
+                        : GlassGeneratedTokens.IconKey.volume2,
+                    size: 14,
+                    color: .secondary
+                )
+                GlassSlider(
                     value: Binding(
                         get: { state.isMuted ? 0 : state.volume },
                         set: { state.setVolume($0) }
                     ),
-                    in: 0...1
+                    min: 0,
+                    max: 1,
+                    step: 0.02,
+                    label: "音量"
                 )
                 Text("\(Int((state.isMuted ? 0 : state.volume) * 100))%")
-                    .font(.caption.monospacedDigit())
+                    .font(GlassTypography.caption)
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .frame(width: 36, alignment: .trailing)
             }

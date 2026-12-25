@@ -85,53 +85,38 @@ import com.aria.music.ui.components.MiniPlayerBar
 import com.aria.music.ui.components.PlaylistPickerSheet
 import com.aria.music.ui.components.QueueSheet
 import com.aria.music.ui.components.TrackSourceSheet
-import com.aria.music.ui.liquidglass.BottomBarSquircleShape
-import com.aria.music.ui.liquidglass.LiquidGlassAmbientBackground
-import com.aria.music.ui.liquidglass.LiquidGlassBottomTabs
-import com.aria.music.ui.liquidglass.LiquidTabItem
+import com.aria.music.ui.components.AriaGlassTopBar
+import com.aria.music.ui.components.PlatformBadge
 import com.aria.music.ui.liquidglass.LocalLiquidBackdrop
 import com.aria.music.ui.liquidglass.LocalLiquidContentPadding
-import com.aria.music.ui.liquidglass.layerBackdropSource
-import com.aria.music.ui.liquidglass.liquidGlass
-import com.aria.music.ui.liquidglass.rememberLayerBackdrop
+import com.aria.music.ui.theme.AriaGlassPreferences
+import com.aria.music.ui.theme.AriaTheme
+import com.aria.music.ui.theme.LocalAriaDarkTheme
+import com.aria.music.ui.theme.LocalAriaGlassPreferences
 import com.glassdesign.components.DockItem
 import com.glassdesign.components.DockOrientation
-import com.glassdesign.components.GlassDivider
 import com.glassdesign.components.GlassFrameworkApp
-import com.glassdesign.components.GlassNavColumn
 import com.glassdesign.components.GlassNavDock
-import com.glassdesign.components.GlassNavItem
-import com.glassdesign.components.GlassNavSection
 import com.glassdesign.components.GlassTabBar
 import com.glassdesign.components.GlassTabBarItem
 import com.glassdesign.glass.LocalCrystalBackdrop
-import com.glassdesign.theme.GlassEffectsTier
+import com.glassdesign.glass.SurfaceKind
+import com.glassdesign.glass.crystalBackdropSource
+import com.glassdesign.glass.glassCapsuleShape
+import com.glassdesign.glass.glassSurface
+import com.glassdesign.glass.rememberCrystalLayerBackdrop
 import com.glassdesign.theme.GlassLocale
 import com.glassdesign.theme.GlassTheme
 import com.glassdesign.theme.LocalGlassBackdrop
-import com.glassdesign.theme.ResolvedGlassTier
+import com.glassdesign.theme.LocalGlassOpticsRegistry
 import com.glassdesign.theme.ThemeMode
 import com.glassdesign.tokens.GlassGeneratedTokens
 import com.aria.music.ui.theme.resolveAccentHex
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop as rememberStageBackdrop
 import com.aria.music.ui.screens.DiscoverScreen
 import com.aria.music.ui.screens.LibraryScreen
 import com.aria.music.ui.screens.NowPlayingScreen
 import com.aria.music.ui.screens.SearchScreen
 import com.aria.music.ui.screens.SettingsScreen
-import com.aria.music.ui.theme.AriaGlassPreferences
-import com.aria.music.ui.theme.AriaTheme
-import com.aria.music.ui.theme.LocalAriaDarkTheme
-import com.aria.music.ui.theme.LocalAriaGlassPreferences
-import com.glassdesign.theme.LocalGlassOpticsRegistry
-
-private val LIQUID_TABS = listOf(
-    LiquidTabItem("discover", "发现", Icons.Rounded.Explore),
-    LiquidTabItem("search", "搜索", Icons.Rounded.Search),
-    LiquidTabItem("library", "音乐库", Icons.Rounded.LibraryMusic),
-    LiquidTabItem("settings", "设置", Icons.Rounded.Settings)
-)
 
 class MainActivity : ComponentActivity() {
     private val permissionLauncher = registerForActivityResult(
@@ -157,8 +142,8 @@ class MainActivity : ComponentActivity() {
             BackHandler(enabled = state.nowPlayingExpanded) {
                 vm.setNowPlayingExpanded(false)
             }
-            BackHandler(enabled = !state.nowPlayingExpanded && state.activeTab == MainTab.LIBRARY && state.openedUserPlaylistId != null) {
-                vm.openUserPlaylist(null)
+            BackHandler(enabled = !state.nowPlayingExpanded && state.canGoBack) {
+                vm.goBack()
             }
 
             AriaTheme(
@@ -175,7 +160,7 @@ class MainActivity : ComponentActivity() {
                     controller.isAppearanceLightNavigationBars = !isDark && !nowPlayingOpen
                 }
 
-                val rootBackdrop = rememberLayerBackdrop()
+                val rootBackdrop = rememberCrystalLayerBackdrop()
                 val density = LocalDensity.current
                 val screenWidth = LocalConfiguration.current.screenWidthDp
                 val wideScreen = screenWidth >= 600
@@ -264,7 +249,7 @@ class MainActivity : ComponentActivity() {
                     effectsTier = glassPrefs.effectsTier,
                     locale = GlassLocale.ZhCn,
                     showAmbientOrbs = false,
-                    bottomMinimizationEnabled = true,
+                    bottomMinimizationEnabled = !state.showSourcesScreen && state.openedPlaylist == null && state.openedUserPlaylistId == null,
                     tabletRail = if (wideScreen) {
                         {
                             GlassNavDock(
@@ -273,7 +258,6 @@ class MainActivity : ComponentActivity() {
                                 onSelect = { selectedId ->
                                     val idx = dockItems.indexOfFirst { it.id == selectedId }
                                     if (idx >= 0) {
-                                        if (MainTab.entries[idx] == MainTab.LIBRARY) vm.openUserPlaylist(null)
                                         vm.selectTab(MainTab.entries[idx])
                                     }
                                 },
@@ -297,7 +281,6 @@ class MainActivity : ComponentActivity() {
                                 onSelect = { selectedId ->
                                     val idx = tabBarItems.indexOfFirst { it.id == selectedId }
                                     if (idx >= 0) {
-                                        if (MainTab.entries[idx] == MainTab.LIBRARY) vm.openUserPlaylist(null)
                                         vm.selectTab(MainTab.entries[idx])
                                     }
                                 },
@@ -346,22 +329,21 @@ class MainActivity : ComponentActivity() {
                                 .padding(horizontal = 24.dp)
                                 .padding(bottom = navBarBottom + if (state.currentTrack != null) 182.dp else 106.dp)
                         ) { data ->
-                            val snackbarShape = remember { BottomBarSquircleShape(CornerSize(24.dp), smoothing = 0.6f) }
+                            val snackbarShape = glassCapsuleShape()
                             Box(
                                 modifier = Modifier
-                                    .liquidGlass(
-                                        backdrop = rootBackdrop,
+                                    .glassSurface(
+                                        surface = SurfaceKind.Toast,
                                         shape = snackbarShape,
-                                        blurRadius = 10.dp,
-                                        chromaticAberration = 0f
+                                        elevationShadow = true,
                                     )
                                     .padding(horizontal = 18.dp, vertical = 10.dp)
                             ) {
                                 Text(
                                     text = data.visuals.message,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    fontSize = GlassGeneratedTokens.Typography.fs13,
                                     fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = GlassTheme.colors.textGlass1
                                 )
                             }
                         }
@@ -527,11 +509,12 @@ class MainActivity : ComponentActivity() {
                                         shape = RoundedCornerShape((24f * pClamp).dp)
                                     }
                                 }
-                                .layerBackdropSource(rootBackdrop)
+                                .crystalBackdropSource(rootBackdrop)
                         ) {
-                            LiquidGlassAmbientBackground(
-                                accentColor = MaterialTheme.colorScheme.primary,
-                                isPlaying = state.isPlaying
+                            com.glassdesign.glass.GlassWallpaperBackground(
+                                colors = GlassTheme.colors,
+                                showAmbientOrbs = true,
+                                modifier = Modifier.fillMaxSize()
                             )
                             CompositionLocalProvider(
                                 LocalLiquidBackdrop provides null,

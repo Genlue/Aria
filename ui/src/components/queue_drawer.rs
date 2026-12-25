@@ -3,6 +3,7 @@ use leptos::prelude::*;
 
 use crate::components::context_menu::ContextMenuController;
 use crate::components::pagination_bar::{page_bounds, ListPaginationBar};
+use crate::components::platform_icon::PlatformIcon;
 use crate::state::PlayerState;
 use crate::types::{format_duration, source_label};
 
@@ -108,8 +109,10 @@ pub fn QueueDrawer() -> impl IntoView {
                                                 />
                                                 <div class="aria-queue-item__info">
                                                     <div class="aria-queue-item__name">{t.name.clone()}</div>
-                                                    <div class="aria-queue-item__artist">
-                                                        {format!("{} · {} · {}", t.artist, src, dur)}
+                                                    <div class="aria-queue-item__artist aria-platform-inline">
+                                                        <span>{format!("{} · ", t.artist)}</span>
+                                                        <PlatformIcon source=t.source.clone() size=12 branded=true />
+                                                        <span>{format!("{} · {}", src, dur)}</span>
                                                     </div>
                                                 </div>
                                                 <div on:click=move |ev| ev.stop_propagation()>

@@ -42,6 +42,33 @@ fn App() -> impl IntoView {
         state.page_search_query.set(String::new());
     });
 
+    // 切换深浅主题时同步清理 GlassDesign v1.0.0 镜片上可能残留的旧 data-gd-contrast 属性，
+    // 防止从深色切回浅色时顶栏胶囊仍保持白字低对比状态。
+    Effect::new(move |_| {
+        let mode = state.settings.get().theme_mode;
+        if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+            let target_contrast = if mode == "dark" {
+                Some("dark")
+            } else if mode == "light" {
+                Some("light")
+            } else {
+                doc.document_element()
+                    .and_then(|r| r.get_attribute("data-theme"))
+                    .as_deref()
+                    .map(|t| if t == "dark" { "dark" } else { "light" })
+            };
+            if let Some(c) = target_contrast {
+                if let Ok(nodes) = doc.query_selector_all(".aria-shell [data-gd-contrast]") {
+                    for i in 0..nodes.length() {
+                        if let Some(el) = nodes.get(i).and_then(|n| n.dyn_into::<web_sys::Element>().ok()) {
+                            let _ = el.set_attribute("data-gd-contrast", c);
+                        }
+                    }
+                }
+            }
+        }
+    });
+
     // Global keyboard shortcuts (Space, ArrowLeft/Right, Ctrl+ArrowLeft/Right, Alt+ArrowLeft/Right, ArrowUp/Down, M)
     let kb_listener = window_event_listener(leptos::ev::keydown, move |ev: web_sys::KeyboardEvent| {
         if ev.is_composing() || ev.meta_key() {

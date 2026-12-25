@@ -18,8 +18,8 @@
 }
 
 /* 上下无界：Columns 双栏页（设置/歌单）在 GlassFrameworkApp 滚动舞台内铺满视口 */
-.aria-shell .l-stage:has(> .l-columns) {
-  padding: 0 !important;
+.aria-shell .l-glass-app .l-main > .l-stage:has(> .l-columns) {
+  padding: 0;
   overflow: hidden;
 }
 
@@ -41,10 +41,6 @@
     left var(--nav-dur) var(--nav-ease),
     visibility 0s,
     background 260ms var(--ease-out);
-}
-
-.l-app > .c-dock {
-  z-index: 3;
 }
 
 /* Reserve space at the bottom of Columns scrollers for the floating player dock */
@@ -89,17 +85,62 @@
   padding-inline: var(--s-8);
 }
 
-/* Match stuck StickyBar pill veil concentration to the uniform upper top veil (.c-topveil) for clear legibility */
-:root:not([data-gd-effects="solid"]):not([data-gd-solid]) .aria-shell .c-sticky-bar[data-stuck="1"] .c-sticky-bar__pill {
-  --gd-c0: 0.72;
-  --gd-m1: 0;
-  --gd-dm: 0;
-  --gd-veil-a: var(--topveil-a, 0.72);
-  --gd-glass-tint: rgb(var(--topveil-rgb));
+/* Prevent stale dark-mode contrast tokens after dark->light switches in GlassDesign v1.0.0 */
+html[data-theme="light"] .aria-shell .c-topbar [data-gd-lens-mounted="true"].c-capsule,
+html[data-theme="light"] .aria-shell .aria-player-dock__glass[data-gd-lens-mounted="true"] {
+  --text-primary: rgb(20 20 22 / 0.92);
+  --text-secondary: rgb(20 20 22 / 0.70);
+  --text-tertiary: rgb(20 20 22 / 0.50);
+}
+
+/* Hide idle ghost dashed AudioSpectrum baseline when paused/silent */
+.aria-player-dock .c-spectrum:not([data-active="true"]),
+.aria-now-playing .aria-np-spectrum.c-spectrum:not([data-active="true"]) {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Clean pure-circle slider thumbs inside Dock matching Now Playing (removes stale 24×16 droplet clip-path,
+   SVG lens filter, and .c-slider__mask that caused the diagonal wedge on the volume slider). */
+:root .aria-shell .aria-player-dock__glass .c-slider .c-slider__thumb,
+:root:not([data-gd-effects="blur"], [data-gd-effects="solid"]):not([data-gd-solid]) .aria-shell .aria-player-dock__glass .c-slider .c-slider__thumb[data-gd-lens-mounted="true"] {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  corner-shape: round;
+  clip-path: none;
+  background: rgb(255 255 255 / 0.96);
   background-image: none;
-  background-color: rgb(var(--topveil-rgb) / var(--veil-tint, var(--topveil-a, 0.72)));
-  backdrop-filter: blur(var(--veil-blur, 8px)) saturate(150%);
-  -webkit-backdrop-filter: blur(var(--veil-blur, 8px)) saturate(150%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow:
+    0 1px 4px rgb(0 0 0 / 0.28),
+    0 0 0 0.5px rgb(0 0 0 / 0.14);
+}
+
+.aria-shell .aria-player-dock__glass .c-slider .c-slider__thumb::before,
+.aria-shell .aria-player-dock__glass .c-slider .c-slider__thumb::after,
+.aria-shell .aria-player-dock__glass .c-slider .c-slider__mask {
+  content: none;
+  display: none;
+}
+
+/* Restrained lossless/quality micro-badges matching NowPlaying's Lossless tag */
+.aria-shell .c-tracklist__badge.c-badge--accent {
+  background: var(--surface-well);
+  color: var(--text-secondary);
+  border: 0.5px solid var(--line);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+/* Keep top-right capsule actions spaced >= 4px per docs/09 */
+.aria-shell .aria-player-dock__glass > .c-playerbar::before,
+.aria-shell .aria-player-dock__glass > .c-playerbar::after {
+  content: none;
+  display: none;
 }
 
 /* Keep sidebar toggle capsule inset 16px from sidebar right edge when TrafficLights are hoisted out of .l-chrome */
@@ -146,19 +187,28 @@
   cursor: text;
 }
 
-/* 底部播放栏顶沿抽屉抓握条：轻点或上拉即可丝滑拉出沉浸播放器 */
+/* 底部播放栏顶沿抽屉抓握条：轻点或上拉即可丝滑拉出沉浸播放器（贴合 dock 顶沿内侧，不浮在正文上方） */
 .aria-dock-grabber {
+  position: relative;
+  z-index: 4;
   align-self: center;
   display: grid;
   place-items: center;
-  width: 120px;
-  height: 16px;
-  margin-bottom: 2px;
+  width: 96px;
+  height: 12px;
+  margin-bottom: -10px;
   padding: 0;
   border: 0;
   background: transparent;
   touch-action: none;
   cursor: default;
+  opacity: 0.42;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+
+.aria-player-dock:hover .aria-dock-grabber,
+.aria-dock-grabber:focus-visible {
+  opacity: 1;
 }
 
 .aria-dock-grabber span {
@@ -229,6 +279,7 @@
   letter-spacing: var(--tracking-section);
   color: var(--accent);
   text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .aria-hero__title {
@@ -250,11 +301,47 @@
   white-space: nowrap;
 }
 
-/* Playlist / Album responsive grid */
+/* Playlist / Album balanced responsive grid (3×2 for 6 curated playlists, no 5+1 orphan row) */
 .aria-media-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
-  gap: var(--s-6);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-5);
+}
+
+@media (max-width: 760px) {
+  .aria-media-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Borderless section wrapper to eliminate card-inside-card double borders on Discover */
+.aria-plain-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
+.aria-plain-section__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding-inline: 2px;
+}
+
+.aria-plain-section__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-15);
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: var(--tracking-title);
+}
+
+.aria-plain-section__desc {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--text-secondary);
 }
 
 .aria-playlist-card {
@@ -277,6 +364,31 @@
   transform: translateY(-2px);
   background: var(--surface-card-hover);
   box-shadow: var(--shadow-card-hover);
+}
+
+.aria-playlist-card--row {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--s-4);
+  padding: var(--s-3);
+}
+
+.aria-playlist-card__cover {
+  flex: none;
+}
+
+.aria-playlist-card__cover > .c-cover {
+  --cover-size: 68px;
+  --cover-r: var(--r-md);
+}
+
+.aria-playlist-card__body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--s-2);
 }
 
 .aria-playlist-card__name {
@@ -925,8 +1037,8 @@
 }
 
 .aria-now-playing .aria-np-pill.c-capsule {
-  padding: 0 4px;
-  gap: 2px;
+  padding: 0 5px;
+  gap: 5px;
 }
 
 /* Popover 触发器外层会包一层 <span>，统一胶囊内所有 .c-iconbtn（含 Popover 内的 Aa / 流光）的几何尺寸与高亮态 */
@@ -1263,12 +1375,6 @@
   flex-wrap: wrap;
 }
 
-.aria-np-badges .c-badge {
-  background: rgb(255 255 255 / 0.11);
-  color: rgb(255 255 255 / 0.80);
-  border: 0.5px solid rgb(255 255 255 / 0.14);
-}
-
 .aria-np-lossless {
   display: inline-flex;
   align-items: center;
@@ -1315,7 +1421,8 @@
   width: 34px;
   height: 34px;
   border: 0;
-  border-radius: var(--r-pill);
+  border-radius: 50%;
+  corner-shape: round;
   background: rgb(255 255 255 / 0.12);
   color: rgb(255 255 255 / 0.86);
   box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.14);
@@ -1438,7 +1545,8 @@
   display: inline-grid;
   place-items: center;
   border: 0;
-  border-radius: var(--r-pill);
+  border-radius: 50%;
+  corner-shape: round;
   background: transparent;
   color: rgb(255 255 255 / 0.88);
   cursor: pointer;
@@ -1485,7 +1593,8 @@
   width: 56px;
   height: 56px;
   border: 0;
-  border-radius: var(--r-pill);
+  border-radius: 50%;
+  corner-shape: round;
   background: rgb(255 255 255 / 0.20);
   color: #ffffff;
   backdrop-filter: blur(22px) saturate(1.6);
@@ -1545,7 +1654,8 @@
   width: 28px;
   height: 28px;
   border: 0;
-  border-radius: var(--r-pill);
+  border-radius: 50%;
+  corner-shape: round;
   background: transparent;
   color: rgb(255 255 255 / 0.56);
   cursor: pointer;
@@ -2056,18 +2166,71 @@
   text-align: center;
 }
 
-.aria-topbar-title {
-  font-family: var(--font-display);
-  font-size: var(--fs-15);
-  font-weight: 700;
-  color: var(--text-primary);
-  letter-spacing: var(--tracking-title);
+.aria-platform-icon {
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
 }
 
-.aria-source-badge {
+/* Theme-aware official brand tints (never muddy on dark glass) */
+.aria-platform-icon--wy { color: #E60026; }
+.aria-platform-icon--tx { color: #00C160; }
+.aria-platform-icon--kg { color: #0088FF; }
+.aria-platform-icon--kw { color: #F5A623; }
+
+html[data-theme="dark"] .aria-platform-icon--wy { color: #FF4D5E; }
+html[data-theme="dark"] .aria-platform-icon--tx { color: #31D67C; }
+html[data-theme="dark"] .aria-platform-icon--kg { color: #45A8FF; }
+html[data-theme="dark"] .aria-platform-icon--kw { color: #FFD24A; }
+
+.aria-platform-inline {
   display: inline-flex;
   align-items: center;
-  gap: var(--s-2);
+  gap: 4px;
+  vertical-align: middle;
+}
+
+.aria-platform-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 var(--s-3);
+  border-radius: var(--r-pill);
+  background: var(--surface-well);
+  border: 0.5px solid var(--line-soft);
+  color: var(--text-primary);
+  font-size: var(--fs-11);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.aria-platform-pill--dark {
+  background: rgb(255 255 255 / 0.11);
+  border-color: rgb(255 255 255 / 0.16);
+  color: rgb(255 255 255 / 0.88);
+  height: 20px;
+  padding: 0 7px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.aria-cursor-default {
+  cursor: default;
+}
+
+.aria-cursor-pointer {
+  cursor: pointer;
+}
+
+.aria-hidden-file-input {
+  display: none;
+}
+
+.aria-empty-note {
+  padding: var(--s-4) 0;
+  text-align: center;
 }
 
 /* Cache & storage overview in Settings */
@@ -2100,6 +2263,11 @@
 
 .aria-settings-actions > * {
   min-width: 0;
+}
+
+.aria-settings-actions .c-numberfield {
+  flex: none;
+  width: 88px;
 }
 
 /* Settings Columns detail header & Backup scope grid */
@@ -2275,7 +2443,7 @@
 }
 
 .aria-pl-nav-item[data-selected="1"] .aria-pl-nav-item__name {
-  color: var(--accent);
+  color: var(--text-primary);
 }
 
 .aria-pl-nav-item__pin {
@@ -2342,7 +2510,9 @@
 }
 
 .aria-pl-hero {
-  align-items: flex-start;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  row-gap: var(--s-4);
 }
 
 .aria-pl-hero__title-row {
@@ -2395,12 +2565,12 @@
 
 .aria-pl-hero__actions {
   position: relative;
+  grid-column: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: var(--s-3);
-  align-self: center;
 }
 
 /* Gallery Grid Card enhancements */
@@ -2435,7 +2605,8 @@
   place-items: center;
   width: 24px;
   height: 24px;
-  border-radius: var(--r-pill);
+  border-radius: 50%;
+  corner-shape: round;
   background: var(--accent);
   color: var(--text-on-accent);
   box-shadow: var(--shadow-card);
@@ -2704,26 +2875,7 @@
   margin-inline-start: var(--s-3);
 }
 
-/* ---- 玻璃效果档位与连续圆角双轨制（同步 GlassDesign v0.15.7） ---- */
-/* 库内组件（含 .l-nav、StickyBar、ExpandCard）的降级由 GlassDesign effects.css 处理；
-   这里补齐 Aria 自有的沉浸舞台材质降级，并同步 superellipse(1.15) 连续圆角。 */
-@supports (corner-shape: superellipse(1.15)) {
-  .aria-hero,
-  .aria-playlist-card,
-  .aria-queue-item,
-  .aria-backup-scope-card,
-  .aria-pl-nav-item,
-  .aria-pl-picker-row,
-  .aria-pl-cover-picker__item,
-  .aria-np-bg-effect-btn,
-  .aria-kbd,
-  .aria-np-lossless,
-  .aria-np-cached,
-  .aria-np-lyrics .c-lyric__line {
-    corner-shape: var(--corner-shape, superellipse(1.15));
-  }
-}
-
+/* ---- 玻璃效果档位与沉浸舞台材质降级（遵循 GlassDesign v1.0.0，不覆盖全局通透度曲线） ---- */
 :root[data-gd-effects="solid"] .aria-np-cover .c-cover__play,
 :root[data-gd-effects="solid"] .aria-np-lossless,
 :root[data-gd-effects="solid"] .aria-np-cached,
@@ -2741,10 +2893,9 @@
   background: rgb(64 66 78 / 0.92);
 }
 
-/* 沉浸页进度/音量条是纯白填充，滑块若跟着沿用暗色兜底会像轨道上缺了一块；
-   性能优先下改为白色实心，并用细描边 + 投影替代原来的折射高光。 */
-:root[data-gd-effects="solid"] .aria-now-playing .c-slider__thumb {
-  background: rgb(255 255 255 / 0.96) !important;
+/* 沉浸页进度/音量条是纯白填充，滑块在 solid 档下保持白色实心与细描边。 */
+:root[data-gd-effects="solid"] .aria-now-playing .c-slider .c-slider__thumb {
+  background: rgb(255 255 255 / 0.96);
   box-shadow:
     0 1px 4px rgb(0 0 0 / 0.42),
     inset 0 0 0 0.5px rgb(0 0 0 / 0.14);

@@ -16,7 +16,12 @@ struct DiscoverView: View {
     @State private var chartTask: Task<Void, Never>? = nil
     @State private var playlistTask: Task<Void, Never>? = nil
 
-    private let platforms = [("wy", "网易云"), ("tx", "QQ音乐"), ("kg", "酷狗"), ("kw", "酷我")]
+    private let platforms: [PlatformSourceOption] = [
+        .init(id: "wy", label: "网易云"),
+        .init(id: "tx", label: "QQ音乐"),
+        .init(id: "kg", label: "酷狗"),
+        .init(id: "kw", label: "酷我"),
+    ]
 
     var body: some View {
         GlassScreen(
@@ -37,12 +42,15 @@ struct DiscoverView: View {
             if let detail = openedPlaylist {
                 playlistDetailSection(detail)
             } else if !isLoading && hotPlaylists.isEmpty && charts.isEmpty && errorMessage == nil {
-                GlassErrorState(
+                GlassEmptyState(
+                    icon: GlassGeneratedTokens.IconKey.compass,
                     title: "暂无推荐内容",
-                    message: "当前平台暂未返回热门歌单或排行榜数据",
-                    retryLabel: "刷新",
-                    onRetry: retryCurrentView
-                )
+                    description: "当前平台暂未返回热门歌单或排行榜数据"
+                ) {
+                    GlassButton("刷新", icon: GlassGeneratedTokens.IconKey.refreshCw, variant: .primary) {
+                        retryCurrentView()
+                    }
+                }
             } else {
                 if !hotPlaylists.isEmpty {
                     hotPlaylistsSection
@@ -63,14 +71,11 @@ struct DiscoverView: View {
 
     private var headerBar: some View {
         HStack(spacing: GlassSpacing.s4) {
-            Picker("平台", selection: $source) {
-                ForEach(platforms, id: \.0) { code, label in
-                    Text(label).tag(code)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 320)
+            PlatformSourceSegmented(
+                options: platforms,
+                selection: $source,
+                branded: true
+            )
             Spacer()
             if errorMessage != nil || (!isLoading && hotPlaylists.isEmpty && charts.isEmpty) || openedPlaylist == nil {
                 Button {
@@ -85,11 +90,11 @@ struct DiscoverView: View {
     }
 
     private var hotPlaylistsSection: some View {
-        GlassSettingsGroup(title: "热门歌单", description: "点击任意歌单卡片查看曲目") {
+        GlassSection("热门歌单", subtitle: "点击任意歌单卡片查看曲目", showsDivider: !charts.isEmpty || isLoading) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: GlassSpacing.s4) {
+                HStack(alignment: .top, spacing: GlassSpacing.s5) {
                     ForEach(hotPlaylists) { pl in
-                        HotPlaylistCard(playlist: pl, accentColor: state.accentSwiftColor) {
+                        HotPlaylistCard(playlist: pl, accentColor: theme.colors.accent) {
                             openPlaylist(pl.id)
                         }
                     }
@@ -100,24 +105,19 @@ struct DiscoverView: View {
     }
 
     private var chartsSection: some View {
-        GlassSettingsGroup(title: "排行榜") {
+        GlassSection("排行榜", showsDivider: false) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: GlassSpacing.s2) {
                     ForEach(charts) { chart in
-                        Button {
-                            selectedChartId = chart.id
-                            loadChartTracks(chart.id)
-                        } label: {
-                            Text(chart.name)
-                                .font(GlassTypography.callout.weight(selectedChartId == chart.id ? .semibold : .regular))
-                                .padding(.horizontal, GlassSpacing.s4)
-                                .padding(.vertical, GlassSpacing.s2)
-                                .background(
-                                    selectedChartId == chart.id ? state.accentSwiftColor.opacity(0.18) : theme.colors.surfaceControl,
-                                    in: Capsule()
-                                )
-                        }
-                        .buttonStyle(.plain)
+                        GlassChip(
+                            chart.name,
+                            selected: selectedChartId == chart.id,
+                            size: .md,
+                            onTap: {
+                                selectedChartId = chart.id
+                                loadChartTracks(chart.id)
+                            }
+                        )
                     }
                 }
             }
@@ -163,9 +163,10 @@ struct DiscoverView: View {
     }
 
     private func playlistDetailSection(_ detail: PlaylistDetail) -> some View {
-        GlassSettingsGroup(
-            title: detail.summary.name,
-            description: "创建者：\(detail.summary.creator) · \(detail.tracks.count) 首曲目"
+        GlassSection(
+            detail.summary.name,
+            subtitle: "创建者：\(detail.summary.creator) · \(detail.tracks.count) 首曲目",
+            showsDivider: false
         ) {
             HStack(spacing: GlassSpacing.s4) {
                 CoverArtView(url: detail.summary.coverUrl, size: 112, cornerRadius: theme.radii.md)
@@ -335,6 +336,7 @@ struct DiscoverView: View {
 }
 
 private struct HotPlaylistCard: View {
+    @Environment(\.glassTheme) private var theme
     let playlist: PlaylistSummary
     let accentColor: Color
     let onOpen: () -> Void
@@ -342,37 +344,40 @@ private struct HotPlaylistCard: View {
     @State private var isHovering = false
 
     var body: some View {
+        let cardRadius = theme.radii.sm
         Button(action: onOpen) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: GlassSpacing.s3) {
                 ZStack(alignment: .bottomTrailing) {
-                    CoverArtView(url: playlist.coverUrl, size: 140, cornerRadius: 12)
+                    CoverArtView(url: playlist.coverUrl, size: 140, cornerRadius: cardRadius)
                         .scaleEffect(isHovering ? 1.03 : 1.0)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
                         .overlay {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(.black.opacity(isHovering ? 0.18 : 0))
+                            RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+                                .fill(Color.black.opacity(isHovering ? 0.18 : 0))
                         }
 
-                    Image(systemName: "play.circle.fill")
-                        .font(.system(size: 30))
-                        .symbolRenderingMode(.palette)
-                        .foregroundStyle(.white, accentColor)
-                        .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
-                        .padding(8)
-                        .opacity(isHovering ? 1 : 0)
-                        .scaleEffect(isHovering ? 1.0 : 0.85)
+                    ZStack {
+                        Circle()
+                            .fill(accentColor)
+                            .frame(width: 30, height: 30)
+                        GlassIcon(GlassGeneratedTokens.IconKey.play, size: 13, color: theme.colors.textOnAccent)
+                    }
+                    .padding(GlassSpacing.s4)
+                    .opacity(isHovering ? 1 : 0)
+                    .scaleEffect(isHovering ? 1.0 : 0.85)
                 }
-                .animation(.easeOut(duration: 0.18), value: isHovering)
+                .animation(.easeOut(duration: GlassMotion.dur1 + 0.06), value: isHovering)
 
                 Text(playlist.name)
-                    .font(.subheadline.weight(.medium))
+                    .font(GlassTypography.subheadline.weight(.medium))
+                    .foregroundStyle(theme.colors.textPrimary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                     .frame(width: 140, alignment: .leading)
 
                 Text(playlist.creator.isEmpty ? "精选歌单" : playlist.creator)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(GlassTypography.caption)
+                    .foregroundStyle(theme.colors.textSecondary)
                     .lineLimit(1)
                     .frame(width: 140, alignment: .leading)
             }

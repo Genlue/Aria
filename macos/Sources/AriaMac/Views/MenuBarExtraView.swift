@@ -1,4 +1,5 @@
 import AppKit
+import GlassDesign
 import SwiftUI
 
 /// Renders the Aria foreground glyph into a crisp Retina-ready menu bar `NSImage`.
@@ -77,6 +78,7 @@ struct MenuBarLabelView: View {
 
 struct MenuBarExtraView: View {
     @Environment(AriaAppState.self) private var state
+    @Environment(\.glassTheme) private var theme
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismiss) private var dismiss
 
@@ -92,7 +94,7 @@ struct MenuBarExtraView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: GlassSpacing.s6) {
             trackHeader
 
             if state.currentTrack != nil {
@@ -104,14 +106,14 @@ struct MenuBarExtraView: View {
             volumeRow
 
             if !quickPlaylists.isEmpty {
-                Divider()
+                GlassDivider()
                 quickPlaylistsSection
             }
 
-            Divider()
+            GlassDivider()
             footerActions
         }
-        .padding(14)
+        .padding(GlassSpacing.s7)
         .frame(width: 312)
         .onAppear {
             scrubMs = Double(state.currentMs)
@@ -124,50 +126,50 @@ struct MenuBarExtraView: View {
     }
 
     private var trackHeader: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: GlassSpacing.s5) {
             if let track = state.currentTrack {
-                CoverArtView(url: track.coverUrl, size: 44, cornerRadius: 8)
-                VStack(alignment: .leading, spacing: 2) {
+                CoverArtView(url: track.coverUrl, size: 44, cornerRadius: theme.radii.xs)
+                VStack(alignment: .leading, spacing: GlassSpacing.s1) {
                     Text(track.name)
-                        .font(.subheadline.weight(.semibold))
+                        .font(GlassTypography.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.colors.textPrimary)
                         .lineLimit(1)
                     Text(track.artist)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(GlassTypography.caption)
+                        .foregroundStyle(theme.colors.textSecondary)
                         .lineLimit(1)
-                    if state.activeSourceLabel != nil || state.activeQualityLabel != nil {
-                        HStack(spacing: 4) {
-                            if let src = state.activeSourceLabel {
-                                Text(src)
-                                    .font(.caption2)
-                                    .foregroundStyle(state.accentSwiftColor)
-                            }
-                            if let q = state.activeQualityLabel {
-                                Text(q)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
+                    HStack(spacing: GlassSpacing.s2) {
+                        PlatformSourceBadge(source: track.source, branded: true, highlighted: true)
+                        if let q = state.activeQualityLabel {
+                            GlassBadge(q, variant: .default)
                         }
                     }
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: GlassSpacing.s2)
                 Button {
                     state.toggleFavorite(track)
                 } label: {
-                    Image(systemName: state.isFavorite(track) ? "heart.fill" : "heart")
-                        .font(.body)
-                        .foregroundStyle(state.isFavorite(track) ? .pink : .secondary)
+                    GlassIcon(
+                        state.isFavorite(track)
+                            ? GlassGeneratedTokens.MediaIconKey.heartFilled
+                            : GlassGeneratedTokens.IconKey.heart,
+                        size: 14,
+                        color: state.isFavorite(track) ? .pink : theme.colors.textSecondary
+                    )
+                    .frame(width: 28, height: 28)
+                    .contentShape(Circle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .help(state.isFavorite(track) ? "取消喜欢" : "添加到我喜欢")
             } else {
                 AriaBrandMarkView(size: 40)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: GlassSpacing.s1) {
                     Text("Aria")
-                        .font(.subheadline.weight(.semibold))
+                        .font(GlassTypography.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.colors.textPrimary)
                     Text("未在播放")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(GlassTypography.caption)
+                        .foregroundStyle(theme.colors.textSecondary)
                 }
                 Spacer(minLength: 0)
             }
@@ -209,45 +211,58 @@ struct MenuBarExtraView: View {
             } label: {
                 Image(systemName: state.playMode.systemImage)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.colors.textSecondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Circle())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .help(state.playMode.label)
 
             Spacer()
 
-            HStack(spacing: 20) {
+            HStack(spacing: GlassSpacing.s7) {
                 Button {
                     state.playPrev()
                 } label: {
-                    Image(systemName: "backward.fill")
-                        .font(.title3)
+                    GlassIcon(GlassGeneratedTokens.MediaIconKey.skipBack, size: 15, color: theme.colors.textPrimary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Circle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .help("上一首")
 
                 Button {
                     state.togglePlay()
                 } label: {
-                    if state.isLoadingStream {
-                        ProgressView()
-                            .controlSize(.small)
-                            .frame(width: 30, height: 30)
-                    } else {
-                        Image(systemName: state.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                            .font(.system(size: 30))
+                    ZStack {
+                        Circle()
+                            .fill(theme.colors.accent)
+                        if state.isLoadingStream {
+                            GlassSpinner(size: 14)
+                        } else {
+                            GlassIcon(
+                                state.isPlaying
+                                    ? GlassGeneratedTokens.IconKey.pause
+                                    : GlassGeneratedTokens.IconKey.play,
+                                size: 15,
+                                color: theme.colors.textOnAccent
+                            )
+                        }
                     }
+                    .frame(width: 34, height: 34)
+                    .contentShape(Circle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .help(state.isPlaying ? "暂停" : "播放")
 
                 Button {
                     state.playNext()
                 } label: {
-                    Image(systemName: "forward.fill")
-                        .font(.title3)
+                    GlassIcon(GlassGeneratedTokens.MediaIconKey.skipForward, size: 15, color: theme.colors.textPrimary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Circle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .help("下一首")
             }
 
@@ -256,40 +271,48 @@ struct MenuBarExtraView: View {
             Button {
                 openMainWindow(openNowPlaying: state.currentTrack != nil)
             } label: {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                GlassIcon(GlassGeneratedTokens.IconKey.maximize, size: 13, color: theme.colors.textSecondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Circle())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .help("打开沉浸播放")
         }
     }
 
     private var volumeRow: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: GlassSpacing.s4) {
             Button {
                 state.toggleMute()
             } label: {
-                Image(systemName: state.isMuted || state.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                    .font(.caption)
-                    .foregroundStyle(state.isMuted ? state.accentSwiftColor : .secondary)
-                    .frame(width: 16)
+                GlassIcon(
+                    state.isMuted || state.volume == 0
+                        ? GlassGeneratedTokens.IconKey.volumeX
+                        : GlassGeneratedTokens.IconKey.volume2,
+                    size: 13,
+                    color: state.isMuted ? theme.colors.accent : theme.colors.textSecondary
+                )
+                .frame(width: 22, height: 22)
+                .contentShape(Circle())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .help(state.isMuted ? "取消静音" : "静音")
 
-            Slider(
+            GlassSlider(
                 value: Binding(
                     get: { state.isMuted ? 0.0 : state.volume },
                     set: { state.setVolume($0) }
                 ),
-                in: 0...1
+                min: 0,
+                max: 1,
+                step: 0.02,
+                label: "音量"
             )
-            .controlSize(.small)
 
             Text("\(Int((state.isMuted ? 0 : state.volume) * 100))%")
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .font(GlassTypography.caption)
+                .monospacedDigit()
+                .foregroundStyle(theme.colors.textSecondary)
                 .frame(width: 34, alignment: .trailing)
         }
     }

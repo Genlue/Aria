@@ -81,16 +81,7 @@ import com.aria.music.data.trackKey
 import com.aria.music.lx.LxInitResult
 import com.aria.music.ui.PlaybackProgress
 import com.aria.music.ui.SourceCandidateInfo
-import com.aria.music.ui.liquidglass.BottomBarSquircleShape
 import com.aria.music.ui.liquidglass.LayerBackdrop
-import com.aria.music.ui.liquidglass.LiquidGlassBottomSheet
-import com.aria.music.ui.liquidglass.LiquidGlassButton
-import com.aria.music.ui.liquidglass.LiquidGlassChip
-import com.aria.music.ui.liquidglass.LiquidGlassDivider
-import com.aria.music.ui.liquidglass.LiquidGlassIconButton
-import com.aria.music.ui.liquidglass.LiquidGlassSearchBar
-import com.aria.music.ui.liquidglass.LiquidGlassSlider
-import com.aria.music.ui.liquidglass.LiquidGlassTextField
 import com.aria.music.ui.liquidglass.LocalLiquidBackdrop
 import com.aria.music.ui.liquidglass.interactiveHighlight
 import com.aria.music.ui.liquidglass.liquidGlass
@@ -99,6 +90,19 @@ import com.aria.music.ui.liquidglass.rememberInteractiveHighlightState
 import com.aria.music.ui.theme.LocalAriaDarkTheme
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.semantics.Role
+import com.glassdesign.components.ButtonVariant
+import com.glassdesign.components.GlassButton
+import com.glassdesign.components.GlassChip
+import com.glassdesign.components.GlassDivider
+import com.glassdesign.components.GlassField
+import com.glassdesign.components.GlassIconButton
+import com.glassdesign.components.GlassSearchField
+import com.glassdesign.components.GlassSheet
+import com.glassdesign.components.GlassSlider
+import com.glassdesign.components.IconButtonVariant
+import com.glassdesign.glass.SurfaceKind
+import com.glassdesign.glass.glassCapsuleShape
+import com.glassdesign.glass.glassEffectPrimitive
 import com.glassdesign.glass.glassShape
 import com.glassdesign.theme.GlassTheme
 import com.glassdesign.tokens.GlassGeneratedTokens
@@ -130,7 +134,7 @@ fun CoverArtwork(
 ) {
     val context = LocalContext.current
     val sizePx = with(LocalDensity.current) { size.roundToPx().coerceAtLeast(48) }
-    val shape = remember(cornerRadius) { BottomBarSquircleShape(CornerSize(cornerRadius), smoothing = 0.6f) }
+    val shape = glassShape(cornerRadius)
     if (url.isNullOrBlank()) {
         Box(
             modifier = modifier
@@ -239,14 +243,7 @@ fun TrackListItem(
                     modifier = Modifier.weight(1f, fill = false)
                 )
                 Spacer(Modifier.width(6.dp))
-                Text(
-                    text = sourceLabel(track.source),
-                    fontSize = GlassGeneratedTokens.Typography.fs11,
-                    color = colors.textTertiary,
-                    modifier = Modifier
-                        .background(color = colors.surfaceControl, shape = badgeShape)
-                        .padding(horizontal = 6.dp, vertical = 1.dp)
-                )
+                PlatformBadge(source = track.source, showLabel = false, branded = true)
                 if (isCached) {
                     Spacer(Modifier.width(4.dp))
                     Icon(
@@ -323,71 +320,78 @@ fun TrackListItem(
         }
     }
 
-    if (showActions) {
-        LiquidGlassBottomSheet(onDismissRequest = { showActions = false }) {
-            val headerShape = remember { BottomBarSquircleShape(CornerSize(16.dp), smoothing = 0.6f) }
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+    GlassSheet(
+        open = showActions,
+        title = track.name,
+        description = "${track.artist} · ${sourceLabel(track.source)}",
+        onDismiss = { showActions = false },
+    ) {
+        val headerShape = glassShape(GlassGeneratedTokens.Radii.md)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(headerShape)
+                .background(colors.surfaceWell, headerShape)
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CoverArtwork(url = track.coverUrl, size = 48.dp, cornerRadius = GlassGeneratedTokens.Radii.sm)
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    track.name,
+                    fontSize = GlassGeneratedTokens.Typography.fs15,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .liquidGlassSurface(shape = headerShape)
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    CoverArtwork(url = track.coverUrl, size = 48.dp, cornerRadius = 10.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            track.name,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            "${track.artist} · ${sourceLabel(track.source)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                SheetActionRow(
-                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                    label = "下一首播放",
-                    onClick = { showActions = false; onEnqueueNext() }
-                )
-                SheetActionRow(
-                    icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                    label = "添加到歌单",
-                    onClick = { showActions = false; onAddToPlaylist() }
-                )
-                if (onFindFallback != null && track.source != "local") {
-                    SheetActionRow(
-                        icon = Icons.Rounded.SwapHoriz,
-                        label = "跨源换源匹配",
-                        onClick = { showActions = false; onFindFallback() }
+                    PlatformBadge(source = track.source, showLabel = true, branded = true)
+                    Text(
+                        track.artist,
+                        fontSize = GlassGeneratedTokens.Typography.fs12,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (onDownload != null && track.source != "local") {
-                    SheetActionRow(
-                        icon = Icons.Rounded.Download,
-                        label = "下载到本地",
-                        onClick = { showActions = false; onDownload() }
-                    )
-                }
-                if (onRemoveFromPlaylist != null) {
-                    SheetActionRow(
-                        icon = Icons.Rounded.DeleteOutline,
-                        label = "从当前歌单移除",
-                        tint = MaterialTheme.colorScheme.error,
-                        onClick = { showActions = false; onRemoveFromPlaylist() }
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
             }
+        }
+        SheetActionRow(
+            icon = Icons.AutoMirrored.Rounded.QueueMusic,
+            label = "下一首播放",
+            onClick = { showActions = false; onEnqueueNext() },
+        )
+        SheetActionRow(
+            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+            label = "添加到歌单",
+            onClick = { showActions = false; onAddToPlaylist() },
+        )
+        if (onFindFallback != null && track.source != "local") {
+            SheetActionRow(
+                icon = Icons.Rounded.SwapHoriz,
+                label = "跨源换源匹配",
+                onClick = { showActions = false; onFindFallback() },
+            )
+        }
+        if (onDownload != null && track.source != "local") {
+            SheetActionRow(
+                icon = Icons.Rounded.Download,
+                label = "下载到本地",
+                onClick = { showActions = false; onDownload() },
+            )
+        }
+        if (onRemoveFromPlaylist != null) {
+            SheetActionRow(
+                icon = Icons.Rounded.DeleteOutline,
+                label = "从当前歌单移除",
+                tint = colors.danger,
+                onClick = { showActions = false; onRemoveFromPlaylist() },
+            )
         }
     }
 }
@@ -399,7 +403,7 @@ private fun SheetActionRow(
     tint: Color = MaterialTheme.colorScheme.onSurface,
     onClick: () -> Unit
 ) {
-    val actionShape = remember { BottomBarSquircleShape(CornerSize(14.dp), smoothing = 0.6f) }
+    val actionShape = glassShape(GlassGeneratedTokens.Radii.sm)
     val actionHighlight = rememberInteractiveHighlightState()
     Row(
         modifier = Modifier
@@ -448,7 +452,7 @@ fun MiniPlayerBar(
     val currentOnDragDelta by rememberUpdatedState(onDragDelta)
     val currentOnDragEnd by rememberUpdatedState(onDragEnd)
     val swipeUpThresholdPx = with(LocalDensity.current) { 26.dp.toPx() }
-    val pillShape = remember { BottomBarSquircleShape(CornerSize(GlassGeneratedTokens.Radii.xl), smoothing = 0.6f) }
+    val pillShape = glassShape(GlassGeneratedTokens.Radii.xl)
     val barHighlight = rememberInteractiveHighlightState()
 
     Box(
@@ -502,19 +506,10 @@ fun MiniPlayerBar(
                     }
                 }
             }
-            .liquidGlass(
-                backdrop = activeBackdrop,
+            .glassEffectPrimitive(
+                kind = SurfaceKind.Dock,
                 shape = pillShape,
-                blurRadius = 8.dp,
-                refractionHeight = 14.dp,
-                refractionAmount = 18.dp,
-                tint = colors.glassRgb.copy(alpha = if (isDark) 0.42f else 0.50f),
-                vibrancySaturation = 1.25f,
-                highlightAlpha = if (isDark) 0.78f else 0.62f,
-                depthEffect = 0.12f,
-                chromaticAberration = 0f,
-                innerGlowAlpha = 0.40f,
-                drawShadow = true
+                interactive = false,
             )
             .interactiveHighlight(
                 state = barHighlight,
@@ -577,30 +572,28 @@ fun MiniPlayerBar(
                         CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                     }
                 } else {
-                    LiquidGlassIconButton(
+                    GlassIconButton(
+                        icon = if (isPlaying) GlassGeneratedTokens.IconKey.PAUSE else GlassGeneratedTokens.IconKey.PLAY,
+                        label = "播放/暂停",
+                        variant = if (isPlaying) IconButtonVariant.Tonal else IconButtonVariant.Default,
+                        size = 36.dp,
                         onClick = onTogglePlay,
-                        icon = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = "播放/暂停",
-                        size = 38.dp,
-                        iconSize = 21.dp,
-                        highlighted = isPlaying
                     )
                 }
-                Spacer(Modifier.width(4.dp))
-                LiquidGlassIconButton(
+                Spacer(Modifier.width(2.dp))
+                GlassIconButton(
+                    icon = GlassGeneratedTokens.MediaIconKey.SKIP_FORWARD,
+                    label = "下一首",
+                    variant = IconButtonVariant.Plain,
+                    size = 34.dp,
                     onClick = onNext,
-                    icon = Icons.Rounded.SkipNext,
-                    contentDescription = "下一首",
-                    size = 34.dp,
-                    iconSize = 19.dp
                 )
-                Spacer(Modifier.width(4.dp))
-                LiquidGlassIconButton(
-                    onClick = onOpenQueue,
-                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                    contentDescription = "播放队列",
+                GlassIconButton(
+                    icon = GlassGeneratedTokens.MediaIconKey.LIST_MUSIC,
+                    label = "播放队列",
+                    variant = IconButtonVariant.Plain,
                     size = 34.dp,
-                    iconSize = 19.dp
+                    onClick = onOpenQueue,
                 )
             }
             MiniPlaybackProgressBar(progressFlow = progressFlow)
@@ -680,79 +673,69 @@ fun PlaylistPickerSheet(
     onCreateAndAdd: (String) -> Unit,
     onSelectPlaylist: (String) -> Unit
 ) {
+    val colors = GlassTheme.colors
     var newName by remember { mutableStateOf("") }
-    LiquidGlassBottomSheet(onDismissRequest = onDismiss) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Text("添加到歌单", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                LiquidGlassTextField(
-                    value = newName,
-                    onValueChange = { newName = it },
-                    placeholder = "新建歌单名称…",
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(8.dp))
-                LiquidGlassButton(
-                    onClick = {
-                        if (newName.isNotBlank()) {
-                            onCreateAndAdd(newName.trim())
-                            onDismiss()
-                        }
-                    },
-                    enabled = newName.isNotBlank(),
-                    accent = true,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-                ) {
-                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            val orderedPlaylists = remember(playlists) { playlists.sortedBy { !it.pinned } }
-            val itemShape = remember { BottomBarSquircleShape(CornerSize(14.dp), smoothing = 0.6f) }
-            LazyColumn(
-                modifier = Modifier.height(260.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                itemsIndexed(orderedPlaylists) { _, pl ->
-                    val itemHighlight = rememberInteractiveHighlightState()
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .liquidGlassSurface(shape = itemShape)
-                            .interactiveHighlight(
-                                state = itemHighlight,
-                                shape = itemShape,
-                                enableJelly = false
-                            )
-                            .clip(itemShape)
-                            .clickable { onSelectPlaylist(pl.id) }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            if (pl.pinned) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PushPin,
-                                    contentDescription = "快捷歌单",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                            Text(pl.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                        }
-                        Text(
-                            "${pl.tracks.size} 首",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+    GlassSheet(
+        open = true,
+        title = "添加到歌单",
+        onDismiss = onDismiss,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassField(
+                value = newName,
+                onValueChange = { newName = it },
+                placeholder = "新建歌单名称…",
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            GlassButton(
+                label = "新建",
+                icon = GlassGeneratedTokens.IconKey.PLUS,
+                variant = ButtonVariant.Primary,
+                disabled = newName.isBlank(),
+                onClick = {
+                    if (newName.isNotBlank()) {
+                        onCreateAndAdd(newName.trim())
+                        onDismiss()
                     }
+                },
+            )
+        }
+        val orderedPlaylists = remember(playlists) { playlists.sortedBy { !it.pinned } }
+        val itemShape = glassShape(GlassGeneratedTokens.Radii.sm)
+        LazyColumn(
+            modifier = Modifier.height(240.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            itemsIndexed(orderedPlaylists) { _, pl ->
+                val itemHighlight = rememberInteractiveHighlightState()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(itemShape)
+                        .background(colors.surfaceWell, itemShape)
+                        .interactiveHighlight(state = itemHighlight, shape = itemShape, enableJelly = false)
+                        .clickable { onSelectPlaylist(pl.id) }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        if (pl.pinned) {
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = "快捷歌单",
+                                tint = colors.accent,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                        Text(pl.name, fontSize = GlassGeneratedTokens.Typography.fs15, fontWeight = FontWeight.Medium, color = colors.textPrimary)
+                    }
+                    Text("${pl.tracks.size} 首", fontSize = GlassGeneratedTokens.Typography.fs12, color = colors.textSecondary)
                 }
             }
         }
@@ -767,81 +750,70 @@ fun FallbackPickerSheet(
     onDismiss: () -> Unit,
     onPick: (FfiTrack) -> Unit
 ) {
-    LiquidGlassBottomSheet(onDismissRequest = onDismiss) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Text("跨源换源匹配", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text(
-                text = "原曲：${track.name} - ${track.artist} [${sourceLabel(track.source)}]",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+    val colors = GlassTheme.colors
+    GlassSheet(
+        open = true,
+        title = "跨源换源匹配",
+        description = "原曲：${track.name} - ${track.artist} [${sourceLabel(track.source)}]",
+        onDismiss = onDismiss,
+    ) {
+        when {
+            isLoading -> Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(180.dp),
+                contentAlignment = Alignment.Center,
+            ) { CircularProgressIndicator(color = colors.accent) }
+
+            candidates.isEmpty() -> Text(
+                "未找到高匹配度的替代音源",
+                color = colors.textSecondary,
+                modifier = Modifier.padding(vertical = 24.dp),
             )
-            Spacer(Modifier.height(12.dp))
-            when {
-                isLoading -> Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(180.dp),
-                    contentAlignment = Alignment.Center
-                ) { CircularProgressIndicator() }
 
-                candidates.isEmpty() -> Text(
-                    "未找到高匹配度的替代音源",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 24.dp)
-                )
-
-                else -> {
-                    val itemShape = remember { BottomBarSquircleShape(CornerSize(14.dp), smoothing = 0.6f) }
-                    LazyColumn(
-                        modifier = Modifier.height(280.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        itemsIndexed(candidates) { _, cand ->
-                            val itemHighlight = rememberInteractiveHighlightState()
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .liquidGlassSurface(shape = itemShape)
-                                    .interactiveHighlight(
-                                        state = itemHighlight,
-                                        shape = itemShape,
-                                        enableJelly = false
-                                    )
-                                    .clip(itemShape)
-                                    .clickable { onPick(cand) }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CoverArtwork(url = cand.coverUrl, size = 40.dp, cornerRadius = 8.dp)
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(cand.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+            else -> {
+                val itemShape = glassShape(GlassGeneratedTokens.Radii.sm)
+                LazyColumn(
+                    modifier = Modifier.height(280.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    itemsIndexed(candidates) { _, cand ->
+                        val itemHighlight = rememberInteractiveHighlightState()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(itemShape)
+                                .background(colors.surfaceWell, itemShape)
+                                .interactiveHighlight(state = itemHighlight, shape = itemShape, enableJelly = false)
+                                .clickable { onPick(cand) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CoverArtwork(url = cand.coverUrl, size = 40.dp, cornerRadius = GlassGeneratedTokens.Radii.xs)
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(cand.name, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    PlatformBadge(source = cand.source, showLabel = true, branded = true)
                                     Text(
-                                        "${cand.artist} · ${sourceLabel(cand.source)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        cand.artist,
+                                        fontSize = GlassGeneratedTokens.Typography.fs12,
+                                        color = colors.textSecondary,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                LiquidGlassButton(
-                                    onClick = { onPick(cand) },
-                                    accent = true,
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Text(
-                                        "替换播放",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
+                            Spacer(Modifier.width(8.dp))
+                            GlassButton(
+                                label = "替换播放",
+                                variant = ButtonVariant.Primary,
+                                onClick = { onPick(cand) },
+                            )
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
         }
     }
 }
@@ -853,68 +825,60 @@ fun QueueSheet(
     onDismiss: () -> Unit,
     onSelectIndex: (Int) -> Unit
 ) {
-    val isDark = LocalAriaDarkTheme.current
-    val itemShape = remember { BottomBarSquircleShape(CornerSize(14.dp), smoothing = 0.6f) }
-    LiquidGlassBottomSheet(onDismissRequest = onDismiss) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Text("播放队列 (${queue.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(10.dp))
-            LazyColumn(
-                modifier = Modifier.height(360.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                itemsIndexed(queue, key = { idx, t -> "${t.trackKey()}_$idx" }) { idx, track ->
-                    val active = idx == currentIndex
-                    val itemHighlight = rememberInteractiveHighlightState()
-                    val tint = if (active) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.22f else 0.14f)
-                    } else Color.Unspecified
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .liquidGlassSurface(shape = itemShape, tint = tint)
-                            .interactiveHighlight(
-                                state = itemHighlight,
-                                shape = itemShape,
-                                highlightColor = if (active) MaterialTheme.colorScheme.primary else Color.Unspecified,
-                                enableJelly = false
-                            )
-                            .clip(itemShape)
-                            .clickable {
-                                onSelectIndex(idx)
-                                onDismiss()
-                            }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CoverArtwork(url = track.coverUrl, size = 40.dp, cornerRadius = 8.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                track.name,
-                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                track.artist,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+    val colors = GlassTheme.colors
+    val itemShape = glassShape(GlassGeneratedTokens.Radii.sm)
+    GlassSheet(
+        open = true,
+        title = "播放队列 (${queue.size})",
+        onDismiss = onDismiss,
+    ) {
+        LazyColumn(
+            modifier = Modifier.height(320.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            itemsIndexed(queue, key = { idx, t -> "${t.trackKey()}_$idx" }) { idx, track ->
+                val active = idx == currentIndex
+                val itemHighlight = rememberInteractiveHighlightState()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(itemShape)
+                        .background(if (active) colors.accentSoft else colors.surfaceWell, itemShape)
+                        .interactiveHighlight(
+                            state = itemHighlight,
+                            shape = itemShape,
+                            highlightColor = if (active) colors.accent else Color.Unspecified,
+                            enableJelly = false,
+                        )
+                        .clickable {
+                            onSelectIndex(idx)
+                            onDismiss()
                         }
-                        Spacer(Modifier.width(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CoverArtwork(url = track.coverUrl, size = 40.dp, cornerRadius = GlassGeneratedTokens.Radii.xs)
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            sourceLabel(track.source),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            track.name,
+                            color = if (active) colors.accent else colors.textPrimary,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            track.artist,
+                            fontSize = GlassGeneratedTokens.Typography.fs12,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    Spacer(Modifier.width(8.dp))
+                    PlatformBadge(source = track.source, showLabel = true, branded = active)
                 }
             }
-            Spacer(Modifier.height(8.dp))
         }
     }
 }
@@ -936,84 +900,78 @@ fun EqualizerSheet(
     onPreview: (List<Double>) -> Unit,
     onApply: (String, List<Double>) -> Unit
 ) {
+    val colors = GlassTheme.colors
     var bands by remember(currentBands) {
         mutableStateOf(if (currentBands.size == 10) currentBands else List(10) { 0.0 })
     }
     var preset by remember(currentPreset) { mutableStateOf(currentPreset) }
 
-    LiquidGlassBottomSheet(onDismissRequest = onDismiss) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("10 段均衡器", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                LiquidGlassButton(
+    GlassSheet(
+        open = true,
+        title = "10 段均衡器",
+        onDismiss = onDismiss,
+        footer = {
+            GlassButton(
+                label = "重置",
+                onClick = {
+                    val flat = List(10) { 0.0 }
+                    preset = "flat"
+                    bands = flat
+                    onApply("flat", flat)
+                },
+            )
+            GlassButton(
+                label = "完成",
+                variant = ButtonVariant.Primary,
+                onClick = onDismiss,
+            )
+        },
+    ) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(EQ_PRESETS.size) { idx ->
+                val (name, values) = EQ_PRESETS[idx]
+                GlassChip(
+                    label = name.uppercase(),
+                    selected = preset == name,
                     onClick = {
-                        val flat = List(10) { 0.0 }
-                        preset = "flat"
-                        bands = flat
-                        onApply("flat", flat)
+                        preset = name
+                        bands = values
+                        onApply(name, values)
                     },
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        "重置",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+                )
             }
-            Spacer(Modifier.height(8.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(EQ_PRESETS.size) { idx ->
-                    val (name, values) = EQ_PRESETS[idx]
-                    LiquidGlassChip(
-                        selected = preset == name,
-                        onClick = {
-                            preset = name
-                            bands = values
-                            onApply(name, values)
+        }
+        LazyColumn(
+            modifier = Modifier.height(260.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            itemsIndexed(EQ_FREQS) { idx, freq ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(freq, modifier = Modifier.width(42.dp), fontSize = GlassGeneratedTokens.Typography.fs12, color = colors.textSecondary)
+                    GlassSlider(
+                        value = bands[idx],
+                        onValueChange = { v ->
+                            val next = bands.toMutableList()
+                            next[idx] = v
+                            bands = next
+                            preset = "custom"
+                            onPreview(next)
+                            onApply("custom", next)
                         },
-                        label = name.uppercase()
+                        min = -12.0,
+                        max = 12.0,
+                        step = 0.5,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "%+.1f".format(bands[idx]),
+                        modifier = Modifier.width(42.dp),
+                        fontSize = GlassGeneratedTokens.Typography.fs11,
+                        color = colors.textSecondary,
                     )
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            LazyColumn(
-                modifier = Modifier.height(300.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                itemsIndexed(EQ_FREQS) { idx, freq ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(freq, modifier = Modifier.width(42.dp), style = MaterialTheme.typography.labelMedium)
-                        LiquidGlassSlider(
-                            value = bands[idx].toFloat(),
-                            onValueChange = { v ->
-                                val next = bands.toMutableList()
-                                next[idx] = v.toDouble()
-                                bands = next
-                                preset = "custom"
-                                onPreview(next)
-                            },
-                            onValueChangeFinished = {
-                                onApply(preset, bands)
-                            },
-                            valueRange = -12f..12f,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "%+.1f".format(bands[idx]),
-                            modifier = Modifier.width(42.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
         }
     }
 }
@@ -1048,234 +1006,223 @@ fun TrackSourceSheet(
     onSelectCandidate: (FfiTrack) -> Unit,
     onDismiss: () -> Unit
 ) {
-    LiquidGlassBottomSheet(onDismissRequest = onDismiss) {
-        val headerShape = remember { BottomBarSquircleShape(CornerSize(16.dp), smoothing = 0.6f) }
-        val itemShape = remember { BottomBarSquircleShape(CornerSize(14.dp), smoothing = 0.6f) }
-        Column(
+    val colors = GlassTheme.colors
+    GlassSheet(
+        open = true,
+        title = "播放音源与换源调整",
+        onDismiss = onDismiss,
+    ) {
+        val headerShape = glassShape(GlassGeneratedTokens.Radii.md)
+        val itemShape = glassShape(GlassGeneratedTokens.Radii.sm)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .clip(headerShape)
+                .background(colors.surfaceWell, headerShape)
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .liquidGlassSurface(shape = headerShape)
-                    .padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                CoverArtwork(url = track.coverUrl, size = 46.dp, cornerRadius = 10.dp)
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "播放音源与换源调整",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    val curMeta = buildString {
-                        append(activeSourceLabel ?: sourceLabel(track.source))
-                        if (!activeQuality.isNullOrBlank()) append(" · $activeQuality")
-                        if (!activeLxSourceName.isNullOrBlank()) append(" · $activeLxSourceName")
-                        if (fromFavoriteCache) append(" · 已缓存")
-                    }
-                    Text(
-                        text = "${track.name} - ${track.artist} ($curMeta)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            if (track.source != "local") {
-                Text("音质切换", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(SOURCE_SHEET_QUALITIES) { (qCode, qLabel) ->
-                        LiquidGlassChip(
-                            selected = preferredQuality.equals(qCode, ignoreCase = true),
-                            onClick = { onSelectQuality(qCode) },
-                            label = qLabel
+            CoverArtwork(url = track.coverUrl, size = 46.dp, cornerRadius = GlassGeneratedTokens.Radii.sm)
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = "${track.name} - ${track.artist}",
+                    fontSize = GlassGeneratedTokens.Typography.fs13,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PlatformBadge(source = track.source, showLabel = true, branded = true, labelOverride = activeSourceLabel)
+                    val extra = buildList {
+                        if (!activeQuality.isNullOrBlank()) add(activeQuality)
+                        if (!activeLxSourceName.isNullOrBlank()) add(activeLxSourceName)
+                        if (fromFavoriteCache) add("已缓存")
+                    }.joinToString(" · ")
+                    if (extra.isNotBlank()) {
+                        Text(
+                            text = extra,
+                            fontSize = GlassGeneratedTokens.Typography.fs11,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
+            }
+        }
 
-                val readyLxSources = activeLxIds.mapNotNull { id ->
-                    val meta = lxSources.firstOrNull { it.id == id } ?: return@mapNotNull null
-                    val initRes = lxInitResults[id]
-                    if (initRes?.ok == true) meta else null
-                }
-                if (readyLxSources.isNotEmpty()) {
-                    Text("自定义解析源 (点击立即重新解析并清理旧缓存)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item {
-                            LiquidGlassChip(
-                                selected = activeLxSourceId == null && !fromFavoriteCache,
-                                onClick = { onSelectLxSource(null) },
-                                label = "自动优先级"
-                            )
-                        }
-                        items(readyLxSources, key = { it.id }) { src ->
-                            LiquidGlassChip(
-                                selected = activeLxSourceId == src.id,
-                                onClick = { onSelectLxSource(src.id) },
-                                label = src.name
-                            )
-                        }
-                    }
+        if (track.source != "local") {
+            Text("音质切换", fontSize = GlassGeneratedTokens.Typography.fs12, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(SOURCE_SHEET_QUALITIES) { (qCode, qLabel) ->
+                    GlassChip(
+                        label = qLabel,
+                        selected = preferredQuality.equals(qCode, ignoreCase = true),
+                        onClick = { onSelectQuality(qCode) },
+                    )
                 }
             }
 
-            LiquidGlassDivider()
+            val readyLxSources = activeLxIds.mapNotNull { id ->
+                val meta = lxSources.firstOrNull { it.id == id } ?: return@mapNotNull null
+                val initRes = lxInitResults[id]
+                if (initRes?.ok == true) meta else null
+            }
+            if (readyLxSources.isNotEmpty()) {
+                Text("自定义解析源", fontSize = GlassGeneratedTokens.Typography.fs12, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        GlassChip(
+                            label = "自动优先级",
+                            selected = activeLxSourceId == null && !fromFavoriteCache,
+                            onClick = { onSelectLxSource(null) },
+                        )
+                    }
+                    items(readyLxSources, key = { it.id }) { src ->
+                        GlassChip(
+                            label = src.name,
+                            selected = activeLxSourceId == src.id,
+                            onClick = { onSelectLxSource(src.id) },
+                        )
+                    }
+                }
+            }
+        }
 
-            Text("跨平台换源（有封面歌词优先 · 已过滤 <45s）", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+        GlassDivider()
+
+        Text("跨平台换源（有封面歌词优先 · 已过滤 <45s）", fontSize = GlassGeneratedTokens.Typography.fs12, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassSearchField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                placeholder = "手动搜索替代版本…",
+                onSubmit = { onSearchSubmit() },
+                modifier = Modifier.weight(1f),
+            )
+            GlassButton(
+                label = "检索",
+                icon = GlassGeneratedTokens.IconKey.SEARCH,
+                variant = ButtonVariant.Primary,
+                onClick = onSearchSubmit,
+            )
+        }
+
+        if (filteredUnrecognizedCount > 0) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                LiquidGlassSearchBar(
-                    query = searchQuery,
-                    onQueryChange = onSearchQueryChange,
-                    placeholder = "手动搜索替代版本…",
-                    onSearch = onSearchSubmit,
-                    modifier = Modifier.weight(1f)
+                Icon(
+                    Icons.Rounded.WarningAmber,
+                    contentDescription = null,
+                    tint = colors.textTertiary,
+                    modifier = Modifier.size(14.dp),
                 )
-                Spacer(Modifier.width(8.dp))
-                LiquidGlassButton(
-                    onClick = onSearchSubmit,
-                    accent = true,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-                ) {
-                    Icon(Icons.Rounded.Search, contentDescription = "搜索", modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("检索")
-                }
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "已自动过滤 $filteredUnrecognizedCount 个 <45s 无法识别的候选音源",
+                    fontSize = GlassGeneratedTokens.Typography.fs11,
+                    color = colors.textTertiary,
+                )
+            }
+        }
+
+        when {
+            isLoadingCandidates -> Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(180.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(color = colors.accent)
             }
 
-            if (filteredUnrecognizedCount > 0) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Rounded.WarningAmber,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = "已自动过滤 $filteredUnrecognizedCount 个 <45s 无法识别的候选音源",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            candidates.isEmpty() -> Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(140.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "未找到可用替代音源，可修改上方关键词重新检索",
+                    fontSize = GlassGeneratedTokens.Typography.fs12,
+                    color = colors.textSecondary,
+                )
             }
 
-            when {
-                isLoadingCandidates -> Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(220.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator()
-                }
-
-                candidates.isEmpty() -> Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(160.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        "未找到可用替代音源，可修改上方关键词重新检索",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                else -> LazyColumn(
-                    modifier = Modifier.height(260.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    itemsIndexed(candidates, key = { idx, c -> "${c.track.trackKey()}_$idx" }) { _, candInfo ->
-                        val cand = candInfo.track
-                        val durLabel = if (cand.durationMs > 0UL) " · ${formatDurationMs(cand.durationMs.toLong())}" else ""
-                        val itemHighlight = rememberInteractiveHighlightState()
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .liquidGlassSurface(shape = itemShape)
-                                .interactiveHighlight(
-                                    state = itemHighlight,
-                                    shape = itemShape,
-                                    enableJelly = false
-                                )
-                                .clip(itemShape)
-                                .clickable { onSelectCandidate(cand) }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CoverArtwork(url = cand.coverUrl, size = 44.dp, cornerRadius = 8.dp)
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        cand.name,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    if (candInfo.hasCover) {
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(
-                                            "封面",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier
-                                                .background(
-                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                                                    RoundedCornerShape(5.dp)
-                                                )
-                                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                                        )
-                                    }
-                                    if (candInfo.hasLyrics) {
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(
-                                            "歌词",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.secondary,
-                                            modifier = Modifier
-                                                .background(
-                                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                                                    RoundedCornerShape(5.dp)
-                                                )
-                                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                                        )
-                                    }
-                                }
+            else -> LazyColumn(
+                modifier = Modifier.height(220.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                itemsIndexed(candidates, key = { idx, c -> "${c.track.trackKey()}_$idx" }) { _, candInfo ->
+                    val cand = candInfo.track
+                    val durLabel = if (cand.durationMs > 0UL) " · ${formatDurationMs(cand.durationMs.toLong())}" else ""
+                    val itemHighlight = rememberInteractiveHighlightState()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(itemShape)
+                            .background(colors.surfaceWell, itemShape)
+                            .interactiveHighlight(state = itemHighlight, shape = itemShape, enableJelly = false)
+                            .clickable { onSelectCandidate(cand) }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CoverArtwork(url = cand.coverUrl, size = 44.dp, cornerRadius = GlassGeneratedTokens.Radii.xs)
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    "${cand.artist} · ${sourceLabel(cand.source)}$durLabel",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    cand.name,
+                                    color = colors.textPrimary,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
+                                if (candInfo.hasCover) {
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        "封面",
+                                        fontSize = GlassGeneratedTokens.Typography.fs11,
+                                        color = colors.accent,
+                                        modifier = Modifier
+                                            .background(colors.accentSoft, glassCapsuleShape())
+                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    )
+                                }
+                                if (candInfo.hasLyrics) {
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        "歌词",
+                                        fontSize = GlassGeneratedTokens.Typography.fs11,
+                                        color = colors.textSecondary,
+                                        modifier = Modifier
+                                            .background(colors.surfaceControl, glassCapsuleShape())
+                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    )
+                                }
                             }
-                            Spacer(Modifier.width(8.dp))
-                            LiquidGlassButton(
-                                onClick = { onSelectCandidate(cand) },
-                                accent = true,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                PlatformBadge(source = cand.source, showLabel = true, branded = true)
                                 Text(
-                                    "切换播放",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold
+                                    "${cand.artist}$durLabel",
+                                    fontSize = GlassGeneratedTokens.Typography.fs12,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
+                        Spacer(Modifier.width(8.dp))
+                        GlassButton(
+                            label = "切换",
+                            variant = ButtonVariant.Primary,
+                            onClick = { onSelectCandidate(cand) },
+                        )
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
         }
     }
 }

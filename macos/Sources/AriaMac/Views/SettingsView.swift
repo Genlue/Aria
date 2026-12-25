@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Environment(AriaAppState.self) private var state
+    @Environment(\.glassTheme) private var theme
 
     // Cache UI
     @State private var cacheStats = CacheStats()
@@ -181,14 +182,12 @@ struct SettingsView: View {
                 refreshCacheStats()
             }
             .environment(state)
-            .tint(state.accentSwiftColor)
-            .accentColor(state.accentSwiftColor)
+            .tint(theme.colors.accent)
         }
         .sheet(isPresented: $showingEqualizer) {
             EqPopoverView()
                 .environment(state)
-                .tint(state.accentSwiftColor)
-                .accentColor(state.accentSwiftColor)
+                .tint(theme.colors.accent)
                 .frame(minWidth: 360, minHeight: 280)
         }
         .confirmationDialog(
@@ -211,70 +210,44 @@ struct SettingsView: View {
 
     private var categorySidebar: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                TextField("搜索设置项", text: $settingsSearchQuery)
-                    .textFieldStyle(.roundedBorder)
-                    .overlay(alignment: .trailing) {
-                        if !settingsSearchQuery.isEmpty {
-                            Button {
-                                settingsSearchQuery = ""
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                            .padding(.trailing, 6)
-                            .help("清除搜索")
-                        }
-                    }
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 12)
-            .padding(.bottom, 6)
+            GlassSearchField(
+                text: $settingsSearchQuery,
+                placeholder: "搜索设置项"
+            )
+            .padding(.horizontal, GlassSpacing.s6)
+            .padding(.top, GlassSpacing.s6)
+            .padding(.bottom, GlassSpacing.s3)
 
             if settingsSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 List {
-                    Section("设置") {
+                    GlassNavSection("设置") {
                         ForEach(SettingsCategory.allCases) { category in
                             let isSelected = selectedCategory == category
                             Button {
                                 selectedCategory = category
                             } label: {
-                                Label {
-                                    Text(category.title)
-                                        .fontWeight(isSelected ? .semibold : .regular)
-                                        .foregroundStyle(isSelected ? state.accentSwiftColor : .primary)
-                                } icon: {
-                                    Image(systemName: category.systemImage)
-                                        .foregroundStyle(state.accentSwiftColor)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 4)
-                                .contentShape(Rectangle())
+                                GlassNavItem(
+                                    category.title,
+                                    systemImage: category.systemImage,
+                                    isSelected: isSelected
+                                )
                             }
                             .buttonStyle(.plain)
-                            .listRowBackground(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(isSelected ? state.accentSwiftColor.opacity(0.16) : Color.clear)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 1)
-                            )
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 1, leading: GlassSpacing.s3, bottom: 1, trailing: GlassSpacing.s3))
                         }
                     }
                 }
                 .listStyle(.sidebar)
                 .scrollContentBackground(.hidden)
-                .tint(state.accentSwiftColor)
-                .accentColor(state.accentSwiftColor)
+                .tint(theme.colors.accent)
             } else {
                 List {
-                    Section("搜索结果 (\(filteredSearchEntries.count))") {
+                    GlassNavSection("搜索结果 (\(filteredSearchEntries.count))") {
                         if filteredSearchEntries.isEmpty {
                             Text("未找到匹配设置项")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(GlassTypography.caption)
+                                .foregroundStyle(theme.colors.textSecondary)
                         } else {
                             ForEach(filteredSearchEntries) { item in
                                 let isSelected = selectedCategory == item.category
@@ -288,32 +261,31 @@ struct SettingsView: View {
                                 } label: {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(item.title)
-                                            .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                                            .foregroundStyle(isSelected ? state.accentSwiftColor : .primary)
+                                            .font(GlassTypography.subheadline.weight(isSelected ? .semibold : .regular))
+                                            .foregroundStyle(isSelected ? theme.colors.textOnAccent : theme.colors.textPrimary)
                                         Text(item.category.title)
-                                            .font(.caption2)
-                                            .foregroundStyle(isSelected ? state.accentSwiftColor.opacity(0.85) : .secondary)
+                                            .font(GlassTypography.caption)
+                                            .foregroundStyle(isSelected ? theme.colors.textOnAccent.opacity(0.82) : theme.colors.textSecondary)
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 3)
-                                    .contentShape(Rectangle())
+                                    .padding(.horizontal, GlassSpacing.s5)
+                                    .padding(.vertical, GlassSpacing.s3)
+                                    .background(
+                                        Capsule(style: .circular)
+                                            .fill(isSelected ? theme.colors.accent.opacity(0.92) : Color.clear)
+                                    )
+                                    .contentShape(Capsule(style: .circular))
                                 }
                                 .buttonStyle(.plain)
-                                .listRowBackground(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(isSelected ? state.accentSwiftColor.opacity(0.16) : Color.clear)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 1)
-                                )
+                                .listRowBackground(Color.clear)
+                                .listRowInsets(EdgeInsets(top: 1, leading: GlassSpacing.s3, bottom: 1, trailing: GlassSpacing.s3))
                             }
                         }
                     }
                 }
                 .listStyle(.sidebar)
                 .scrollContentBackground(.hidden)
-                .tint(state.accentSwiftColor)
-                .accentColor(state.accentSwiftColor)
+                .tint(theme.colors.accent)
             }
         }
     }
@@ -349,13 +321,23 @@ struct SettingsView: View {
                     Text("母带 (Hi-Res)").tag("flac24bit")
                 }
 
-                Picker("默认平台", selection: settingBinding(\.defaultSource)) {
-                    Text("全平台").tag("all")
-                    Text("网易云").tag("wy")
-                    Text("QQ音乐").tag("tx")
-                    Text("酷狗").tag("kg")
-                    Text("酷我").tag("kw")
-                }
+            VStack(alignment: .leading, spacing: GlassSpacing.s2) {
+                Text("默认平台")
+                    .font(GlassTypography.body)
+                    .foregroundStyle(theme.colors.textPrimary)
+                PlatformSourceSegmented(
+                    options: [
+                        .init(id: "all", label: "全平台"),
+                        .init(id: "wy", label: "网易云"),
+                        .init(id: "tx", label: "QQ音乐"),
+                        .init(id: "kg", label: "酷狗"),
+                        .init(id: "kw", label: "酷我"),
+                    ],
+                    selection: settingBinding(\.defaultSource),
+                    size: .sm,
+                    branded: true
+                )
+            }
 
                 Picker("列表每页数量", selection: settingBinding(\.pageSize)) {
                     Text("20 首").tag(UInt32(20))
@@ -811,11 +793,20 @@ struct SettingsView: View {
                 .toggleStyle(.checkbox)
             }
 
-            Picker("恢复模式", selection: $importMode) {
-                Text("合并保留").tag(BackupImportMode.merge)
-                Text("完全覆盖").tag(BackupImportMode.replace)
+            HStack {
+                Text("恢复模式")
+                    .font(GlassTypography.body)
+                    .foregroundStyle(theme.colors.textPrimary)
+                Spacer()
+                GlassSegmented(
+                    options: [
+                        GlassSegmentedOption(id: BackupImportMode.merge, label: "合并保留"),
+                        GlassSegmentedOption(id: BackupImportMode.replace, label: "完全覆盖"),
+                    ],
+                    selection: $importMode,
+                    size: .md
+                )
             }
-            .pickerStyle(.segmented)
 
             Toggle("导出/上传包含 WebDAV 账号密码", isOn: $includeCredentialsInBackup)
             Toggle("恢复时保留本地凭据", isOn: $preserveLocalCredentials)
@@ -890,8 +881,12 @@ struct SettingsView: View {
                         .disabled(isWebDAVBusy)
                     }
                 }
-                .padding(10)
-                .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .padding(GlassSpacing.s5)
+                .background(theme.colors.surfaceWell, in: RoundedRectangle(cornerRadius: theme.radii.sm, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: theme.radii.sm, style: .continuous)
+                        .strokeBorder(theme.colors.lineSoft, lineWidth: GlassMetrics.hairline)
+                )
             }
         }
         .id("webdav")
@@ -978,9 +973,13 @@ struct SettingsView: View {
             Spacer()
             Text(keys)
                 .font(.caption.monospaced().weight(.medium))
-                .padding(.horizontal, 8)
+                .padding(.horizontal, GlassSpacing.s4)
                 .padding(.vertical, 3)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .background(theme.colors.surfaceControl, in: RoundedRectangle(cornerRadius: theme.radii.xs, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: theme.radii.xs, style: .continuous)
+                        .strokeBorder(theme.colors.lineSoft, lineWidth: GlassMetrics.hairline)
+                )
         }
     }
 
@@ -1384,21 +1383,12 @@ private struct CacheEntriesSheet: View {
                     ForEach(filteredEntries) { entry in
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
+                                HStack(spacing: GlassSpacing.s3) {
                                     Text(entry.track.name)
-                                        .font(.body.weight(.medium))
+                                        .font(GlassTypography.body.weight(.medium))
                                         .lineLimit(1)
-                                    Text(AriaFormatting.sourceLabel(entry.actualSource))
-                                        .font(.caption2)
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 1)
-                                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
-                                    Text(entry.actualQuality.uppercased())
-                                        .font(.caption2.weight(.semibold))
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 1)
-                                        .background(state.accentSwiftColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 4))
-                                        .foregroundStyle(state.accentSwiftColor)
+                                    PlatformSourceBadge(source: entry.actualSource, branded: true)
+                                    GlassBadge(entry.actualQuality.uppercased(), variant: .default)
                                 }
                                 Text("\(entry.track.artist) · 播放 \(entry.playCount) 次 · 上次访问：\(AriaFormatting.formatRelativeOrDate(entry.lastAccessedAt))")
                                     .font(.caption)

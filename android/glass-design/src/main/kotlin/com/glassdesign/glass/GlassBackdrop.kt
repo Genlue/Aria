@@ -327,7 +327,7 @@ fun Modifier.restrainedLiquidGlass(
     intensity: Float = 1f,
     fullRefraction: Boolean = true,
     isDark: Boolean = true,
-    highlight: Highlight? = if (isDark) Highlight.Default else null,
+    highlight: Highlight? = null,
     shadow: Shadow? = null,
     saturate: Float? = null,
 ): Modifier {
@@ -373,10 +373,10 @@ fun Modifier.restrainedLiquidGlass(
                 drawOutline(
                     outline = outline,
                     brush = Brush.verticalGradient(
-                        0.0f to Color.White.copy(alpha = if (isDark) 0.46f else 0.55f),
+                        0.0f to Color.White.copy(alpha = if (isDark) 0.44f else 0.52f),
                         0.24f to Color.White.copy(alpha = 0.06f),
-                        0.72f to Color.Transparent,
-                        1.0f to Color.White.copy(alpha = if (isDark) 0.16f else 0.18f),
+                        0.76f to Color.Transparent,
+                        1.0f to Color.White.copy(alpha = if (isDark) 0.18f else 0.22f),
                         startY = 0f,
                         endY = size.height,
                     ),
@@ -384,8 +384,8 @@ fun Modifier.restrainedLiquidGlass(
                 )
                 drawOutline(
                     outline = outline,
-                    color = Color.Black.copy(alpha = if (isDark) 0.30f else 0.09f),
-                    style = Stroke(width = 0.6.dp.toPx()),
+                    color = Color.Black.copy(alpha = if (isDark) 0.12f else 0.06f),
+                    style = Stroke(width = 0.5.dp.toPx()),
                 )
             }
         },

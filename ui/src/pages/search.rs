@@ -3,6 +3,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::components::context_menu::ContextMenuController;
+use crate::components::platform_icon::platform_icon_name;
 use crate::state::PlayerState;
 use crate::tauri_bridge;
 use crate::types::Track;
@@ -66,11 +67,11 @@ pub fn SearchPage() -> impl IntoView {
     });
 
     let source_tabs = vec![
-        TabItem::new("all", "聚合搜索"),
-        TabItem::new("wy", "网易云"),
-        TabItem::new("kw", "酷我"),
-        TabItem::new("kg", "酷狗"),
-        TabItem::new("tx", "QQ音乐"),
+        TabItem::new("all", "聚合搜索").icon(platform_icon_name("all")),
+        TabItem::new("wy", "网易云").icon(platform_icon_name("wy")),
+        TabItem::new("kw", "酷我").icon(platform_icon_name("kw")),
+        TabItem::new("kg", "酷狗").icon(platform_icon_name("kg")),
+        TabItem::new("tx", "QQ音乐").icon(platform_icon_name("tx")),
     ];
 
     let track_items = Signal::derive(move || {
@@ -145,7 +146,7 @@ pub fn SearchPage() -> impl IntoView {
             heading="聚合搜索"
             description="支持网易云、酷我、酷狗、QQ 音乐聚合检索"
         >
-            <GlassSettingsGroup title="搜索">
+            <section class="aria-plain-section">
                 <Stack>
                     <Cluster>
                         <Fill>
@@ -214,7 +215,7 @@ pub fn SearchPage() -> impl IntoView {
                         }).collect_view()}
                     </div>
                 </Stack>
-            </GlassSettingsGroup>
+            </section>
 
             <GlassSettingsGroup title="搜索结果">
                 <GlassLoadable

@@ -2,6 +2,7 @@ use glass_design::prelude::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
+use crate::components::platform_icon::PlatformIcon;
 use crate::state::PlayerState;
 use crate::tauri_bridge;
 use crate::types::source_label;
@@ -81,10 +82,10 @@ pub fn PlaylistPickerDialog() -> impl IntoView {
                                     }}
                                 </div>
                             </div>
-                            <Badge
-                                label=source_label(&track.source)
-                                variant=BadgeVariant::Neutral
-                            />
+                            <span class="aria-platform-pill">
+                                <PlatformIcon source=track.source.clone() size=12 branded=true />
+                                <span>{source_label(&track.source)}</span>
+                            </span>
                         </div>
 
                         <Row label="新建歌单" wide=true>

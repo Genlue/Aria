@@ -120,13 +120,6 @@ import com.aria.music.ui.PlaybackProgress
 import com.aria.music.ui.components.CoverArtwork
 import com.aria.music.ui.liquidglass.BottomBarSquircleShape
 import com.aria.music.ui.liquidglass.LiquidBackdrop
-import com.aria.music.ui.liquidglass.LiquidGlassBottomSheet
-import com.aria.music.ui.liquidglass.LiquidGlassButton
-import com.aria.music.ui.liquidglass.LiquidGlassChip
-import com.aria.music.ui.liquidglass.LiquidGlassSection
-import com.aria.music.ui.liquidglass.LiquidGlassSegmentedControl
-import com.aria.music.ui.liquidglass.LiquidGlassSlider
-import com.aria.music.ui.liquidglass.LiquidGlassSwitch
 import com.aria.music.ui.liquidglass.LiquidInteractiveState
 import com.aria.music.ui.liquidglass.LocalLiquidBackdrop
 import com.aria.music.ui.liquidglass.interactiveHighlight
@@ -136,6 +129,18 @@ import com.aria.music.ui.liquidglass.liquidGlassSurface
 import com.aria.music.ui.liquidglass.liquidPressEffect
 import com.aria.music.ui.liquidglass.rememberInteractiveHighlightState
 import com.aria.music.ui.liquidglass.rememberLayerBackdrop
+import com.glassdesign.components.GlassButton
+import com.glassdesign.components.GlassChip
+import com.glassdesign.components.GlassSegmented
+import com.glassdesign.components.GlassSegmentedOption
+import com.glassdesign.components.GlassSettingsGroup
+import com.glassdesign.components.GlassSheet
+import com.glassdesign.components.GlassSlider
+import com.glassdesign.components.GlassSwitch
+import com.glassdesign.glass.LocalCrystalBackdrop
+import com.glassdesign.glass.glassShape
+import com.glassdesign.theme.GlassTheme
+import com.glassdesign.tokens.GlassGeneratedTokens
 import com.aria.music.ui.theme.LocalAriaDarkTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
@@ -681,16 +686,24 @@ fun NowPlayingScreen(
                             tint = Color.White.copy(alpha = 0.88f)
                         )
 
-                        LiquidGlassSegmentedControl(
-                            items = remember { listOf(0 to "封面", 1 to "歌词") },
-                            selected = pagerState.currentPage,
-                            onSelect = { idx ->
-                                scope.launch { pagerState.animateScrollToPage(idx) }
-                            },
-                            backdrop = npBackdrop,
-                            height = 36.dp,
-                            modifier = Modifier.width(152.dp)
-                        )
+                        CompositionLocalProvider(LocalCrystalBackdrop provides npBackdrop) {
+                            GlassSegmented(
+                                options = remember {
+                                    listOf(
+                                        GlassSegmentedOption("0", "封面"),
+                                        GlassSegmentedOption("1", "歌词"),
+                                    )
+                                },
+                                value = pagerState.currentPage.toString(),
+                                onValueChange = { key ->
+                                    key.toIntOrNull()?.let { idx ->
+                                        scope.launch { pagerState.animateScrollToPage(idx) }
+                                    }
+                                },
+                                compact = true,
+                                modifier = Modifier.width(152.dp),
+                            )
+                        }
 
                         NowPlayingIconButton(
                             onClick = { showMoreToolsSheet = true },
@@ -1164,91 +1177,88 @@ private fun NowPlayingToolsBottomSheet(
         if (state.currentPlayFromFavoriteCache) add("已缓存")
     }
     val sourceMeta = metaParts.joinToString(" · ").ifBlank { sourceLabel(track.source) }
-    val cardShape = remember { BottomBarSquircleShape(CornerSize(16.dp), smoothing = 0.6f) }
+    val colors = GlassTheme.colors
+    val cardShape = glassShape(GlassGeneratedTokens.Radii.md)
 
-    LiquidGlassBottomSheet(onDismissRequest = onDismiss) {
-        Column(
+    GlassSheet(
+        open = true,
+        title = "更多选项",
+        onDismiss = onDismiss,
+    ) {
+        val sourceHighlight = rememberInteractiveHighlightState()
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .interactiveHighlight(state = sourceHighlight, shape = cardShape, enableJelly = false)
+                .clip(cardShape)
+                .background(colors.surfaceWell, cardShape)
+                .clickable(onClick = onOpenSourceSheet)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Consolidated audio source & bitrate card (previously cluttering top of player)
-            val sourceHighlight = rememberInteractiveHighlightState()
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .interactiveHighlight(state = sourceHighlight, shape = cardShape, enableJelly = false)
-                    .clip(cardShape)
-                    .liquidGlassSurface(shape = cardShape)
-                    .clickable(onClick = onOpenSourceSheet)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.SwapHoriz,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "当前音源与音质",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = sourceMeta,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+            Icon(
+                imageVector = Icons.Rounded.SwapHoriz,
+                contentDescription = null,
+                tint = colors.accent,
+                modifier = Modifier.size(20.dp),
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "切换",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold
+                    text = "当前音源与音质",
+                    fontSize = GlassGeneratedTokens.Typography.fs15,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary,
                 )
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
+                Text(
+                    text = sourceMeta,
+                    fontSize = GlassGeneratedTokens.Typography.fs12,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
+            Text(
+                text = "切换",
+                fontSize = GlassGeneratedTokens.Typography.fs12,
+                color = colors.accent,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = colors.textTertiary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
 
+        NowPlayingToolRow(
+            icon = Icons.Rounded.Album,
+            label = "封面样式",
+            trailingText = if (isVinyl) "黑胶唱片" else "方形封面",
+            onClick = onToggleCoverMode,
+        )
+        NowPlayingToolRow(
+            icon = Icons.Rounded.Equalizer,
+            label = "10 段均衡器",
+            onClick = onOpenEq,
+        )
+        NowPlayingToolRow(
+            leadingText = "Aa",
+            label = "歌词排版与样式",
+            onClick = onOpenLyricStyle,
+        )
+        NowPlayingToolRow(
+            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+            label = "添加到歌单",
+            onClick = onAddToPlaylist,
+        )
+        if (onDownload != null) {
             NowPlayingToolRow(
-                icon = Icons.Rounded.Album,
-                label = "封面样式",
-                trailingText = if (isVinyl) "黑胶唱片" else "方形封面",
-                onClick = onToggleCoverMode
+                icon = Icons.Rounded.Download,
+                label = "下载到本地",
+                onClick = onDownload,
             )
-            NowPlayingToolRow(
-                icon = Icons.Rounded.Equalizer,
-                label = "10 段均衡器",
-                onClick = onOpenEq
-            )
-            NowPlayingToolRow(
-                leadingText = "Aa",
-                label = "歌词排版与样式",
-                onClick = onOpenLyricStyle
-            )
-            NowPlayingToolRow(
-                icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                label = "添加到歌单",
-                onClick = onAddToPlaylist
-            )
-            if (onDownload != null) {
-                NowPlayingToolRow(
-                    icon = Icons.Rounded.Download,
-                    label = "下载到本地",
-                    onClick = onDownload
-                )
-            }
-            Spacer(Modifier.height(10.dp))
         }
     }
 }
@@ -1261,7 +1271,7 @@ private fun NowPlayingToolRow(
     leadingText: String? = null,
     trailingText: String? = null
 ) {
-    val rowShape = remember { BottomBarSquircleShape(CornerSize(14.dp), smoothing = 0.6f) }
+    val rowShape = glassShape(GlassGeneratedTokens.Radii.sm)
     val rowHighlight = rememberInteractiveHighlightState()
     Row(
         modifier = Modifier
@@ -1508,20 +1518,18 @@ private fun NowPlayingProgressSection(
     val shownMs = if (isScrubbing) scrubMs.coerceIn(0f, maxDur) else prog.currentMs.toFloat().coerceIn(0f, maxDur)
     val shownFraction = (shownMs / maxDur).coerceIn(0f, 1f)
 
-    LiquidGlassSlider(
-        value = shownFraction,
+    GlassSlider(
+        value = shownFraction.toDouble(),
         onValueChange = { frac ->
+            val targetMs = (frac * maxDur).toLong().coerceIn(0L, prog.durationMs.coerceAtLeast(0L))
             isScrubbing = true
-            scrubMs = frac * maxDur
+            scrubMs = targetMs.toFloat()
+            onSeek(targetMs)
+            isScrubbing = false
         },
-        onValueChangeFinished = {
-            if (isScrubbing) {
-                onSeek(scrubMs.toLong().coerceIn(0L, prog.durationMs.coerceAtLeast(0L)))
-                isScrubbing = false
-            }
-        },
-        valueRange = 0f..1f,
-        activeColor = Color.White
+        min = 0.0,
+        max = 1.0,
+        step = 0.002,
     )
     Spacer(Modifier.height(4.dp))
     Row(
@@ -1547,122 +1555,129 @@ private fun LyricStyleBottomSheet(
     onDismiss: () -> Unit,
     vm: AriaViewModel
 ) {
-    LiquidGlassBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+    val colors = GlassTheme.colors
+    GlassSheet(
+        open = true,
+        title = "歌词排版与样式",
+        onDismiss = onDismiss,
+        footer = {
+            GlassButton(label = "恢复默认", onClick = { vm.resetLyricStyle() })
+            GlassButton(label = "完成", onClick = onDismiss)
+        },
+    ) {
+        GlassSettingsGroup(title = "版式与显示") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("歌词排版与样式", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                LiquidGlassButton(
-                    onClick = { vm.resetLyricStyle() },
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp)
-                ) {
-                    Text("恢复默认", style = MaterialTheme.typography.labelMedium)
-                }
-            }
-
-            LiquidGlassSection(title = "版式与显示") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("对齐方式", style = MaterialTheme.typography.bodyMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LiquidGlassChip(
-                            selected = settings.lyricAlign != "left",
-                            onClick = { vm.saveSettings(settings.copy(lyricAlign = "center")) },
-                            label = "居中对齐"
-                        )
-                        LiquidGlassChip(
-                            selected = settings.lyricAlign == "left",
-                            onClick = { vm.saveSettings(settings.copy(lyricAlign = "left")) },
-                            label = "左对齐"
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("显示双语翻译歌词", style = MaterialTheme.typography.bodyMedium)
-                    LiquidGlassSwitch(
-                        checked = settings.showTranslation,
-                        onCheckedChange = { vm.saveSettings(settings.copy(showTranslation = it)) }
+                Text("对齐方式", fontSize = GlassGeneratedTokens.Typography.fs13, color = colors.textPrimary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassChip(
+                        label = "居中对齐",
+                        selected = settings.lyricAlign != "left",
+                        onClick = { vm.saveSettings(settings.copy(lyricAlign = "center")) },
+                    )
+                    GlassChip(
+                        label = "左对齐",
+                        selected = settings.lyricAlign == "left",
+                        onClick = { vm.saveSettings(settings.copy(lyricAlign = "left")) },
                     )
                 }
             }
 
-            LiquidGlassSection(title = "排版与视觉参数") {
-                val anchorOffset = settings.lyricAnchorOffset.toFloat().coerceIn(-0.20f, 0.30f)
-                val anchorLabel = when {
-                    kotlin.math.abs(anchorOffset) < 0.01f -> "默认位置"
-                    anchorOffset < 0f -> "偏高 -${(kotlin.math.abs(anchorOffset) * 100).toInt()}%"
-                    else -> "偏低 +${(anchorOffset * 100).toInt()}%"
-                }
-                Text("高亮行高度位置：$anchorLabel", style = MaterialTheme.typography.bodySmall)
-                LiquidGlassSlider(
-                    value = anchorOffset,
-                    onValueChange = { v ->
-                        val stepped = kotlin.math.round(v * 50f) / 50f
-                        vm.previewSettings { it.copy(lyricAnchorOffset = stepped.toDouble()) }
-                    },
-                    onValueChangeFinished = { vm.persistCurrentSettings() },
-                    valueRange = -0.20f..0.30f
-                )
-
-                Text("字体大小：${settings.lyricFontSize.toInt()}sp", style = MaterialTheme.typography.bodySmall)
-                LiquidGlassSlider(
-                    value = settings.lyricFontSize.toFloat().coerceIn(16f, 40f),
-                    onValueChange = { v -> vm.previewSettings { it.copy(lyricFontSize = v.toDouble()) } },
-                    onValueChangeFinished = { vm.persistCurrentSettings() },
-                    valueRange = 16f..40f
-                )
-
-                Text("行间距：${settings.lyricLineGap.toInt()}dp", style = MaterialTheme.typography.bodySmall)
-                LiquidGlassSlider(
-                    value = settings.lyricLineGap.toFloat().coerceIn(8f, 44f),
-                    onValueChange = { v -> vm.previewSettings { it.copy(lyricLineGap = v.toDouble()) } },
-                    onValueChangeFinished = { vm.persistCurrentSettings() },
-                    valueRange = 8f..44f
-                )
-
-                Text("高亮行放大：${"%.2f".format(settings.lyricActiveScale)}x", style = MaterialTheme.typography.bodySmall)
-                LiquidGlassSlider(
-                    value = settings.lyricActiveScale.toFloat().coerceIn(1.0f, 1.36f),
-                    onValueChange = { v -> vm.previewSettings { it.copy(lyricActiveScale = v.toDouble()) } },
-                    onValueChangeFinished = { vm.persistCurrentSettings() },
-                    valueRange = 1.0f..1.36f
-                )
-
-                Text("非当前行压暗：${"%.2f".format(settings.lyricDimStrength)}", style = MaterialTheme.typography.bodySmall)
-                LiquidGlassSlider(
-                    value = settings.lyricDimStrength.toFloat().coerceIn(0f, 1.5f),
-                    onValueChange = { v -> vm.previewSettings { it.copy(lyricDimStrength = v.toDouble()) } },
-                    onValueChangeFinished = { vm.persistCurrentSettings() },
-                    valueRange = 0f..1.5f
-                )
-
-                Text("远景柔焦：${"%.2f".format(settings.lyricBlurStrength)}", style = MaterialTheme.typography.bodySmall)
-                LiquidGlassSlider(
-                    value = settings.lyricBlurStrength.toFloat().coerceIn(0f, 1.5f),
-                    onValueChange = { v -> vm.previewSettings { it.copy(lyricBlurStrength = v.toDouble()) } },
-                    onValueChangeFinished = { vm.persistCurrentSettings() },
-                    valueRange = 0f..1.5f
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("显示双语翻译歌词", fontSize = GlassGeneratedTokens.Typography.fs13, color = colors.textPrimary)
+                GlassSwitch(
+                    checked = settings.showTranslation,
+                    onCheckedChange = { vm.saveSettings(settings.copy(showTranslation = it)) },
                 )
             }
+        }
 
-            Spacer(Modifier.height(12.dp))
+        GlassSettingsGroup(title = "排版与视觉参数") {
+            val anchorOffset = settings.lyricAnchorOffset.toFloat().coerceIn(-0.20f, 0.30f)
+            val anchorLabel = when {
+                kotlin.math.abs(anchorOffset) < 0.01f -> "默认位置"
+                anchorOffset < 0f -> "偏高 -${(kotlin.math.abs(anchorOffset) * 100).toInt()}%"
+                else -> "偏低 +${(anchorOffset * 100).toInt()}%"
+            }
+            Text("高亮行高度位置：$anchorLabel", fontSize = GlassGeneratedTokens.Typography.fs12, color = colors.textSecondary)
+            GlassSlider(
+                value = anchorOffset.toDouble(),
+                onValueChange = { v ->
+                    val stepped = kotlin.math.round(v.toFloat() * 50f) / 50f
+                    vm.previewSettings { it.copy(lyricAnchorOffset = stepped.toDouble()) }
+                    vm.persistCurrentSettings()
+                },
+                min = -0.20,
+                max = 0.30,
+                step = 0.02,
+            )
+
+            Text("字体大小：${settings.lyricFontSize.toInt()}sp", fontSize = GlassGeneratedTokens.Typography.fs12, color = colors.textSecondary)
+            GlassSlider(
+                value = settings.lyricFontSize.coerceIn(16.0, 40.0),
+                onValueChange = { v ->
+                    vm.previewSettings { it.copy(lyricFontSize = v) }
+                    vm.persistCurrentSettings()
+                },
+                min = 16.0,
+                max = 40.0,
+                step = 1.0,
+            )
+
+            Text("行间距：${settings.lyricLineGap.toInt()}dp", fontSize = GlassGeneratedTokens.Typography.fs12, color = colors.textSecondary)
+            GlassSlider(
+                value = settings.lyricLineGap.coerceIn(8.0, 44.0),
+                onValueChange = { v ->
+                    vm.previewSettings { it.copy(lyricLineGap = v) }
+                    vm.persistCurrentSettings()
+                },
+                min = 8.0,
+                max = 44.0,
+                step = 1.0,
+            )
+
+            Text("高亮行放大：${"%.2f".format(settings.lyricActiveScale)}x", fontSize = GlassGeneratedTokens.Typography.fs12, color = colors.textSecondary)
+            GlassSlider(
+                value = settings.lyricActiveScale.coerceIn(1.0, 1.36),
+                onValueChange = { v ->
+                    vm.previewSettings { it.copy(lyricActiveScale = v) }
+                    vm.persistCurrentSettings()
+                },
+                min = 1.0,
+                max = 1.36,
+                step = 0.01,
+            )
+
+            Text("非当前行压暗：${"%.2f".format(settings.lyricDimStrength)}", fontSize = GlassGeneratedTokens.Typography.fs12, color = colors.textSecondary)
+            GlassSlider(
+                value = settings.lyricDimStrength.coerceIn(0.0, 1.5),
+                onValueChange = { v ->
+                    vm.previewSettings { it.copy(lyricDimStrength = v) }
+                    vm.persistCurrentSettings()
+                },
+                min = 0.0,
+                max = 1.5,
+                step = 0.01,
+            )
+
+            Text("远景柔焦：${"%.2f".format(settings.lyricBlurStrength)}", fontSize = GlassGeneratedTokens.Typography.fs12, color = colors.textSecondary)
+            GlassSlider(
+                value = settings.lyricBlurStrength.coerceIn(0.0, 1.5),
+                onValueChange = { v ->
+                    vm.previewSettings { it.copy(lyricBlurStrength = v) }
+                    vm.persistCurrentSettings()
+                },
+                min = 0.0,
+                max = 1.5,
+                step = 0.01,
+            )
         }
     }
 }

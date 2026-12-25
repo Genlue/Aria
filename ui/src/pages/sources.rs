@@ -4,6 +4,7 @@ use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
+use crate::components::platform_icon::PlatformIcon;
 use crate::state::PlayerState;
 use crate::tauri_bridge;
 use crate::types::{format_bytes, source_label, Track};
@@ -276,10 +277,22 @@ pub fn SourcesPage() -> impl IntoView {
             <GlassSettingsGroup title="内置在线音源引擎">
                 <Row label="内置多平台聚合" hint="内置搜索、榜单、歌单与跨源自动回退">
                     <div class="aria-chips">
-                        <Badge label="网易云 wy" variant=BadgeVariant::Accent />
-                        <Badge label="酷我 kw" variant=BadgeVariant::Accent />
-                        <Badge label="酷狗 kg" variant=BadgeVariant::Accent />
-                        <Badge label="QQ音乐 tx" variant=BadgeVariant::Accent />
+                        <span class="aria-platform-pill">
+                            <PlatformIcon source="wy" size=13 branded=true />
+                            <span>"网易云"</span>
+                        </span>
+                        <span class="aria-platform-pill">
+                            <PlatformIcon source="kw" size=13 branded=true />
+                            <span>"酷我"</span>
+                        </span>
+                        <span class="aria-platform-pill">
+                            <PlatformIcon source="kg" size=13 branded=true />
+                            <span>"酷狗"</span>
+                        </span>
+                        <span class="aria-platform-pill">
+                            <PlatformIcon source="tx" size=13 branded=true />
+                            <span>"QQ音乐"</span>
+                        </span>
                     </div>
                 </Row>
             </GlassSettingsGroup>
@@ -399,7 +412,7 @@ pub fn SourcesPage() -> impl IntoView {
                                                                             max_height=300
                                                                             label="音源详情"
                                                                             trigger=Box::new(move || view! {
-                                                                                <span class="c-chip c-chip--sm" style="cursor:default">
+                                                                                <span class="c-chip c-chip--sm aria-cursor-default">
                                                                                     <Icon name=IconName::INFO size=12 />
                                                                                     <span>"详情"</span>
                                                                                 </span>
@@ -451,8 +464,14 @@ pub fn SourcesPage() -> impl IntoView {
                                                                 </Cluster>
                                                                 <div class="aria-chips">
                                                                     <span class="aria-muted">"支持平台："</span>
-                                                                    {keys.into_iter().map(|k| view! {
-                                                                        <Badge label=format!("{} ({k})", source_label(&k)) variant=BadgeVariant::Neutral />
+                                                                    {keys.into_iter().map(|k| {
+                                                                        let label = source_label(&k);
+                                                                        view! {
+                                                                            <span class="aria-platform-pill">
+                                                                                <PlatformIcon source=k size=12 branded=true />
+                                                                                <span>{label}</span>
+                                                                            </span>
+                                                                        }
                                                                     }).collect_view()}
                                                                 </div>
                                                                 {info.update_alert.filter(|a| !a.log.trim().is_empty()).map(|alert| {
@@ -569,7 +588,7 @@ pub fn SourcesPage() -> impl IntoView {
                                     <input
                                         type="file"
                                         accept=".js,.txt"
-                                        style="display:none"
+                                        class="aria-hidden-file-input"
                                         on:change=on_file_change
                                     />
                                 </label>

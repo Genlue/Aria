@@ -2,6 +2,7 @@ use glass_design::prelude::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
+use crate::components::platform_icon::PlatformIcon;
 use crate::state::PlayerState;
 use crate::tauri_bridge;
 use crate::types::{format_duration, source_label, Track};
@@ -102,13 +103,10 @@ pub fn FallbackPickerDialog() -> impl IntoView {
 
                 view! {
                     <Stack>
-                        <div class="aria-muted">
-                            {format!(
-                                "当前曲目：{} — {}（原平台：{}）",
-                                orig_track.name,
-                                orig_track.artist,
-                                source_label(&orig_track.source)
-                            )}
+                        <div class="aria-muted aria-platform-inline">
+                            <span>{format!("当前曲目：{} — {}（原平台：", orig_track.name, orig_track.artist)}</span>
+                            <PlatformIcon source=orig_track.source.clone() size=13 branded=true />
+                            <span>{format!("{}）", source_label(&orig_track.source))}</span>
                         </div>
 
                         <Cluster>
@@ -164,11 +162,13 @@ pub fn FallbackPickerDialog() -> impl IntoView {
                                                     let is_fav = state.is_favorite(&cand_key);
                                                     let dur = format_duration(cand.duration_ms);
                                                     let src_lbl = source_label(&cand.source);
-                                                    let meta_text = if cand.album.trim().is_empty() {
-                                                        format!("{} · {} · {}", cand.artist, src_lbl, dur)
+                                                    let cand_src = cand.source.clone();
+                                                    let meta_head = if cand.album.trim().is_empty() {
+                                                        format!("{} · ", cand.artist)
                                                     } else {
-                                                        format!("{} · {} · {} · {}", cand.artist, cand.album, src_lbl, dur)
+                                                        format!("{} · {} · ", cand.artist, cand.album)
                                                     };
+                                                    let meta_tail = format!("{} · {}", src_lbl, dur);
                                                     view! {
                                                         <div class="aria-queue-item">
                                                             <CoverArt
@@ -178,7 +178,11 @@ pub fn FallbackPickerDialog() -> impl IntoView {
                                                             />
                                                             <div class="aria-queue-item__info">
                                                                 <div class="aria-queue-item__name">{cand.name.clone()}</div>
-                                                                <div class="aria-queue-item__artist">{meta_text}</div>
+                                                                <div class="aria-queue-item__artist aria-platform-inline">
+                                                                    <span>{meta_head}</span>
+                                                                    <PlatformIcon source=cand_src size=12 branded=true />
+                                                                    <span>{meta_tail}</span>
+                                                                </div>
                                                             </div>
                                                             <Cluster>
                                                                 <Button

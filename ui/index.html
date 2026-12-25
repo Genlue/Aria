@@ -7,15 +7,16 @@
   <title>Aria</title>
   <style>
     html, body { height: 100%; margin: 0; overflow: hidden; }
-    body { background: transparent; color: #f5f5f7; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+    body { background: transparent; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+    /* Neutral first-frame backdrop before GlassDesign v1.0.0 injects --wallpaper tokens */
     #wallpaper {
       position: fixed;
       inset: 0;
       z-index: 0;
-      background:
-        radial-gradient(1000px 720px at 16% 8%, rgb(10 132 255 / 0.28), transparent 62%),
-        radial-gradient(900px 640px at 84% 14%, rgb(224 232 246 / 0.55), transparent 58%),
-        linear-gradient(158deg, #e7edf6 0%, #eff2f7 48%, #eaeef5 100%);
+      background: #f6f7f9;
+    }
+    html[data-theme="dark"] #wallpaper {
+      background: #141518;
     }
     #aria-boot-error {
       position: fixed;

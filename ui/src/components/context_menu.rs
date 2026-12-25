@@ -6,6 +6,7 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
+use crate::components::platform_icon::platform_icon_name;
 use crate::state::{play_mode_to_str, PlaySourceOverride, PlayerState};
 use crate::tauri_bridge;
 use crate::types::{AppPage, PlaylistModalRequest, Track};
@@ -262,8 +263,8 @@ fn build_track_items(
             .settings
             .with_untracked(|s| s.effective_lx_source_ids());
         let mut source_children = vec![
-            MenuItem::new("src:auto", "自动选择（缓存 / 优先级顺延）"),
-            MenuItem::new("src:builtin", "仅内置音源引擎（跳过缓存）"),
+            MenuItem::new("src:auto", "自动选择（缓存 / 优先级顺延）").icon(IconName::SPARKLES),
+            MenuItem::new("src:builtin", "仅内置音源引擎（跳过缓存）").icon(platform_icon_name(&track.source)),
         ];
         for src in lx_list {
             let prio = active_ids.iter().position(|id| id == &src.id);

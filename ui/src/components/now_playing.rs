@@ -7,6 +7,7 @@ use leptos::prelude::*;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
+use crate::components::platform_icon::PlatformIcon;
 use crate::state::PlayerState;
 use crate::types::{
     default_lyric_active_scale, default_lyric_align, default_lyric_blur_strength,
@@ -1421,19 +1422,6 @@ pub fn NowPlayingView() -> impl IntoView {
                                 label="均衡器"
                                 on_click=Callback::new(move |_| state.eq_open.set(true))
                             />
-                            {move || {
-                                let q_open = state.queue_open.get();
-                                view! {
-                                    <IconButton
-                                        icon=media_icons::LIST_MUSIC
-                                        label="播放队列"
-                                        variant=if q_open { IconButtonVariant::Tonal } else { IconButtonVariant::Plain }
-                                        toggle=true
-                                        active=q_open
-                                        on_click=Callback::new(move |_| state.queue_open.update(|v| *v = !*v))
-                                    />
-                                }
-                            }}
                         </Capsule>
                         {move || {
                             (state.settings.get().window_controls_style == "windows").then(|| {
@@ -1501,11 +1489,15 @@ pub fn NowPlayingView() -> impl IntoView {
                                         let track_detail = t.clone();
                                         let quality_detail = quality.clone();
                                         let source_detail = state.active_source_badge(&t.source);
+                                        let src_key = t.source.clone();
                                         view! {
                                             <h1 class="aria-np-title" title=title_attr>{t.name}</h1>
                                             <p class="aria-np-sub" title=sub_attr>{sub}</p>
                                             <div class="aria-np-badges">
-                                                <Badge label=source_detail variant=BadgeVariant::Neutral />
+                                                <span class="aria-platform-pill aria-platform-pill--dark">
+                                                    <PlatformIcon source=src_key size=12 />
+                                                    <span>{source_detail}</span>
+                                                </span>
                                                 {quality.filter(|q| !q.is_empty()).map(|q| {
                                                     let label = format_quality_badge(&q);
                                                     view! {
@@ -1813,8 +1805,8 @@ pub fn NowPlayingView() -> impl IntoView {
                             </button>
                         </div>
 
-                        // 6. 柔和频谱氛围（调用 GlassDesign AudioSpectrum）
-                        <Show when=move || show_spectrum.get()>
+                        // 6. 柔和频谱氛围（仅在播放中且可见时显示，避免暂停态残留虚线底轨）
+                        <Show when=move || show_spectrum.get() && is_visible.get() && is_playing.get()>
                             <div class="aria-np-spectrum-wrap">
                                 <AudioSpectrum
                                     bars=Signal::derive(move || {

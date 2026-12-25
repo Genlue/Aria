@@ -4,6 +4,7 @@ use leptos::task::spawn_local;
 
 use crate::components::context_menu::ContextMenuController;
 use crate::components::pagination_bar::{page_bounds, ListPaginationBar};
+use crate::components::platform_icon::{platform_icon_name, PlatformIcon};
 use crate::state::PlayerState;
 use crate::tauri_bridge;
 use crate::types::{ChartInfo, PlaylistDetail, PlaylistSummary, Track};
@@ -122,10 +123,10 @@ pub fn DiscoverPage() -> impl IntoView {
     };
 
     let source_options = vec![
-        SegmentedOption::new("wy", "网易云"),
-        SegmentedOption::new("kw", "酷我"),
-        SegmentedOption::new("kg", "酷狗"),
-        SegmentedOption::new("tx", "QQ音乐"),
+        SegmentedOption::new("wy", "网易云").icon(platform_icon_name("wy")),
+        SegmentedOption::new("kw", "酷我").icon(platform_icon_name("kw")),
+        SegmentedOption::new("kg", "酷狗").icon(platform_icon_name("kg")),
+        SegmentedOption::new("tx", "QQ音乐").icon(platform_icon_name("tx")),
     ];
 
     let filtered_playlists = Signal::derive(move || {
@@ -201,7 +202,7 @@ pub fn DiscoverPage() -> impl IntoView {
                         <div
                             role="button"
                             tabindex="0"
-                            class="aria-playlist-card"
+                            class="aria-playlist-card aria-playlist-card--row"
                             on:click=move |_| open_playlist(src.clone(), pid.clone())
                             on:keydown=move |ev: web_sys::KeyboardEvent| {
                                 if ev.key() == "Enter" || ev.key() == " " {
@@ -210,15 +211,19 @@ pub fn DiscoverPage() -> impl IntoView {
                                 }
                             }
                         >
-                            <CoverArt
-                                src=pl.cover_url.clone().unwrap_or_default()
-                                size=CoverArtSize::Lg
-                                alt=pl.name.clone()
-                                on_play=Callback::new(move |_| open_playlist(src2.clone(), pid2.clone()))
-                            />
-                            <div class="aria-playlist-card__name">{pl.name.clone()}</div>
-                            <div class="aria-playlist-card__meta">
-                                {format!("{} · {} 首", if pl.creator.is_empty() { "精选" } else { &pl.creator }, pl.track_count)}
+                            <div class="aria-playlist-card__cover">
+                                <CoverArt
+                                    src=pl.cover_url.clone().unwrap_or_default()
+                                    size=CoverArtSize::Md
+                                    alt=pl.name.clone()
+                                    on_play=Callback::new(move |_| open_playlist(src2.clone(), pid2.clone()))
+                                />
+                            </div>
+                            <div class="aria-playlist-card__body">
+                                <div class="aria-playlist-card__name">{pl.name.clone()}</div>
+                                <div class="aria-playlist-card__meta">
+                                    {format!("{} · {} 首", if pl.creator.is_empty() { "精选" } else { &pl.creator }, pl.track_count)}
+                                </div>
                             </div>
                         </div>
                     }
@@ -287,7 +292,10 @@ pub fn DiscoverPage() -> impl IntoView {
                     }
                 }}
                 <div class="aria-hero__body">
-                    <span class="aria-hero__eyebrow">"DISCOVER · 多音源聚合精选"</span>
+                    <span class="aria-hero__eyebrow aria-platform-inline">
+                        <PlatformIcon source=Signal::derive(move || source.get()) size=12 branded=true />
+                        <span>"DISCOVER · 多音源聚合精选"</span>
+                    </span>
                     <h1 class="aria-hero__title">
                         {move || {
                             if let Some(pl) = active_playlist.get() {
@@ -347,17 +355,6 @@ pub fn DiscoverPage() -> impl IntoView {
                                 on_click=Callback::new(move |_| active_playlist.set(None))
                             />
                         </Show>
-                        <Button
-                            label="播放全部"
-                            icon=IconName::PLAY
-                            variant=ButtonVariant::Primary
-                            size=Size::Sm
-                            disabled=Signal::derive(move || visible_tracks.with(|t| t.is_empty()))
-                            on_click=Callback::new(move |_| {
-                                let list = visible_tracks.get_untracked();
-                                state.play_tracks(list, 0);
-                            })
-                        />
                     </Cluster>
                 }.into_any())
             >
@@ -370,7 +367,11 @@ pub fn DiscoverPage() -> impl IntoView {
             </StickyBar>
 
             <Show when=move || active_playlist.get().is_none()>
-                <GlassSettingsGroup title="热门歌单" description="点击任意歌单卡片浏览详情">
+                <section class="aria-plain-section">
+                    <div class="aria-plain-section__head">
+                        <h2 class="aria-plain-section__title">"热门歌单"</h2>
+                        <p class="aria-plain-section__desc">"点击任意歌单卡片浏览详情"</p>
+                    </div>
                     <GlassLoadable
                         state=Signal::derive_local(move || {
                             if loading_playlists.get() && playlists.with(|p| p.is_empty()) {
@@ -397,7 +398,7 @@ pub fn DiscoverPage() -> impl IntoView {
                         })
                         children=render_playlists
                     />
-                </GlassSettingsGroup>
+                </section>
             </Show>
 
             <GlassSettingsGroup
