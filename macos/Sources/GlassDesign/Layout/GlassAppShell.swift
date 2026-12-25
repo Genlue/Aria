@@ -162,16 +162,30 @@ public struct GlassEmptyToolbarContent: ToolbarContent {
 public struct GlassNavSection<Content: View>: View {
     private let title: String
     private let content: Content
+    private let isCollapsible: Bool
 
     public init(_ title: String, @ViewBuilder content: () -> Content) {
         self.title = title
         self.content = content()
+        self.isCollapsible = true
+    }
+
+    private init(title: String, content: Content, collapsible: Bool) {
+        self.title = title
+        self.content = content
+        self.isCollapsible = collapsible
+    }
+
+    /// Opt out of native sidebar section collapsing (mirrors SwiftUI's `Section.collapsible`).
+    public func collapsible(_ enabled: Bool = true) -> GlassNavSection {
+        GlassNavSection(title: title, content: content, collapsible: enabled)
     }
 
     public var body: some View {
         Section(title) {
             content
         }
+        .collapsible(isCollapsible)
     }
 }
 

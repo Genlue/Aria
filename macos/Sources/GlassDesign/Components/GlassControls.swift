@@ -17,7 +17,7 @@ public enum GlassControlSize: Sendable {
     case md
     case lg
 
-    var height: CGFloat {
+    public var height: CGFloat {
         switch self {
         case .sm: return GlassMetrics.controlHeightSm
         case .md: return GlassMetrics.controlHeightMd
@@ -25,7 +25,7 @@ public enum GlassControlSize: Sendable {
         }
     }
 
-    var horizontalPadding: CGFloat {
+    public var horizontalPadding: CGFloat {
         switch self {
         case .sm: return GlassSpacing.s4
         case .md: return GlassSpacing.s6
@@ -33,7 +33,7 @@ public enum GlassControlSize: Sendable {
         }
     }
 
-    var iconSize: CGFloat {
+    public var iconSize: CGFloat {
         switch self {
         case .sm: return 13
         case .md: return 14
